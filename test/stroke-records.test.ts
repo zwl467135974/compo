@@ -22,14 +22,18 @@
  * engine is not loaded.
  * Run: npx tsx test/stroke-records.test.ts
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { PaintTools, type SessionStrokeRecord } from '../editor/src/tools2d.js';
 import { replayDensity } from '../src/paint/hand-strokes.js';
-import { decodeSelection, encodeSelection } from '../src/paint/stroke-context.js';
+import { decodeSelection, encodeSelection, maskPlane } from '../src/paint/stroke-context.js';
 import { injectV2Engine } from '../editor/src/v2-brush.js';
 import { loadPaintEngineFromBytes } from '../editor/src/paint-engine.js';
 import { RasterStore } from '../src/paint/tiles.js';
+import { verifyHumanCard } from '../scripts/verify-human-card.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -60,24 +64,30 @@ function white(len = W * H * 4): Uint8ClampedArray {
 type Rec = SessionStrokeRecord;
 
 /** `sel`: the document-space selection (a `size`×`size` plane, 0..255) the strokes paint inside; `size`: the store's side (64 unless a test needs a plane of its own) */
-function harness(v2Brush = true, opts: { sel?: Uint8Array; size?: number } = {}): { paint: PaintTools; state: Record<string, unknown>; store: RasterStore; layers: Array<{ id: string; lockAlpha?: boolean }>; history: string[]; entries: Array<{ label: string; seqs?: number[] }>; doc: { onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void } } {
+function harness(v2Brush = true, opts: { sel?: Uint8Array; size?: number } = {}): { paint: PaintTools; state: Record<string, unknown>; store: RasterStore; maskStore: RasterStore; layers: Array<{ id: string; lockAlpha?: boolean }>; history: string[]; entries: Array<{ label: string; mask: boolean; seqs?: number[] }>; doc: { onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void } } {
   const S = opts.size ?? W;
   const store = new RasterStore(S, S);
   store.loadFrom(white(S * S * 4), S);
+  const maskStore = new RasterStore(S, S);
+  maskStore.loadFrom(white(S * S * 4), S);
   const layers = [{ id: 'paint' as const, lockAlpha: false }];
   const history: string[] = [];
-  const entries: Array<{ label: string; seqs?: number[] }> = [];
+  const entries: Array<{ label: string; mask: boolean; seqs?: number[] }> = [];
   const dirtyTiles = new Set<string>();
+  const maskDirtyTiles = new Set<string>();
+  const paintedMaskLayers = new Map([['paint', { store: maskStore, strokeDisplay: null, canvas: null, dirtyTiles: maskDirtyTiles }]]);
   const doc = {
     dir: '/headless', layers, activeLayerId: 'paint', manifest: { canvas: { width: S, height: S } },
     ensurePaintTarget: () => 'paint',
     getRaster: () => store,
+    getMaskRaster: () => maskStore,
     docToLocal: (_id: string, x: number, y: number) => ({ x, y, scale: 1 }),
     localToDoc: (_id: string, x: number, y: number) => ({ x, y }),
     paintedLayer: () => ({ dirtyTiles }),
+    paintedMaskLayers,
     live: { invalidateLayer() { /* headless: nothing composited */ } },
     onStrokeFlip: undefined as undefined | ((seqs: number[], dir: 'undo' | 'redo') => void),
-    pushPaintHistory: (_id: string, label: string, _b?: unknown, _a?: unknown, _k?: unknown, _mask?: boolean, seqs?: number[]) => { history.push(label); entries.push({ label, ...(seqs ? { seqs } : {}) }); },
+    pushPaintHistory: (_id: string, label: string, _b?: unknown, _a?: unknown, _k?: unknown, mask = false, seqs?: number[]) => { history.push(label); entries.push({ label, mask, ...(seqs ? { seqs } : {}) }); },
     endStrokeVisual() { /* no display overlay */ },
     strokeTilesUpdated() { /* no display overlay */ },
     recompose() { /* no display */ },
@@ -96,7 +106,7 @@ function harness(v2Brush = true, opts: { sel?: Uint8Array; size?: number } = {})
     state as unknown as ConstructorParameters<typeof PaintTools>[3],
     () => { /* status */ },
   );
-  return { paint, state, store, layers, history, entries, doc };
+  return { paint, state, store, maskStore, layers, history, entries, doc };
 }
 
 const ev = (x: number, y: number, pressure: number, buttons: number): PointerEvent =>
@@ -419,6 +429,182 @@ await test('undo flips a stroke\'s record with its history entry; redo brings it
   assert(a.undone === undefined && b.undone === true, 'the undone stroke\'s record is marked, the other untouched');
   h.doc.onStrokeFlip(h.entries[1].seqs!, 'redo');
   assert(b.undone === undefined, 'redoing brings the record back');
+});
+
+await test('a mask stroke (brush and eraser) rides the paint engine, paints opaque gray luma, leaves target "mask" without lockAlpha, and leaves layer pixels untouched (format v28)', () => {
+  const h = harness();
+  // start with a translucent mask (alpha 128) and lockAlpha set on the layer:
+  // the mask normalizes to opaque gray and the record carries no lockAlpha
+  const initMask = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < initMask.length; i += 4) initMask.set([255, 255, 255, 128], i);
+  h.maskStore.loadFrom(initMask, W);
+  h.layers[0].lockAlpha = true;
+  h.paint.paintTarget = 'mask';
+  h.state.fg = [220, 40, 90]; // luma = 82
+  h.paint.setTool('brush');
+  stroke(h, 14);
+  h.paint.setTool('eraser');
+  stroke(h, 44, 0.9);
+  const recs = engineRecords(h);
+  assert(recs.length === 2 && records(h).length === 2, `two engine records, got ${recs.length} / ${records(h).length}`);
+  assert(recs[0].target === 'mask' && recs[0].lockAlpha === undefined && recs[0].brush.erase === false, `brush mask record: ${brief(recs[0])}`);
+  assert(recs[1].target === 'mask' && recs[1].lockAlpha === undefined && recs[1].brush.erase === false, `eraser mask record (black brush): ${brief(recs[1])}`);
+  const mpx = (x: number, y: number): number[] => {
+    const t = h.maskStore.tiles.get('0,0')!;
+    const i = (y * 256 + x) * 4;
+    return [t[i], t[i + 1], t[i + 2], t[i + 3]];
+  };
+  const b = mpx(32, 14);
+  assert(b[0] === b[1] && b[1] === b[2] && Math.abs(b[0] - 82) <= 1 && b[3] === 255, `brush painted opaque gray luma ~82, got ${b}`);
+  const e = mpx(32, 44);
+  assert(e.join() === '0,0,0,255', `eraser painted opaque black on mask, got ${e}`);
+  const untouched = mpx(32, 28);
+  assert(untouched.join() === '255,255,255,255', `untouched pixel normalized to opaque white, got ${untouched}`);
+  // layer pixels did not move a single byte
+  same(exportOf(h.store), white(), 'layer pixels stay untouched when painting the mask');
+  assert(h.entries.length === 2 && h.entries.every((x) => x.mask === true), `both history entries are mask entries: ${JSON.stringify(h.entries)}`);
+});
+
+await test('a mask stroke inside a selection and a symmetric mask stroke ride the engine, and all mask records replay byte-for-byte on both wasm and native paint-strokes --mask', async () => {
+  const sel = softSel(W, 20, 44);
+  const h = harness(true, { sel });
+  const base = white();
+  h.maskStore.loadFrom(base.slice(), W);
+  h.paint.paintTarget = 'mask';
+  h.state.fg = [220, 40, 90];
+  h.paint.setTool('brush');
+  stroke(h, 12);
+  h.paint.setTool('eraser');
+  stroke(h, 28, 0.9);
+  // clear selection for a symmetric vertical stroke on the left half (mirrors to the right half)
+  const selObj = (h.paint as unknown as { selection: { active: boolean; mask: Uint8Array | null } }).selection;
+  selObj.active = false;
+  selObj.mask = null;
+  h.state.symmetryMode = 'vertical';
+  h.state.fg = [0, 0, 0];
+  h.paint.setTool('brush');
+  h.paint.pointerDown(ev(14, 48, 0.8, 1));
+  h.paint.pointerMove(ev(18, 48, 0.8, 1));
+  h.paint.pointerUp(ev(18, 48, 0, 0));
+
+  const recs = engineRecords(h);
+  assert(recs.length === 3 && recs.every((r) => r.target === 'mask' && r.lockAlpha === undefined), `three mask engine records, got ${recs.length}`);
+  assert(typeof recs[0].selection === 'object' && typeof recs[1].selection === 'object' && recs[2].selection === undefined, 'first two carry selection, third free');
+  assert(recs[2].symmetry !== undefined, 'third carries doc-space symmetry');
+  // selection clipped stroke 0 outside x 20..44 (at x=8 mask stayed 255)
+  assert(redAt(h.maskStore, 8, 12) === 255 && redAt(h.maskStore, 32, 12) < 100, `selection clipped mask stroke: x=8→${redAt(h.maskStore, 8, 12)}, x=32→${redAt(h.maskStore, 32, 12)}`);
+  // symmetry mirrored x=16 to x=48
+  assert(redAt(h.maskStore, 16, 48) < 40 && redAt(h.maskStore, 48, 48) < 40, `symmetry painted both halves of mask: x=16→${redAt(h.maskStore, 16, 48)}, x=48→${redAt(h.maskStore, 48, 48)}`);
+
+  // wasm session replay (lockAlpha: true over maskPlane(base))
+  const seed = new Uint8Array(base);
+  maskPlane(seed);
+  const session = engine.session(seed, W, H);
+  for (const r of recs) {
+    session.stroke({
+      brush: r.brush, points: r.points, seed: r.seed, lockAlpha: true,
+      ...(r.symmetry ? { symmetry: r.symmetry } : {}),
+      ...(r.selection ? { selection: r.selection } : {}),
+    });
+  }
+  const wasmReplay = session.bytes.slice();
+  session.free();
+  maskPlane(wasmReplay);
+  const editorMask = exportOf(h.maskStore);
+  same(editorMask, new Uint8ClampedArray(wasmReplay), 'editor mask store vs wasm session replay');
+
+  // native CLI replay (`compo-rs paint-strokes --mask`)
+  const exe = process.env.COMPO_NATIVE_ENGINE
+    ?? resolve('engine-rs', 'target', 'release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
+  const tmp = mkdtempSync(join(tmpdir(), 'compo-mask-replay-'));
+  try {
+    const png = join(tmp, 'mask.png');
+    const cv = createCanvas(W, H);
+    const cx = cv.getContext('2d');
+    cx.fillStyle = '#ffffff';
+    cx.fillRect(0, 0, W, H);
+    writeFileSync(png, cv.toBuffer('image/png'));
+    const list = join(tmp, 'records.json');
+    writeFileSync(list, JSON.stringify(recs.map((r) => ({
+      brush: r.brush, points: r.points, seed: r.seed, target: 'mask',
+      ...(r.symmetry ? { symmetry: r.symmetry } : {}),
+      ...(r.selection ? { selection: r.selection } : {}),
+    }))));
+    const run = spawnSync(exe, ['paint-strokes', png, list, '--mask'], { encoding: 'utf8' });
+    assert(run.status === 0, `compo-rs paint-strokes --mask failed: ${run.stderr}`);
+    const outCv = createCanvas(W, H);
+    outCv.getContext('2d').drawImage(await loadImage(readFileSync(png)), 0, 0);
+    const nativeReplay = outCv.getContext('2d').getImageData(0, 0, W, H).data;
+    same(editorMask, nativeReplay, 'editor mask store vs native compo-rs paint-strokes --mask');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+await test('mixer and canvas grain on a mask — and mask strokes while the engine is not loaded — fall back to the legacy density brush', () => {
+  const h = harness();
+  h.paint.paintTarget = 'mask';
+  h.paint.setTool('brush');
+  h.state.v2Extras = { mixer: { enabled: true } };
+  stroke(h, 12);
+  h.state.v2Extras = { grainEnabled: true };
+  stroke(h, 28);
+  h.state.v2Extras = {};
+  const recs = records(h);
+  assert(recs.length === 2 && recs.every((r) => r.kind === 'density' && r.target === 'mask' && r.space === 'doc'), `mixer & grain on mask fall back to density: ${brief(recs)}`);
+  injectV2Engine(null);
+  try {
+    stroke(h, 44);
+    const fallback = records(h)[2];
+    assert(fallback?.kind === 'density' && fallback.target === 'mask' && fallback.space === 'doc', `unloaded engine on mask falls back to density: ${brief(fallback)}`);
+  } finally {
+    injectV2Engine(engine);
+  }
+});
+
+await test('verifyHumanCard splits pixel records (addStrokes) and mask records (paint-strokes --mask) and verifies both byte-for-byte', async () => {
+  const h = harness();
+  h.paint.setTool('brush');
+  h.state.fg = [40, 120, 200];
+  stroke(h, 16);
+  h.paint.paintTarget = 'mask';
+  h.state.fg = [220, 40, 90];
+  stroke(h, 24);
+  h.paint.setTool('eraser');
+  stroke(h, 44, 0.9);
+  const recs = engineRecords(h);
+  assert(recs.length === 3 && recs[0].target === undefined && recs[1].target === 'mask' && recs[2].target === 'mask', 'one pixel record and two mask records');
+
+  const tmp = mkdtempSync(join(tmpdir(), 'compo-verify-card-'));
+  try {
+    mkdirSync(join(tmp, 'images'), { recursive: true });
+    const writeStore = (store: RasterStore, path: string): void => {
+      const buf = exportOf(store);
+      const cv = createCanvas(W, H);
+      const img = cv.getContext('2d').createImageData(W, H);
+      img.data.set(buf);
+      cv.getContext('2d').putImageData(img, 0, 0);
+      writeFileSync(path, cv.toBuffer('image/png'));
+    };
+    writeStore(h.store, join(tmp, 'images', 'paint.png'));
+    writeStore(h.maskStore, join(tmp, 'images', 'paint.mask.png'));
+    writeFileSync(join(tmp, 'manifest.json'), JSON.stringify({
+      format: 'compo-project', version: 28, canvas: { width: W, height: H },
+      layers: [{ id: 'paint', kind: 'image', name: 'paint', imageFile: 'images/paint.png', mask: { file: 'images/paint.mask.png', enabled: true, linked: true } }],
+    }));
+    const strokesFile = join(tmp, 'compo-strokes.json');
+    writeFileSync(strokesFile, JSON.stringify({
+      format: 'compo-strokes', version: 28,
+      strokes: recs.map((r) => ({
+        layer: 'paint', brush: r.brush, points: r.points, seed: r.seed,
+        ...(r.target === 'mask' ? { target: 'mask' } : {}),
+      })),
+    }));
+    const res = await verifyHumanCard(tmp, strokesFile, () => { /* quiet */ });
+    assert(res.pixelRecords === 1 && res.maskRecords === 2 && res.pixelDiff === 0 && res.maskDiff === 0, `both rasters byte-identical, got ${JSON.stringify(res)}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 const results = `${passed} passed, ${failed} failed`;

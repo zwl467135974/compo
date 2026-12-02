@@ -17,13 +17,16 @@
  * selection it is clipped to — goes with it (format v27; `context` on the
  * spec): the live renderers take the plane as bytes, and the record and the
  * one-shot op carry it in its record form (`src/paint/stroke-context.ts`), so
- * a replay is the same pixels. A mask-target stroke, and one whose selection
- * is too large to carry, is still the TS engine's. The buffer seeds from
- * store.peek tiles.
+ * a replay is the same pixels. A mask-target stroke (format v28; `target:
+ * 'mask'`) seeds from the normalized opaque gray mask plane (`maskPlane`),
+ * paints under the transparency lock with the colour's luma (the eraser a
+ * black brush), and carries `target: 'mask'` without `lockAlpha`. Only a
+ * mask stroke with mixer/grain enabled, or a selection too large to carry,
+ * stays on the TS engine. The buffer seeds from store.peek tiles.
  */
 import { RasterStore, TILE, tileKey } from '../../src/paint/tiles.js';
 import { loadPaintEngine, type PaintEngine, type PaintSession, type PaintDamage, type LiveStroke } from './paint-engine.js';
-import type { SelectionRle } from '../../src/paint/stroke-context.js';
+import { maskPlane, type SelectionRle } from '../../src/paint/stroke-context.js';
 
 const STORAGE_KEY = 'compo-v2-brush';
 
@@ -72,6 +75,9 @@ export interface V2BrushSpec {
    *  lock, and the selection — its record form for the record and the
    *  one-shot op, its bytes (w·h, 0..255) for the live renderers. */
   context?: { lockAlpha?: boolean; selection?: SelectionRle | null; plane?: Uint8Array | null };
+  /** Present when the stroke paints a layer mask (format v28): opaque gray
+   *  plane, painted under the lock with the colour's luma (eraser = black). */
+  target?: 'mask';
 }
 
 const clamp01 = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -282,6 +288,9 @@ export interface V2StrokeRecord {
    *  selection — the record carries what it needs to replay as it was painted. */
   lockAlpha?: true;
   selection?: SelectionRle;
+  /** Present when the stroke painted a layer mask (format v28); never paired
+   *  with `lockAlpha` (the lock is part of being a mask stroke). */
+  target?: 'mask';
 }
 
 // ---------- 绘画对称（T13；引擎 symmetry.rs 的 TS 同式移植） ----------
@@ -370,13 +379,16 @@ export function symmetryAxes(sym: V2Symmetry, w: number, h: number): Array<[[num
     .filter((s): s is [[number, number], [number, number]] => s !== null);
 }
 
-/** A session over the store's CURRENT raster (the mixer's session painter;
- *  freed by the caller). null when the engine isn't loaded. */
-export function v2SessionFor(store: RasterStore): import('./paint-engine.js').PaintSession | null {
+/** A session over the store's CURRENT raster (the mixer's session painter and
+ *  crash recovery; freed by the caller). With `mask: true`, normalizes the
+ *  seed to an opaque gray plane (`maskPlane`). null when the engine isn't
+ *  loaded. */
+export function v2SessionFor(store: RasterStore, mask = false): import('./paint-engine.js').PaintSession | null {
   if (!v2Engine) return null;
   const len = store.width * store.height * 4;
   const seed = new Uint8Array(len);
   seedFromStore(store, seed);
+  if (mask) maskPlane(seed);
   return v2Engine.session(seed, store.width, store.height);
 }
 
@@ -408,18 +420,37 @@ function seedFromStore(store: RasterStore, seed: Uint8Array): void {
  *  it from Rust Debug formatting, which TS cannot reproduce). Shared by the
  *  live path and the mixer's session painter. */
 export function buildV2Brush(spec: V2BrushSpec): Record<string, unknown> {
+  const isMask = spec.target === 'mask';
+  const extras = translateExtras(spec.extras ?? {});
+  if (isMask) {
+    // mask strokes are gray luma on an opaque gray plane: mixer/grain stay on
+    // the legacy brush and colour dynamics / background do not apply
+    delete extras.mixer;
+    delete extras.grain;
+    delete extras.colorDynamics;
+    delete extras.background;
+  }
+  const color: [number, number, number, number] = isMask
+    ? (() => {
+        if (spec.erase) return [0, 0, 0, 1];
+        const l = spec.color[0] === spec.color[1] && spec.color[1] === spec.color[2]
+          ? spec.color[0] / 255
+          : Math.min(1, Math.max(0, (0.2126 * spec.color[0] + 0.7152 * spec.color[1] + 0.0722 * spec.color[2]) / 255));
+        return [l, l, l, 1];
+      })()
+    : [spec.color[0] / 255, spec.color[1] / 255, spec.color[2] / 255, 1];
   return {
     size: spec.size,
     hardness: spec.hardness,
     opacity: spec.opacity,
     flow: spec.flow,
-    color: [spec.color[0] / 255, spec.color[1] / 255, spec.color[2] / 255, 1],
-    erase: spec.erase,
+    color,
+    erase: isMask ? false : spec.erase,
     pressureSize: spec.pressureSize,
     spacing: 0.02,
     // the dialog's extras over the defaults (a preset carries its own
     // size/spacing — the preset IS the spec basis)
-    ...translateExtras(spec.extras ?? {}),
+    ...extras,
     // smoothing rides the engine's Smoother (exponential catch-up or
     // pulled string) — raw points in, deterministic path out
     ...(spec.smoothing ? { smoothing: spec.smoothing } : {}),
@@ -442,6 +473,7 @@ export class V2StrokeEngine {
   private readonly brush: Record<string, unknown>;
   private readonly sym: V2Symmetry | null;
   private readonly ctx: StrokeCtx;
+  private readonly isMask: boolean;
   /** One live renderer per reflected pass (symmetry); pass i mirrors onto
    *  mirrorPasses(pts, sym)[i]. */
   private readonly mirrors: LiveStroke[];
@@ -453,13 +485,14 @@ export class V2StrokeEngine {
   private lastX: number | null = null;
   private lastY: number | null = null;
 
-  private constructor(ls: LiveStroke, store: RasterStore, brush: Record<string, unknown>, sym: V2Symmetry | null, mirrors: LiveStroke[], ctx: StrokeCtx) {
+  private constructor(ls: LiveStroke, store: RasterStore, brush: Record<string, unknown>, sym: V2Symmetry | null, mirrors: LiveStroke[], ctx: StrokeCtx, isMask: boolean) {
     this.ls = ls;
     this.store = store;
     this.brush = brush;
     this.sym = sym;
     this.mirrors = mirrors;
     this.ctx = ctx;
+    this.isMask = isMask;
   }
 
   static tryCreate(store: RasterStore, spec: V2BrushSpec): V2StrokeEngine | null {
@@ -468,10 +501,12 @@ export class V2StrokeEngine {
     // fallback (a shell without the context entry) leaks no renderer
     const made: LiveStroke[] = [];
     try {
+      const isMask = spec.target === 'mask';
       const brush = buildV2Brush(spec);
       const len = store.width * store.height * 4;
       const seed = new Uint8Array(len);
       seedFromStore(store, seed);
+      if (isMask) maskPlane(seed);
       const ls = v2Engine.liveStroke(seed, store.width, store.height, brush, 3);
       made.push(ls);
       // symmetry mirrors (T13): one live renderer per reflected pass, each
@@ -491,12 +526,15 @@ export class V2StrokeEngine {
       }
       // what the stroke is painted under, on every renderer before the first
       // point: a shell without the entry throws here, and the stroke is the
-      // TS engine's (the caller falls back)
+      // TS engine's (the caller falls back). A mask stroke always paints under
+      // the lock (the plane stays opaque gray), while its record carries
+      // `target: "mask"` instead of `lockAlpha`.
       const ctx = spec.context;
-      if (ctx && (ctx.plane || ctx.lockAlpha)) {
-        for (const r of [ls, ...mirrors]) r.context(ctx.plane ?? null, ctx.lockAlpha === true);
+      const lockAlpha = isMask || ctx?.lockAlpha === true;
+      if (lockAlpha || ctx?.plane) {
+        for (const r of [ls, ...mirrors]) r.context(ctx?.plane ?? null, lockAlpha);
       }
-      return new V2StrokeEngine(ls, store, brush, sym ?? null, mirrors, { lockAlpha: ctx?.lockAlpha === true, selection: ctx?.selection ?? null });
+      return new V2StrokeEngine(ls, store, brush, sym ?? null, mirrors, { lockAlpha: isMask ? false : ctx?.lockAlpha === true, selection: ctx?.selection ?? null }, isMask);
     } catch (e) {
       for (const r of made) r.free();
       console.warn('[v2] tryCreate threw → legacy fallback:', e);
@@ -567,35 +605,21 @@ export class V2StrokeEngine {
     try {
       const len = this.store.width * this.store.height * 4;
       const pre = new Uint8Array(len);
-      for (let ty = 0; ty * TILE < this.store.height; ty++) {
-        for (let tx = 0; tx * TILE < this.store.width; tx++) {
-          const base = this.store.peek(tx, ty);
-          if (!base) continue;
-          const cols = Math.min(TILE, this.store.width - tx * TILE);
-          const rows = Math.min(TILE, this.store.height - ty * TILE);
-          for (let y = 0; y < rows; y++) {
-            const src = y * TILE * 4;
-            const dst = ((ty * TILE + y) * this.store.width + tx * TILE) * 4;
-            for (let x = 0; x < cols; x++) {
-              pre[dst + x * 4] = base[src + x * 4];
-              pre[dst + x * 4 + 1] = base[src + x * 4 + 1];
-              pre[dst + x * 4 + 2] = base[src + x * 4 + 2];
-              pre[dst + x * 4 + 3] = base[src + x * 4 + 3];
-            }
-          }
-        }
-      }
+      seedFromStore(this.store, pre);
+      if (this.isMask) maskPlane(pre);
       const session = v2Engine.session(pre, this.store.width, this.store.height);
-      // the context rides the op as a record carries it: the one-shot entry reads both
+      // the context rides the op as a record carries it: the one-shot entry reads both.
+      // A mask stroke always runs under lockAlpha so the opaque gray plane stays opaque.
       const op: { brush: unknown; points: unknown[]; seed?: number; symmetry?: V2Symmetry; lockAlpha?: true; selection?: SelectionRle } = {
         brush: this.brush,
         points: this.pts,
         seed: this.brush.seed as number,
         ...(this.sym ? { symmetry: this.sym } : {}),
-        ...(this.ctx.lockAlpha ? { lockAlpha: true as const } : {}),
+        ...(this.isMask || this.ctx.lockAlpha ? { lockAlpha: true as const } : {}),
         ...(this.ctx.selection ? { selection: this.ctx.selection } : {}),
       };
       const dmg = session.stroke(op);
+      const out = this.isMask ? (() => { const b = session.bytes.slice(); maskPlane(b); return b; })() : session.bytes;
       this.exactTiles = new Map();
       const x0i = Math.max(0, Math.floor(dmg.x0 / TILE));
       const y0i = Math.max(0, Math.floor(dmg.y0 / TILE));
@@ -605,7 +629,7 @@ export class V2StrokeEngine {
         for (let tx = x0i; tx <= x1i; tx++) {
           const key = tileKey(tx, ty);
           this.touched.add(key);
-          this.exactTiles.set(key, this.readTileFrom(session.bytes, tx, ty));
+          this.exactTiles.set(key, this.readTileFrom(out, tx, ty));
         }
       }
       session.free();
@@ -625,8 +649,9 @@ export class V2StrokeEngine {
       points: this.pts.map((p) => ({ ...p })),
       seed: this.brush.seed as number,
       ...(this.sym ? { symmetry: { ...this.sym } } : {}),
-      ...(this.ctx.lockAlpha ? { lockAlpha: true as const } : {}),
+      ...(!this.isMask && this.ctx.lockAlpha ? { lockAlpha: true as const } : {}),
       ...(this.ctx.selection ? { selection: this.ctx.selection } : {}),
+      ...(this.isMask ? { target: 'mask' as const } : {}),
     };
   }
 
@@ -639,11 +664,44 @@ export class V2StrokeEngine {
     const x0 = tx * TILE, y0 = ty * TILE;
     const cols = Math.min(TILE, this.store.width - x0);
     const rows = Math.min(TILE, this.store.height - y0);
+    const bufs = [this.ls.bytes, ...this.mirrors.map((m) => m.bytes)];
+    const tile = new Uint8ClampedArray(TILE * TILE * 4);
+    if (this.isMask) {
+      // mask buffers are opaque gray planes (alpha is always 255): with symmetry
+      // passes, pick the pass whose luma moved farthest from the baseline tile
+      const base = bufs.length > 1 ? this.store.peek(tx, ty) : undefined;
+      for (let y = 0; y < rows; y++) {
+        const src = ((y0 + y) * this.store.width + x0) * 4;
+        const dst = y * TILE * 4;
+        for (let x = 0; x < cols; x++) {
+          let bi = 0;
+          if (bufs.length > 1) {
+            const p = dst + x * 4;
+            const baseL = base ? Math.round(0.2126 * base[p] + 0.7152 * base[p + 1] + 0.0722 * base[p + 2]) : 0;
+            let bestDelta = -1;
+            for (let i = 0; i < bufs.length; i++) {
+              const d = Math.abs(bufs[i][src + x * 4] - baseL);
+              if (d > bestDelta) {
+                bestDelta = d;
+                bi = i;
+              }
+            }
+          }
+          const r = bufs[bi][src + x * 4];
+          const g = bufs[bi][src + x * 4 + 1];
+          const b = bufs[bi][src + x * 4 + 2];
+          const l = r === g && g === b ? r : Math.min(255, Math.max(0, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b)));
+          tile[dst + x * 4] = l;
+          tile[dst + x * 4 + 1] = l;
+          tile[dst + x * 4 + 2] = l;
+          tile[dst + x * 4 + 3] = 255;
+        }
+      }
+      return tile;
+    }
     // merge the passes' buffers per pixel: max alpha wins (with its color) —
     // a display-time approximation of the engine's coverage union that never
     // reads darker than any single pass
-    const bufs = [this.ls.bytes, ...this.mirrors.map((m) => m.bytes)];
-    const tile = new Uint8ClampedArray(TILE * TILE * 4);
     for (let y = 0; y < rows; y++) {
       const src = ((y0 + y) * this.store.width + x0) * 4;
       const dst = y * TILE * 4;

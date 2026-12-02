@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps, type Op } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
-import { carriesContext, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, inStrokeListProblem, isMaskRecord, MASK_VERSION, recordContextProblem, SELECTION_MAX_BYTES, versionToCarry, type SelectionRle } from '../src/paint/stroke-context.js';
+import { carriesContext, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, inStrokeListProblem, isMaskRecord, maskPlane, MASK_VERSION, recordContextProblem, SELECTION_MAX_BYTES, versionToCarry, type SelectionRle } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -143,6 +143,16 @@ await test('a mask stroke\'s record: 28 to hold it, the loader\'s words below it
   assert(/target must be "mask"/.test(contextProblem({ target: 'pixels' }, 'x') ?? ''), 'a target is written only for a mask stroke');
   assert(isMaskRecord({ target: 'mask' }) && !isMaskRecord({ kind: 'density', target: 'mask' }) && !isMaskRecord({}), 'what a mask record is');
   assert(/does not go into a layer's strokes/.test(inStrokeListProblem({ target: 'mask' }, 'layers[0].strokes[0]') ?? ''), 'and it has no place in layer.strokes');
+});
+
+await test('maskPlane normalizes a mask to an opaque gray plane by luma (twin of Rust paint_v2::mask_plane)', () => {
+  // coloured translucent pixel (220, 40, 90, 64) → luma 82, opaque; gray opaque stays as-is
+  const px = new Uint8Array([220, 40, 90, 64, 128, 128, 128, 255, 0, 0, 0, 0, 255, 255, 255, 10]);
+  maskPlane(px);
+  assert([...px.slice(0, 4)].join() === '82,82,82,255', `coloured translucent pixel normalized to gray opaque, got ${[...px.slice(0, 4)]}`);
+  assert([...px.slice(4, 8)].join() === '128,128,128,255', `opaque gray untouched, got ${[...px.slice(4, 8)]}`);
+  assert([...px.slice(8, 12)].join() === '0,0,0,255', `transparent black becomes opaque black, got ${[...px.slice(8, 12)]}`);
+  assert([...px.slice(12, 16)].join() === '255,255,255,255', `translucent white becomes opaque white, got ${[...px.slice(12, 16)]}`);
 });
 
 await test('across the languages: the native engine replays a plane the TS encoded', async () => {

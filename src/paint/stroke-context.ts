@@ -280,6 +280,32 @@ export function contextProblem(rec: Record<string, unknown>, what: string): stri
   return null;
 }
 
+const MASK_KR = Math.fround(0.2126);
+const MASK_KG = Math.fround(0.7152);
+const MASK_KB = Math.fround(0.0722);
+
+/**
+ * A mask as the paint engine paints it: an opaque gray plane whose value is
+ * each pixel's luma — the twin of Rust's `paint_v2::mask_plane` (f32
+ * arithmetic, so a non-gray or translucent mask normalizes to the same bytes on
+ * both sides).
+ */
+export function maskPlane(px: Uint8Array | Uint8ClampedArray): void {
+  for (let i = 0; i < px.length; i += 4) {
+    const l = Math.round(
+      Math.fround(
+        Math.fround(Math.fround(MASK_KR * px[i]!) + Math.fround(MASK_KG * px[i + 1]!))
+        + Math.fround(MASK_KB * px[i + 2]!),
+      ),
+    );
+    const v = l < 0 ? 0 : l > 255 ? 255 : l;
+    px[i] = v;
+    px[i + 1] = v;
+    px[i + 2] = v;
+    px[i + 3] = 255;
+  }
+}
+
 /**
  * A stroke record's context and target as the loaders check them: their shape
  * (`contextProblem`), and the version a document needs to hold them — a

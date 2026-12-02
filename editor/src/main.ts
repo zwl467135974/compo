@@ -12,6 +12,7 @@ import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool, type SessionStrokeRecord } from './tools2d.js';
 import { journalAppend, journalClear, journalPopTail, journalRead, journalStrokeOf } from './journal.js';
 import { handSummary, isConv, replayDensity, strokeOf } from '../../src/paint/hand-strokes.js';
+import { maskPlane, versionToCarry } from '../../src/paint/stroke-context.js';
 import { armMark, disarmMark, drawMarks, markArmed, markPointerDown, markPointerMove, markPointerUp, openMarksPanel, openRevisions, openSubmitCorrection, type ReviewDeps, handToolLabel } from './review.js';
 import { openSolidColorDialog, openToneBandsDialog, type ToneBandsDeps } from './solid.js';
 import { openFieldStrokesDialog } from './field-strokes.js';
@@ -5410,29 +5411,34 @@ async function recoverJournal(dir: string): Promise<void> {
     void (async () => {
       const { v2SessionFor } = await import('./v2-brush.js');
       // only the engine's own records need the engine; the default brush's replay through the density brush
-      if (entry.records.some((rec) => rec.kind === undefined)) {
-        const first = doc.getRaster(entry.records[0].layerId);
-        const probe = first ? v2SessionFor(first) : null;
+      const firstEngine = entry.records.find((rec) => rec.kind === undefined);
+      if (firstEngine) {
+        const first = firstEngine.target === 'mask' ? doc.getMaskRaster(firstEngine.layerId) : doc.getRaster(firstEngine.layerId);
+        const probe = first ? v2SessionFor(first, firstEngine.target === 'mask') : null;
         if (!probe) {
           showToast('绘画引擎尚未就绪，记录保留，稍后再试');
           return;
         }
         probe.free();
       }
-      // strokes on different layers do not read each other, so replaying
-      // layer by layer (in record order inside a layer) is the same picture
-      const byLayer = new Map<string, typeof entry.records>();
+      // strokes on different layers — or a layer's pixels vs its mask — do not
+      // read each other, so replaying per (layer, target) in record order is
+      // the same picture
+      const byTarget = new Map<string, { layerId: string; isMask: boolean; recs: typeof entry.records }>();
       for (const rec of entry.records) {
-        if (!doc.getRaster(rec.layerId)) continue;
-        const list = byLayer.get(rec.layerId);
-        if (list) list.push(rec);
-        else byLayer.set(rec.layerId, [rec]);
+        const isMask = rec.target === 'mask';
+        if (!(isMask ? doc.getMaskRaster(rec.layerId) : doc.getRaster(rec.layerId))) continue;
+        const k = `${rec.layerId}\0${isMask ? 'm' : 'p'}`;
+        const bucket = byTarget.get(k);
+        if (bucket) bucket.recs.push(rec);
+        else byTarget.set(k, { layerId: rec.layerId, isMask, recs: [rec] });
       }
       // what follows re-journals every recovered stroke as it is registered
       journalClear(localStorage);
       let applied = 0;
-      for (const [layerId, recs] of byLayer) {
-        const store = doc.getRaster(layerId)!;
+      for (const { layerId, isMask, recs } of byTarget.values()) {
+        const store = (isMask ? doc.getMaskRaster(layerId) : doc.getRaster(layerId))!;
+        const targetLayer = isMask ? doc.paintedMaskLayers.get(layerId) : doc.paintedLayer(layerId);
         const before = new Map<string, Uint8ClampedArray>();
         const after = new Map<string, Uint8ClampedArray>();
         const keys = new Set<string>();
@@ -5447,18 +5453,25 @@ async function recoverJournal(dir: string): Promise<void> {
               if (!before.has(key)) before.set(key, tiles.before.get(key)!.slice());
               after.set(key, tiles.after.get(key)!.slice());
               keys.add(key);
-              doc.paintedLayer(layerId)?.dirtyTiles.add(key);
+              targetLayer?.dirtyTiles.add(key);
             }
             seqs.push(paint.registerStrokeRecord(layerId, rec));
             applied++;
             continue;
           }
-          const session = v2SessionFor(store);
+          const session = v2SessionFor(store, isMask);
           if (!session) continue;
           try {
             const symmetry = (rec as { symmetry?: unknown }).symmetry;
-            // what the stroke was painted under rides the op, as it rode the record: the one-shot entry reads both
-            const dmg = session.stroke({ brush: { ...rec.brush }, points: rec.points, seed: rec.seed, ...(symmetry ? { symmetry } : {}), ...(rec.lockAlpha ? { lockAlpha: true } : {}), ...(rec.selection ? { selection: rec.selection } : {}) });
+            // what the stroke was painted under rides the op, as it rode the record: the one-shot entry reads both.
+            // A mask stroke always paints under lockAlpha over its normalized opaque gray plane.
+            const dmg = session.stroke({
+              brush: { ...rec.brush }, points: rec.points, seed: rec.seed,
+              ...(symmetry ? { symmetry } : {}),
+              ...(isMask || rec.lockAlpha ? { lockAlpha: true } : {}),
+              ...(rec.selection ? { selection: rec.selection } : {}),
+            });
+            const src = isMask ? (() => { const b = session.bytes.slice(); maskPlane(b); return b; })() : session.bytes;
             const x0i = Math.max(0, Math.floor(dmg.x0 / 256));
             const y0i = Math.max(0, Math.floor(dmg.y0 / 256));
             const x1i = Math.floor(Math.min(store.width - 1, Math.max(dmg.x1 - 1, dmg.x0)) / 256);
@@ -5470,7 +5483,6 @@ async function recoverJournal(dir: string): Promise<void> {
                 const cols = Math.min(256, store.width - tx * 256);
                 const rows = Math.min(256, store.height - ty * 256);
                 const tile = new Uint8ClampedArray(256 * 256 * 4);
-                const src = session.bytes;
                 for (let y = 0; y < rows; y++) {
                   const from = ((ty * 256 + y) * store.width + tx * 256) * 4;
                   for (let x = 0; x < cols; x++) {
@@ -5481,7 +5493,7 @@ async function recoverJournal(dir: string): Promise<void> {
                   }
                 }
                 store.tiles.set(key, tile);
-                doc.paintedLayer(layerId)?.dirtyTiles.add(key);
+                targetLayer?.dirtyTiles.add(key);
                 after.set(key, tile);
                 keys.add(key);
               }
@@ -5489,6 +5501,9 @@ async function recoverJournal(dir: string): Promise<void> {
             seqs.push(paint.registerStrokeRecord(layerId, {
               brush: { ...rec.brush }, points: rec.points, seed: rec.seed,
               ...(symmetry ? { symmetry: symmetry as import('./v2-brush.js').V2Symmetry } : {}),
+              ...(!isMask && rec.lockAlpha ? { lockAlpha: true as const } : {}),
+              ...(rec.selection ? { selection: rec.selection } : {}),
+              ...(isMask ? { target: 'mask' as const } : {}),
             }));
             applied++;
           } finally {
@@ -5497,7 +5512,7 @@ async function recoverJournal(dir: string): Promise<void> {
         }
         if (keys.size) {
           doc.live.invalidateLayer(layerId);
-          doc.pushPaintHistory(layerId, '崩溃恢复', before, after, [...keys], false, seqs);
+          doc.pushPaintHistory(layerId, '崩溃恢复', before, after, [...keys], isMask, seqs);
         }
       }
       if (applied > 0) doc.recompose();
@@ -5636,15 +5651,15 @@ function exportStrokeRecords(): void {
     showToast('本文档还没有可导出的 v2 笔画记录（开启 v2 笔刷并画几笔）');
     return;
   }
-  // a record that carries what it was painted under makes this a v27 file (src/paint/stroke-context.ts)
-  const carries = engine.some((r) => r.lockAlpha === true || r.selection !== undefined);
+  // a record that carries what it was painted under makes this v27, a mask
+  // record v28 (src/paint/stroke-context.ts)
   const json = JSON.stringify({
     format: 'compo-strokes',
-    version: carries ? 27 : 13,
+    version: versionToCarry(13, ...engine) ?? 13,
     caveat: 'strokes replay over the layer base raster in recorded order (strokes-as-data)',
     strokes: engine.map((r) => ({
       layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed,
-      ...(r.symmetry ? { symmetry: r.symmetry } : {}), ...(r.lockAlpha ? { lockAlpha: true } : {}), ...(r.selection ? { selection: r.selection } : {}),
+      ...(r.symmetry ? { symmetry: r.symmetry } : {}), ...(r.lockAlpha ? { lockAlpha: true } : {}), ...(r.selection ? { selection: r.selection } : {}), ...(r.target === 'mask' ? { target: 'mask' } : {}),
     })),
     ...(others.total ? { otherEngines: { note: 'strokes the paint engine did not paint — each kind replays through its own engine (src/paint/hand-strokes.ts); 提交修正… carries them', ...others } } : {}),
     ...(undone ? { undone: { note: 'strokes undone and never redone — not in this file', count: undone } } : {}),

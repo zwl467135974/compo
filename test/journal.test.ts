@@ -135,6 +135,21 @@ await test('what a stroke was painted under — the lock, the selection — ride
   assert(!('lockAlpha' in back[1]!) && !('selection' in back[1]!), 'the free stroke gained nothing');
 });
 
+await test('a mask stroke\'s target rides the engine\'s record into the journal and back (format v28)', () => {
+  const sel = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) sel[i] = i < 8 ? 255 : 0;
+  const mask = journalStrokeOf('l', 12, { brush: { size: 6, color: [0, 0, 0, 1], erase: false }, points: [{ x: 2, y: 3, pressure: 1 }], seed: 5, target: 'mask', selection: encodeSelection(sel, 4, 4)! })!;
+  assert(mask.kind === undefined && mask.target === 'mask' && !('lockAlpha' in mask) && typeof mask.selection === 'object', 'the journal stroke keeps target "mask" and its selection, with no lockAlpha');
+  const px = journalStrokeOf('l', 13, { brush: { size: 6 }, points: [{ x: 2, y: 3, pressure: 1 }], seed: 6 })!;
+  assert(px.kind === undefined && !('target' in px), 'a pixel stroke carries no target');
+  const st = shim();
+  journalAppend(st, '/p', mask);
+  journalAppend(st, '/p', px);
+  const back = journalRead(st, '/p')!.records;
+  assert(back.length === 2 && back[0]!.kind === undefined && back[0]!.target === 'mask' && back[0]!.selection?.enc === 'delta1', 'through the storage: target and selection survive');
+  assert(back[1]!.kind === undefined && !('target' in back[1]!), 'the pixel stroke gained no target');
+});
+
 const results = `${passed} passed, ${failed} failed`;
 console.log(`journal: ${results}`);
 if (failed > 0) process.exit(1);

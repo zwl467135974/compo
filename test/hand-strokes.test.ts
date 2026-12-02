@@ -165,6 +165,14 @@ await test('a mask stroke\'s record says so with target "mask", nothing else may
   assert(/does not go into a layer's strokes/.test(inStrokeListProblem(mask, 'layers[0].strokes[0]') ?? ''), 'layer.strokes refuses it');
   assert(inStrokeListProblem({ brush: {}, points: [{ x: 1, y: 2 }], seed: 1 }, 'x') === null, 'a pixel stroke\'s record stays');
   assert(inStrokeListProblem({ kind: 'density', tool: 'brush', target: 'mask' }, 'x') === null, 'a density record\'s own target is its own business');
+  // a mask engine record lives in document space (its bounds box with other doc-space records, not layer-local ones)
+  const maskRec: HandStroke = { brush: { size: 12, color: [0, 0, 0, 1], erase: false }, points: line(15), seed: 2, target: 'mask' };
+  const s = handSummary([maskRec]);
+  assert(s.total === 1 && s.exact === 1 && s.byKind.engine === 1, `summary counts the mask stroke as exact engine, got ${JSON.stringify(s)}`);
+  assert(s.spaces.join() === 'doc' && s.bounds?.space === 'doc', `mask engine record is in doc space, got ${JSON.stringify(s)}`);
+  assert(JSON.stringify(s.tools) === JSON.stringify([{ tool: 'brush', count: 1 }]), `mask strokes (including black-brush erasers) count under brush, got ${JSON.stringify(s.tools)}`);
+  const mixed = handSummary([ENGINE, maskRec]);
+  assert(mixed.spaces.join() === 'layer,doc' && mixed.bounds === null, `pixel and mask engine records live in different spaces, got ${JSON.stringify(mixed)}`);
 });
 
 console.log(`hand-strokes: ${passed} passed, ${failed} failed`);

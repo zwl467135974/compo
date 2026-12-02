@@ -7525,3 +7525,93 @@ record inside a layer's `strokes`, refused by both). Typecheck and the full test
 engine wrote is opaque gray, which changes files that had alpha in the mask
 though not the picture. The mixer and the grain have no mask form yet. `gui/`
 was not rebuilt.
+
+## 2026-12-02 — the editor's mask strokes ride the paint engine (part 3 of 3, second half — brush line complete)
+
+**What was missing.** After 3a the engine and the agent surface supported mask
+targets (format 28), but hand strokes on a mask in the editor were still gated
+off from v2 (`engineRoute` checked `!isMask`) and landed through the legacy
+density brush as `density` records. This unit
+(`scratch/brush-which/order-part3b.md`, the code in `3b.patch`) routes mask
+painting and erasing in the editor through the paint engine, finishing the
+three-part brush line.
+
+**Three decisions the owner left to the planning turn, taken as recommended and
+reported.** (1) Mixer brush and canvas grain on a mask stay on the legacy
+density brush (`kind: "density", target: "mask", space: "doc"`): neither has a
+mask form yet, and `buildV2Brush` also strips `mixer`, `grain`, `colorDynamics`
+and `background` in mask mode so a mask eraser never inherits them. (2) A mask
+eraser is recorded as a black brush (`erase: false`, `target: "mask"`), and
+`handSummary`'s `toolOf` counts it under `brush` without bumping format 28 for
+an informational label; `spaceOf` is updated so engine mask records report
+`'doc'` space. (3) Live preview of mask strokes runs the engine's live renderer
+over a `maskPlane`-normalized opaque gray seed under `lockAlpha: true` and
+lands tiles through the existing `'mask'` visual path (`strokeTilesUpdated` /
+`endStrokeVisual`), with multi-pass symmetry merging by largest luma delta from
+baseline during drag and replacing with `commitExact` on pointer-up.
+
+**What landed.** `maskPlane` in `src/paint/stroke-context.ts` — the dual-target
+TS twin of Rust's `paint_v2::mask_plane` using `Math.fround` f32 arithmetic so
+translucent or coloured masks normalize byte-identically on both sides.
+`editor/src/v2-brush.ts` adds `target?: 'mask'` to `V2BrushSpec` and
+`V2StrokeRecord`, normalizes seeds and `commitExact` buffers via `maskPlane`,
+forces `lockAlpha: true` on the renderer and one-shot op while omitting
+`lockAlpha` from mask records (format 28 rule), and lets `v2SessionFor(store,
+mask)` normalize mask seeds for crash recovery. `editor/src/tools2d.ts` opens
+`engineRoute` for masks (excluding mask mixer/grain), places mask symmetry axes
+at document-space canvas centre, lands live tiles on `'mask'`, and in
+`finishStroke` bakes committed tiles into the store and
+`paintedMaskLayers.dirtyTiles` before `endStrokeVisual` and
+`pushPaintHistory(..., wasMask, [seq])`. `editor/src/journal.ts` and
+`editor/src/main.ts` preserve `target: "mask"` through the crash journal,
+bucket recovery by `(layerId, isMask)` while preserving `lockAlpha`,
+`selection` and `target` on re-registration, and bump `compo-strokes.json`
+exports via `versionToCarry(13, ...engine) ?? 13` (28 with mask records) with
+`target: "mask"`. `editor/src/review.ts`'s `handPicture` fixes three issues
+found while planning: it no longer returns `null` when only the mask was
+painted (no `painted` entry), passes `mask: true` on mask `TileEdit`s so
+`strokeDelta` draws cyan `HAND_MASK`, and marks v2 pixel erasers red.
+`scripts/verify-human-card.ts` splits pixel records (`addStrokes`) and mask
+records (`compo-rs paint-strokes --mask`) and exports `verifyHumanCard` for
+headless testing. Bilingual manuals `brush.md` and `mask-paint.md` updated. No
+Rust source changed.
+
+**Under the split — first unit on the `executor` subagent (`0f4255a`).**
+Planned on GLM-5.4 as a patch, dry-run in a throwaway worktree (the dry-run
+typecheck caught one union-narrowing omission in `hand-strokes.ts`'s `spaceOf`,
+fixed before cutting the patch). Handed directly to the `executor` subagent
+(`account:bigmodel-individual-coding-plan/GLM-5.3-Flash`): 7 requests in ~4.5
+minutes, zero deviation; the accepting turn verified the working-tree diff
+byte-for-byte against `3b.patch`.
+
+**Measured in the running editor** (dev server at `localhost:1421`, fresh
+800×600 v13 document, clean `localStorage`): toggling 「在蒙版上绘画」 and
+painting three mask strokes through the editor's pointer handlers — brush with
+fg `(220, 40, 90)` (luma 82), eraser, and a brush stroke across a `200..400 ×
+300..450` rectangular selection — produced three engine records all carrying
+`target: "mask"` and no `lockAlpha` (the third carrying a `delta1` selection);
+the mask read `[82, 82, 82, 255]` under the brush, `[0, 0, 0, 255]` under the
+eraser, `[82, 82, 82, 255]` inside the selection and `[255, 255, 255, 255]`
+outside, while the layer's pixels (`[224, 232, 240, 255]`) stayed untouched.
+Submitting a correction via 图层 › 提交修正… bumped the document to 28, passed
+both TS `loadProject` and Rust `compo-rs validate`, wrote a revision overlay
+marked in cyan `[0, 190, 255, 255]` on all three strokes (and white outside the
+selection), and replaying the revision's three records through `compo-rs
+paint-strokes --mask` over a fresh white mask matched the editor's saved
+`images/bg.mask.png` with 0 differing bytes out of 1,920,000.
+
+**Measured here.** TypeScript: `stroke-records` 15 → 19 (mask brush & eraser on
+v2 with translucent starting mask and layer `lockAlpha` on; selected &
+symmetric mask strokes replayed byte-for-byte on both wasm session and native
+`compo-rs paint-strokes --mask`; mask mixer/grain and unloaded-engine fallback
+to density; `verifyHumanCard` split verification on a mixed pixel+mask v28
+project); `stroke-context` 9 → 10 (`maskPlane` f32 luma normalization);
+`journal` 7 → 8 (`target: "mask"` round-trip through storage); `hand-strokes` 6
+(added `spaceOf` / `handSummary` assertions for mask engine records). Typecheck and the full test chain, as one command, once: 704 passed, 0 failed (698 at part 3a; the 6 this unit adds). The Rust parity gates: ops PASS, refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 67/0; `cargo test` 123 + 170 + 0. `manual:check` and `manual:ui` ok.
+
+**Not done, and the limits:** mixer brush and canvas grain on a mask remain on
+the legacy density brush. Crash recovery for mask records is covered by
+unit-tested `journalStrokeOf` and code-reviewed `recoverJournal`, not walked
+interactively in the live editor. `gui/` was not rebuilt. With 3b landed, the
+three-part brush line (1, 2a, 2b, 3a, 3b) is complete; queued follow-ups remain
+in the iteration list (3.12–3.16).

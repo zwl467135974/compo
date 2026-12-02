@@ -30,8 +30,9 @@
  *
  * Points are in the space `space` names: layer-local for pixels (what the
  * engine was fed — the CPU-replay source), document space for a mask (it
- * stretches with the layer). Engine and conv records are layer-local; a
- * stamp's points are in document space.
+ * stretches with the layer). Engine records are layer-local for pixels and in
+ * document space for a mask (`target: "mask"`); conv records are layer-local;
+ * a stamp's points are in document space.
  *
  * Dual-target: pure functions over planes; the editor and the agent surface
  * read the same records.
@@ -147,10 +148,10 @@ export const isConv = (s: HandStroke): s is ConvStrokeRecord => s.kind === 'conv
 export const isStamp = (s: HandStroke): s is StampStroke => s.kind === 'stamp';
 export const isEngine = (s: HandStroke): s is EngineStroke => s.kind === undefined;
 
-/** the tool a record names, for the summaries */
+/** the tool a record names, for the summaries — on a mask the engine's eraser is recorded as a black brush (`erase: false`, `target: "mask"`), so it counts under `brush` */
 export const toolOf = (s: HandStroke): string => (s.kind === undefined ? ((s.brush as { erase?: unknown }).erase === true ? 'eraser' : 'brush') : s.tool);
 /** the space a record's points are in */
-export const spaceOf = (s: HandStroke): 'layer' | 'doc' => (s.kind === 'density' ? s.space : s.kind === 'stamp' ? 'doc' : 'layer');
+export const spaceOf = (s: HandStroke): 'layer' | 'doc' => (s.kind === 'density' ? s.space : s.kind === 'stamp' ? 'doc' : s.kind === undefined && s.target === 'mask' ? 'doc' : 'layer');
 
 // ---------------------------------------------------------------- checked ----
 

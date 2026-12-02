@@ -150,7 +150,7 @@ const strokeEditsOf = (doc: DocumentModel, layerId: string): PaintEntry[] => {
 function handPicture(doc: DocumentModel, layerId: string, live: SessionStrokeRecord[]): HTMLCanvasElement | null {
   const painted = doc.painted.get(layerId);
   const m = doc.manifest;
-  if (!painted || !m) return null;
+  if (!m || (!painted && !doc.paintedMaskLayers.get(layerId))) return null;
   const bySeq = new Map(live.map((r) => [r.seq, r] as const));
   const pixels: TileEdit[] = [];
   const mask: TileEdit[] = [];
@@ -158,9 +158,14 @@ function handPicture(doc: DocumentModel, layerId: string, live: SessionStrokeRec
     // only a stroke that erases marks the alpha it took away: a blur spreads alpha thin at an edge, a clone stamp replaces it
     const erase = e.strokeSeqs!.some((seq) => {
       const r = bySeq.get(seq);
-      return r !== undefined && ((r.kind === 'density' && r.tool === 'eraser') || (r.kind === 'stamp' && r.tool === 'background-eraser'));
+      return r !== undefined && (
+        (r.kind === undefined && (r.brush as { erase?: unknown }).erase === true)
+        || (r.kind === 'density' && r.tool === 'eraser')
+        || (r.kind === 'stamp' && r.tool === 'background-eraser')
+      );
     });
-    (e.mask ? mask : pixels).push({ before: e.before, after: e.after, erase });
+    if (e.mask) mask.push({ before: e.before, after: e.after, mask: true });
+    else pixels.push({ before: e.before, after: e.after, erase });
   }
   const canvas = document.createElement('canvas');
   canvas.width = m.canvas.width;
@@ -178,7 +183,7 @@ function handPicture(doc: DocumentModel, layerId: string, live: SessionStrokeRec
     cx.drawImage(sheet, place?.x ?? 0, place?.y ?? 0, place?.width ?? width, place?.height ?? height);
   };
   // the layer's pixels live in its raster, placed by its transform; its mask is a document-sized picture
-  draw(pixels, painted.store.width, painted.store.height, doc.layers.find((l) => l.id === layerId)?.transform);
+  if (painted) draw(pixels, painted.store.width, painted.store.height, doc.layers.find((l) => l.id === layerId)?.transform);
   draw(mask, m.canvas.width, m.canvas.height, undefined);
   return pixels.length || mask.length ? canvas : null;
 }

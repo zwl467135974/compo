@@ -521,13 +521,16 @@ export class PaintTools {
     const ex2 = this.state.v2Extras as { mixer?: { enabled?: boolean }; grainEnabled?: boolean } | undefined;
     // what the stroke is painted under (format v27): the layer's lock, and the
     // selection in its record form. A selection too large to carry encodes to
-    // null (src/paint/stroke-context.ts): such a stroke is the TS brush's, as a
-    // mask-target stroke is
-    const lockAlpha = this.lockAlphaOn(layerId);
-    const selection = selMask && !isMask ? encodeSelection(selMask, selW, store.height) : null;
-    const engineRoute = this.state.v2Brush && !isMask && (!selMask || selection !== null);
-    const mixerOn = engineRoute && t === 'brush' && ex2?.mixer?.enabled === true;
-    const grainOn = engineRoute && t === 'brush' && ex2?.grainEnabled === true;
+    // null (src/paint/stroke-context.ts): such a stroke is the TS brush's.
+    // Mask strokes ride the engine too (format v28) as an opaque gray plane
+    // painted under the lock — only mixer and canvas grain on a mask stay on
+    // the legacy density brush.
+    const lockAlpha = isMask ? false : this.lockAlphaOn(layerId);
+    const maskUnsupported = isMask && t === 'brush' && (ex2?.mixer?.enabled === true || ex2?.grainEnabled === true);
+    const selection = selMask && !maskUnsupported ? encodeSelection(selMask, selW, store.height) : null;
+    const engineRoute = this.state.v2Brush && !maskUnsupported && (!selMask || selection !== null);
+    const mixerOn = engineRoute && !isMask && t === 'brush' && ex2?.mixer?.enabled === true;
+    const grainOn = engineRoute && !isMask && t === 'brush' && ex2?.grainEnabled === true;
     if (mixerOn || grainOn) {
       const store2 = this.doc.getRaster(layerId);
       if (store2) {
@@ -535,17 +538,17 @@ export class PaintTools {
         return true;
       }
     }
-    // the eraser rides the same engine when v2 is on (brush.erase): its
-    // strokes get a data form too — a correction is erasures as often as
-    // it is lines
+    // the eraser rides the same engine when v2 is on (brush.erase on pixels;
+    // a black brush on a mask): its strokes get a data form too — a correction
+    // is erasures as often as it is lines
     if (engineRoute && (t === 'brush' || t === 'eraser')) {
         const v2 = V2StrokeEngine.tryCreate(store, {
           size: Math.max(0.5, this.state.size / Math.max(local.scale, 1e-6)),
           hardness: this.state.hardness,
           opacity: this.state.opacity,
           flow: this.state.flow,
-          color,
-          erase: t === 'eraser',
+          color: isMask && t === 'eraser' ? [0, 0, 0] : color,
+          erase: isMask ? false : t === 'eraser',
           pressureSize: this.state.pressureSize,
           // the 设置 dialog's extras (spacing, scatter, dynamics jitters and
           // curves, texture, tips) — translateExtras reshapes them into the
@@ -560,16 +563,17 @@ export class PaintTools {
             // One-Euro: the adaptive cutoff (beta rides the engine default)
             oneEuro: this.state.smoothingMode === 'oneEuro',
           },
-          // paint symmetry: the axis center mapped into the layer-local frame
-          // the points live in (canvas center in doc space)
+          // paint symmetry: the axis center mapped into the points' frame
+          // (document space for a mask, layer-local for pixels)
           ...(this.state.symmetryMode !== 'off'
             ? (() => {
                 const m = this.doc.manifest;
-                const c = m ? this.doc.docToLocal(layerId, m.canvas.width / 2, m.canvas.height / 2) : null;
+                const c = m ? (isMask ? { x: m.canvas.width / 2, y: m.canvas.height / 2 } : this.doc.docToLocal(layerId, m.canvas.width / 2, m.canvas.height / 2)) : null;
                 return c ? { symmetry: { mode: this.state.symmetryMode, center: [c.x, c.y] as [number, number] } } : {};
               })()
             : {}),
           context: { lockAlpha, selection, plane: selMask },
+          ...(isMask ? { target: 'mask' as const } : {}),
         });
         if (v2) {
           v2.onTiles = (tiles) => this.v2TilesLanded(tiles);
@@ -1065,7 +1069,7 @@ export class PaintTools {
   private v2TilesLanded(tiles: Array<{ key: string; tile: Uint8ClampedArray }>): void {
     if (!this.stroke?.v2) return;
     for (const { key, tile } of tiles) this.stroke.display.set(key, tile);
-    this.doc.strokeTilesUpdated(this.stroke.layerId, tiles.map((t2) => t2.key), this.stroke.display, 'pixels');
+    this.doc.strokeTilesUpdated(this.stroke.layerId, tiles.map((t2) => t2.key), this.stroke.display, this.strokeIsMask ? 'mask' : 'pixels');
   }
 
   /** Rebuilds a live stroke record on the CPU engine, replaying every recorded
@@ -1136,14 +1140,18 @@ export class PaintTools {
       const v2 = active.v2;
       v2.onTiles = null;
       const keys = v2.finish();
-      this.doc.endStrokeVisual(active.layerId, 'pixels');
-      if (keys.length === 0) return;
+      const target = wasMask ? 'mask' : 'pixels';
+      if (keys.length === 0) {
+        this.doc.endStrokeVisual(active.layerId, target);
+        return;
+      }
       // keep the replay record (item 37 human→data) even before the export
       // UI reads it — the record IS the stroke's data form
       const rec = v2.exportRecord();
       const strokeSeq = rec ? this.registerStrokeRecord(active.layerId, rec) : undefined;
       const before = new Map<string, Uint8ClampedArray>();
       const after = new Map<string, Uint8ClampedArray>();
+      const targetLayer = wasMask ? this.doc.paintedMaskLayers?.get(active.layerId) : this.doc.paintedLayer(active.layerId);
       for (const key of keys) {
         before.set(key, v2.baselinePixels(key));
         const tile = v2.tilePixels(key);
@@ -1153,9 +1161,11 @@ export class PaintTools {
         // the next stroke seeds from the unchanged store and erases it
         // tile-by-tile (the 后笔擦前笔 bug)
         active.store.tiles.set(key, tile.slice());
-        this.doc.paintedLayer(active.layerId)?.dirtyTiles.add(key);
+        targetLayer?.dirtyTiles.add(key);
       }
-      this.doc.pushPaintHistory(active.layerId, label, before, after, keys, false, strokeSeq === undefined ? undefined : [strokeSeq]);
+      this.doc.endStrokeVisual(active.layerId, target);
+      if (!wasMask) this.pushRecent();
+      this.doc.pushPaintHistory(active.layerId, label, before, after, keys, wasMask, strokeSeq === undefined ? undefined : [strokeSeq]);
       return;
     }
     if (active.gpu) {

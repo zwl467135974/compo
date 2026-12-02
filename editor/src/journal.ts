@@ -20,10 +20,11 @@ export type JournalStroke = JournalBase & (EngineStroke | DensityStroke);
 
 /** What the journal keeps of a committed stroke, or null when it cannot be
  *  replayed off the page (a conv stroke, a stamp stroke). The engine's
- *  record keeps what it was painted under too — the lock and the selection
- *  (format v27) — so the recovery replays it as it was painted. */
+ *  record keeps what it was painted under too — the lock, the selection
+ *  (format v27) and `target: "mask"` (format v28) — so the recovery replays it
+ *  as it was painted. */
 export function journalStrokeOf(layerId: string, seq: number, stroke: HandStroke): JournalStroke | null {
-  if (stroke.kind === undefined) return { layerId, seq, brush: structuredClone(stroke.brush), points: stroke.points.map((p) => ({ ...p })), seed: stroke.seed, ...(stroke.symmetry !== undefined ? { symmetry: stroke.symmetry } : {}), ...(stroke.lockAlpha ? { lockAlpha: true } : {}), ...(stroke.selection ? { selection: structuredClone(stroke.selection) } : {}) };
+  if (stroke.kind === undefined) return { layerId, seq, brush: structuredClone(stroke.brush), points: stroke.points.map((p) => ({ ...p })), seed: stroke.seed, ...(stroke.symmetry !== undefined ? { symmetry: stroke.symmetry } : {}), ...(stroke.lockAlpha ? { lockAlpha: true } : {}), ...(stroke.selection ? { selection: structuredClone(stroke.selection) } : {}), ...(stroke.target === 'mask' ? { target: 'mask' as const } : {}) };
   if (stroke.kind === 'density') return { layerId, seq, ...structuredClone(stroke) };
   return null;
 }
