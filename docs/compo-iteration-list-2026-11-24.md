@@ -384,8 +384,12 @@ the only way back to the legacy brush, and since part 2b the manual points at
 it. Make the bar fit or fold, so the engine's switch and its settings are
 reachable without scrolling at any window width.
 
-*2026-12-01 opened, on the owner's decision; measured in the running editor
-at 1280×720 (ROADMAP, part 2b). Not started.*
+*2026-12-02 closed (ROADMAP).* `#options-bar` and `.opt-group` tightened and
+enabled `flex-wrap: wrap` (`editor/src/style.css`): at 1280×720 all 11 brush
+controls fit on a single 30-px row (`scrollWidth = 1280`, rightmost
+「v2 设置…」 at 1191 px, clickable without scrolling); at 1024×720 and 800×600
+the bar folds cleanly to two rows (50 px tall, 0 px horizontal overflow) and
+the canvas viewport resizes below it.
 
 **3.13 The Rust mirror rasterizes the stroke library (agent, S).** Through
 the TS engine `setStrokes` re-materializes the layer — the PNG is the

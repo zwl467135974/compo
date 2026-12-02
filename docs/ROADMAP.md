@@ -7615,3 +7615,34 @@ unit-tested `journalStrokeOf` and code-reviewed `recoverJournal`, not walked
 interactively in the live editor. `gui/` was not rebuilt. With 3b landed, the
 three-part brush line (1, 2a, 2b, 3a, 3b) is complete; queued follow-ups remain
 in the iteration list (3.12–3.16).
+
+## 2026-12-02 — the brush options bar fits at 1280 and wraps below it (3.12)
+
+**What was missing.** With the brush tool active `#options-bar` was 1522 px
+wide on a fixed 30-px `overflow-x: auto` strip; at a 1280-px window it
+overflowed by 242 px with no visible scrollbar, cutting 「压感尺寸」 at the
+edge and pushing 「v2 绘画引擎」 and 「v2 设置…」 off-screen.
+
+**What landed.** `editor/src/style.css` tightens `.opt-group` gaps, range
+slider widths (90 → 62 px), numeric readout min-widths (34 → 28 px,
+`tabular-nums`), and options-bar `select`/`button` padding, hides the unused
+trailing `#options-bar .spacer`, and turns on `flex-wrap: wrap` with
+`min-height: 30px; flex-shrink: 0` so narrower windows fold cleanly onto a
+second row while `#viewport`'s existing `ResizeObserver` resizes the canvas
+below it.
+
+**Under the split.** Planned on GLM-5.4 as `scratch/iter-3-12/3-12.patch`
+(1 file, +11/−8), measured live in a throwaway worktree at 1280×720, 1024×720
+and 800×600; executed by the `executor` subagent (GLM-5.3-Flash) in 5 requests
+and 39 seconds with zero deviation.
+
+**Measured in the running editor** (main tree dev server at `localhost:1421`,
+`demo/sunset.compo`, brush tool): at 1280×720 `scrollWidth = 1280` (0 px
+overflow), height 30 px (single row), all 11 brush controls ending at 1191 px
+(「压感尺寸」 976..1037, 「v2 绘画引擎」 1046..1121, 「v2 设置…」 1130..1191),
+and clicking 「v2 设置…」 without scrolling opened the 「v2 笔刷设置」 dialog.
+Measured in dry-run at 1024×720 and 800×600: `scrollWidth === clientWidth`
+(0 px overflow), height 50 px (two rows), `#viewport` top flush with
+`#options-bar` bottom (`114 px`). `manual:ui` ok. CSS + docs only: the TS and
+Rust trees are identical to `62cd478` (704 passed, 0 failed), so the full gate
+was not re-run. `gui/` was not rebuilt.

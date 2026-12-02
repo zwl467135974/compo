@@ -5170,3 +5170,13 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 **在这里量到的。** TypeScript：`stroke-records` 15 → 19（带透明度的初始蒙版与开启图层 `lockAlpha` 下的蒙版画笔和橡皮；带选区与带对称的蒙版笔画在 wasm 会话和原生 `compo-rs paint-strokes --mask` 上逐字节一致；蒙版混色笔/画布纹理与引擎未加载退回密度笔刷；`verifyHumanCard` 对混合像素+蒙版 v28 项目的分流校验）；`stroke-context` 9 → 10（`maskPlane` f32 亮度归一）；`journal` 7 → 8（`target: "mask"` 进出存储往返）；`hand-strokes` 6 项（补蒙版引擎记录的 `spaceOf` 与 `handSummary` 断言）。类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败（第三段前一半是 698；加这一段新增的 6 项）。Rust 对拍闸门：ops PASS，refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 67/0；`cargo test` 123 加 170 加 0。`manual:check` 与 `manual:ui` 过。
 
 **没做的，与限度：**蒙版上的混色笔与画布纹理仍走旧密度笔刷。蒙版记录的崩溃恢复由无头测试覆盖了 `journalStrokeOf` 并代码核查了 `recoverJournal`，没有在运行中的编辑器里交互走一遍。`gui/` 没有重建。3b 落地后，画笔三段线（1、2a、2b、3a、3b）全部完成；后续项仍在迭代清单里排队（3.12–3.16）。
+
+## 2026-12-02——画笔选项栏在 1280 宽单行放下、更窄时自动折行（3.12）
+
+**原先缺什么。** 画笔工具下 `#options-bar` 宽 1522 像素、固定 30 像素高横向滚动；在 1280 宽的窗口里溢出 242 像素而滚动条看不出来，「压感尺寸」在边缘被切掉，「v2 绘画引擎」和「v2 设置…」在屏外。
+
+**落了什么。** `editor/src/style.css` 收紧 `.opt-group` 间距、滑块宽度（90→62 像素）、数值读数最小宽（34→28 像素，`tabular-nums`）以及选项栏内 `select`/`button` 内边距，隐藏未用的尾部 `#options-bar .spacer`，并将 `#options-bar` 与 `.opt-group` 改为 `flex-wrap: wrap`、`min-height: 30px; flex-shrink: 0`，更窄窗口自动折成两行，画布由现有的 `ResizeObserver` 自动贴底缩放。
+
+**分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-12/3-12.patch`（1 个文件，+11/−8），在一次性工作树里于 1280×720、1024×720、800×600 下实测；`executor` 子代理（GLM-5.3-Flash）5 次请求、39 秒完成，零偏差。
+
+**在运行中的编辑器里量到的**（主树开发服务器 `localhost:1421`，`demo/sunset.compo`，画笔工具）：1280×720 下 `scrollWidth = 1280`（零溢出）、高 30 像素（单行），全部 11 个画笔控件最右到 1191 像素（「压感尺寸」976..1037、「v2 绘画引擎」1046..1121、「v2 设置…」1130..1191），不滚动直接点击「v2 设置…」打开了「v2 笔刷设置」对话框。试跑时在 1024×720 与 800×600 下量得：`scrollWidth === clientWidth`（零溢出）、高 50 像素（两行），画布顶边紧贴选项栏底边（114 像素）。`manual:ui` 过。仅改样式与文档，TS 与 Rust 树与 `62cd478`（704 项 0 失败）相同，全量链没有为它重跑。`gui/` 没有重建。
