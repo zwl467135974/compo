@@ -435,6 +435,20 @@ five).
 *2026-12-01 opened, on the owner's decision; found while planning part 2b
 (ROADMAP). Not started.*
 
+**3.16 The stroke library takes mask records (agent, S to M).** Since part
+3a an engine record can say `target: "mask"` (format 28), but it travels in a
+revision and in the journal only: a layer's `strokes` rasterizes the layer's
+pixels, so the list, `setStrokes`, `addStrokes` and `strokePath { record:
+true, target: "mask" }` refuse the record by name. Done when the list holds
+both kinds and its rasterization materializes the layer's pixels and its mask
+each from its own records — the TS engine's `replayStrokes` and the native
+`paint-strokes --mask`, per target — both validators accept a mask record in
+the list at 28 and refuse it below, and `record: true` records a mask stroke
+beside the pixel ones. Its Rust half waits on 3.13.
+
+*2026-12-02 opened on the planning turn's recommendation, under the owner's
+leave to decide; not started.*
+
 ## 4. Corrections to the agent-side list
 
 1. Mask refinement is not missing. The editor has a full selection toolkit
