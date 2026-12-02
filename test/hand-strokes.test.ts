@@ -13,7 +13,7 @@
 import { Stroke } from '../src/paint/stroke.js';
 import { RasterStore, TILE } from '../src/paint/tiles.js';
 import { HAND_ERASED, HAND_MASK, densityStrokesAlone, handStrokeProblem, handSummary, replayDensity, strokeDelta, type DensityStroke, type HandStroke } from '../src/paint/hand-strokes.js';
-import { encodeSelection, inStrokeListProblem } from '../src/paint/stroke-context.js';
+import { encodeSelection } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -158,13 +158,10 @@ await test('an engine record may carry its context; a broken one is refused nami
   assert(/selection\.data/.test(handStrokeProblem({ ...good, selection: { ...sel, data: sel.data.slice(0, 3) } }) ?? ''), 'a torn plane');
 });
 
-await test('a mask stroke\'s record says so with target "mask", nothing else may say a target, and layer.strokes refuses it', () => {
+await test('a mask stroke\'s record says so with target "mask", nothing else may say a target, and its space is doc', () => {
   const mask = { brush: {}, points: [{ x: 1, y: 2 }], seed: 1, target: 'mask' };
   assert(handStrokeProblem(mask) === null, `a mask record: ${handStrokeProblem(mask)}`);
   assert(/target must be "mask"/.test(handStrokeProblem({ ...mask, target: 'pixels' }) ?? ''), 'an engine record\'s target is written only for a mask stroke');
-  assert(/does not go into a layer's strokes/.test(inStrokeListProblem(mask, 'layers[0].strokes[0]') ?? ''), 'layer.strokes refuses it');
-  assert(inStrokeListProblem({ brush: {}, points: [{ x: 1, y: 2 }], seed: 1 }, 'x') === null, 'a pixel stroke\'s record stays');
-  assert(inStrokeListProblem({ kind: 'density', tool: 'brush', target: 'mask' }, 'x') === null, 'a density record\'s own target is its own business');
   // a mask engine record lives in document space (its bounds box with other doc-space records, not layer-local ones)
   const maskRec: HandStroke = { brush: { size: 12, color: [0, 0, 0, 1], erase: false }, points: line(15), seed: 2, target: 'mask' };
   const s = handSummary([maskRec]);

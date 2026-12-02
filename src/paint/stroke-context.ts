@@ -254,18 +254,6 @@ export function versionToCarry(version: number, ...recs: unknown[]): 27 | 28 | n
 }
 
 /**
- * A layer's `strokes` list rasterizes the layer's pixels, so a mask stroke's
- * record does not go into it: it travels in a revision and in the journal.
- * What the loader and the stroke-library ops check; null for any other record.
- * A `target` is written only for a mask stroke, so any engine record that
- * carries one is refused here, whatever it says.
- */
-export function inStrokeListProblem(rec: Record<string, unknown>, what: string): string | null {
-  if (rec.kind !== undefined || rec.target === undefined) return null;
-  return `${what}: a mask stroke's record (target "mask") does not go into a layer's strokes — the list rasterizes the layer's pixels; it travels in a revision`;
-}
-
-/**
  * A stroke record's two context fields, their shape only — what the loaders
  * and the stroke-library ops (setStrokes, addStrokes) both check: `lockAlpha`
  * is written only as `true`, the selection decodes, and `target` is written

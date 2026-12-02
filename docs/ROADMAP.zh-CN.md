@@ -5210,3 +5210,13 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 **分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-15/3-15.patch`（2 个文件，+247/−40），在一次性工作树编译试跑；`executor` 子代理（GLM-5.3-Flash）12 次请求、约 8.5 分钟完成，零偏差。
 
 **在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败。Rust 对拍闸门：ops PASS（新增 19 项 `guard:` 对拍），refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 77/0；`cargo test` 123 加 172 加 0（新增 1 项单元测试）。双语迭代清单已关闭 3.15。
+
+## 2026-12-02——笔画库认蒙版记录（3.16）——迭代清单 3.12–3.16 全部关闭
+
+**原先缺什么。** 画笔第三段前一半之后，引擎记录可以写 `target: "mask"`（格式 28），但它只走修订和日志：图层的 `strokes` 栅格化的是图层的像素，所以清单本身、`setStrokes`、`addStrokes` 和 `strokePath { record: true, target: "mask" }` 都按名字拒绝它。
+
+**落了什么。** `layer.strokes` 在像素记录旁边接收蒙版记录：`inStrokeListProblem` / `in_stroke_list_problem` 的拒绝从 loader、两个校验器与三个 op（TS 与 Rust）里全部移除。`strokePath { brush, target: "mask", record: true }` 在两个引擎上都把笔画（带 `by: "agent"`）记入 `layer.strokes`。TS `replayStrokes` 与 Rust `replay_strokes_onto` 按 `isMaskRecord` / `is_mask_record` 拆分清单：像素记录栅格化图层的 `imageFile`（`setStrokes` 清空为透明，`addStrokes` 增量追加），蒙版记录栅格化 `layer.mask.file`（缺失时新建画布尺寸全白蒙版，`setStrokes` 重置全白，`addStrokes` 增量追加，经 `paint-strokes --mask` / `stroke_v2_execute_mask_plane` 重放），并由 `versionToCarry` / `MASK_VERSION` 把文档带到 28。两个校验器在 28 接受清单里的蒙版记录、在 28 以下以「needs version 28」拒绝。`scripts/rust-ops-parity.mjs` 把原来的「两边拒绝」用例换成蒙版笔画 `record: true` 与混合像素+蒙版 `setStrokes` + `addStrokes` 两项双 PNG 逐字节对拍；`scripts/rust-validate-parity.mjs` 77→78。双语更新 `docs/format.md` 与 headless-painting 手册（含生成物 `skills/headless-painting.md`）。
+
+**分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-16/3-16.patch`（17 个文件，+298/−212），在一次性工作树里编译、双目标类型检查、测试一次通过；`executor` 子代理（GLM-5.3-Flash）10 次请求、约 10.3 分钟完成，零偏差。
+
+**在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败（本单元是原地改写一项 `stroke-op` 测试，项数不变）。Rust 对拍闸门：ops PASS（新增 2 项逐字节对拍），refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 78/0（77→78）；`cargo test` 123 加 172 加 0。双语迭代清单同步更新：3.12、3.13、3.14、3.15、3.16 至今日全部关闭。

@@ -23,7 +23,7 @@ import { boxBlur3 } from './adjustments.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
-import { contextProblem, inStrokeListProblem, versionToCarry } from './paint/stroke-context.js';
+import { contextProblem, isMaskRecord, versionToCarry } from './paint/stroke-context.js';
 import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from './paint/tone-bands.js';
 import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPath } from './hygiene-node.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
@@ -785,65 +785,71 @@ async function convMaterialize(root: string, layer: Layer, records: Array<{ tool
  *  layer-local points, so the mapping is identity. `from` replays only the
  *  tail (addStrokes' incremental half). */
 async function replayStrokes(root: string, layer: Layer, records: Array<Record<string, unknown>>, from = 0): Promise<void> {
-  if (!layer.imageFile) throw new Error('replayStrokes: needs an image layer');
   const engine = findNativeEngine();
   if (!engine) {
     throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
   }
-  const png = resolve(root, layer.imageFile);
-  const tmp = resolve(tmpdir(), `compo-replay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  mkdirSync(tmp, { recursive: true });
-  try {
-    for (const rec of records) {
-      // records normally carry engine-native colours (0..1); a record with
-      // 8-bit channels (or 3-channel RGB) is normalized defensively — the
-      // engine clamps >1 to white, which painted whole strokes white
-      const recBrush = rec.brush as Record<string, unknown>;
-      for (const key of ['color', 'background'] as const) {
-        const c = recBrush[key] as number[] | undefined;
-        if (!Array.isArray(c)) continue;
-        if (c.some((v) => v > 1)) {
-          recBrush[key] = [c[0] / 255, c[1] / 255, c[2] / 255, (c[3] ?? 1) > 1 ? (c[3] as number) / 255 : (c[3] ?? 1)];
-        } else if (c.length === 3) {
-          recBrush[key] = [c[0], c[1], c[2], 1];
+  const tail = records.slice(from);
+  if (tail.length === 0) return;
+  const pixelTail: Array<Record<string, unknown>> = [];
+  const maskTail: Array<Record<string, unknown>> = [];
+  for (const rec of records) {
+    // records normally carry engine-native colours (0..1); a record with
+    // 8-bit channels (or 3-channel RGB) is normalized defensively — the
+    // engine clamps >1 to white, which painted whole strokes white
+    const recBrush = rec.brush as Record<string, unknown>;
+    for (const key of ['color', 'background'] as const) {
+      const c = recBrush[key] as number[] | undefined;
+      if (!Array.isArray(c)) continue;
+      if (c.some((v) => v > 1)) {
+        recBrush[key] = [c[0] / 255, c[1] / 255, c[2] / 255, (c[3] ?? 1) > 1 ? (c[3] as number) / 255 : (c[3] ?? 1)];
+      } else if (c.length === 3) {
+        recBrush[key] = [c[0], c[1], c[2], 1];
+      }
+    }
+  }
+  for (const rec of tail) (isMaskRecord(rec) ? maskTail : pixelTail).push(rec);
+  const runTarget = (relFile: string, list: Array<Record<string, unknown>>, mask: boolean): void => {
+    if (list.length === 0) return;
+    const png = resolve(root, relFile);
+    const tmp = resolve(tmpdir(), `compo-replay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    mkdirSync(tmp, { recursive: true });
+    try {
+      // the engine writes the PNG itself: the snapshots keep what it replaces
+      keepForSnapshots(root, relFile);
+      const maskArgs = mask ? ['--mask'] : [];
+      // one process per slice (`replaySlice`): the PNG is decoded and encoded once a slice
+      let resume = 0;
+      for (let at = 0; list.length - at > 1; at += replaySlice()) {
+        const listPath = resolve(tmp, `records-${at}.json`);
+        writeFileSync(listPath, JSON.stringify(list.slice(at, at + replaySlice())));
+        const res = spawnSync(engine, ['paint-strokes', png, listPath, '--sx', '1', '--sy', '1', ...maskArgs], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
         }
+        if (res.status !== 0) break;
+        resume = at + replaySlice();
       }
-    }
-    // one process per slice of the tail (`replaySlice`): the layer PNG is
-    // decoded and encoded once a slice. (The per-record pass below spends both
-    // on every stroke — in the thousands that is most of a replay's time, and
-    // a plan from `fieldStrokes` runs to tens of thousands.) Each slice starts
-    // from the file the last one wrote, which a PNG carries without loss.
-    // the engine writes the layer PNG itself: the snapshots keep what it replaces
-    if (records.length > from) keepForSnapshots(root, layer.imageFile);
-    // where the per-record pass picks up: a slice that failed, a single
-    // record left over, or nothing once the last slice took the tail
-    let resume = from;
-    for (let at = from; records.length - at > 1; at += replaySlice()) {
-      const listPath = resolve(tmp, `records-${at}.json`);
-      writeFileSync(listPath, JSON.stringify(records.slice(at, at + replaySlice())));
-      const res = spawnSync(engine, ['paint-strokes', png, listPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-      if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
+      for (let i = resume; i < list.length; i++) {
+        const opPath = resolve(tmp, `r${i}.json`);
+        writeFileSync(opPath, JSON.stringify(list[i]));
+        const res = spawnSync(engine, ['paint-stroke', png, opPath, '--sx', '1', '--sy', '1', ...maskArgs], { encoding: 'utf8' });
+        if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
+        }
+        if (res.status !== 0) throw new Error(`replayStrokes: stroke ${i}: ${res.stderr?.trim() || `exit ${res.status}`}`);
       }
-      // a failure leaves the PNG as the slice found it (the engine encodes only
-      // at the end): an engine older than the batch command, or a record it
-      // refused, is answered by the per-record pass from that slice, which
-      // names the record
-      if (res.status !== 0) break;
-      resume = at + replaySlice();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
     }
-    for (let i = resume; i < records.length; i++) {
-      const opPath = resolve(tmp, `r${i}.json`);
-      writeFileSync(opPath, JSON.stringify(records[i]));
-      const res = spawnSync(engine, ['paint-stroke', png, opPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8' });
-      if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
-      }
-      if (res.status !== 0) throw new Error(`replayStrokes: stroke ${i}: ${res.stderr?.trim() || `exit ${res.status}`}`);
-    }
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
+  };
+  if (pixelTail.length > 0) {
+    if (!layer.imageFile) throw new Error('replayStrokes: needs an image layer');
+    runTarget(layer.imageFile, pixelTail, false);
+  }
+  if (maskTail.length > 0) {
+    if (!layer.mask?.file) throw new Error('replayStrokes: mask records need a layer mask');
+    runTarget(layer.mask.file, maskTail, true);
   }
 }
 
@@ -884,11 +890,10 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
   if (op.discrete !== undefined) throw new Error('strokePath v2: discrete is legacy-tool semantics');
   // which raster takes the stroke: the layer's pixels, or its mask (created
   // full-white and canvas-size on first paint — the editor's getMaskRaster
-  // contract, and the legacy tools' rule). A mask stroke's record does not
-  // rasterize the layer's pixels, so `record` is refused for it
+  // contract, and the legacy tools' rule). Since 3.16 `record: true` records
+  // mask strokes beside pixel strokes in `layer.strokes` (format v28).
   const target = (op.target as string | undefined) ?? 'pixels';
   if (target !== 'pixels' && target !== 'mask') throw new Error('strokePath: target must be "pixels" or "mask"');
-  if (target === 'mask' && op.record) throw new Error('strokePath v2: a mask stroke\'s record (target "mask") does not go into a layer\'s strokes — the list rasterizes the layer\'s pixels; it travels in a revision');
   let relFile: string;
   if (target === 'mask') {
     if (layer.mask) {
@@ -1738,26 +1743,43 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`setStrokes: strokes[${si}].seed must be a number`);
         const context = contextProblem(st as Record<string, unknown>, `setStrokes: strokes[${si}]`);
         if (context) throw new Error(context);
-        const list = inStrokeListProblem(st as Record<string, unknown>, `setStrokes: strokes[${si}]`);
-        if (list) throw new Error(list);
       });
       layer.strokes = stampRecords(op.strokes as Array<Record<string, unknown>>);
       if (m.version < 13) m.version = 13;
-      // …and a record carrying what it was painted under takes it to 27 (src/paint/stroke-context.ts)
+      // …27 for context (lockAlpha/selection), 28 for mask records (target: "mask")
       const carries = versionToCarry(m.version, ...(op.strokes as unknown[]));
       if (carries) m.version = carries;
-      // P1.4: the PNG is the rasterization of the stroke list — re-materialize
+      // P1.4 / 3.16: materialize the layer's pixels and mask each from its own records
       if (layer.strokes.length > 0) {
-        if (!layer.imageFile) {
-          const rel = `images/${id}.png`;
-          writeBlankPng(root, rel, m.canvas.width, m.canvas.height);
-          layer.imageFile = rel;
-        }
+        const hasPixels = layer.strokes.some((r) => !isMaskRecord(r));
+        const hasMask = layer.strokes.some((r) => isMaskRecord(r));
         const { loadImage } = await import('@napi-rs/canvas');
-        const img = await loadImage(resolve(root, layer.imageFile));
-        const cv = createCanvas(img.width, img.height);
-        cv.getContext('2d').clearRect(0, 0, img.width, img.height);
-        writeProjectFile(root, layer.imageFile, cv.toBuffer('image/png'));
+        if (hasPixels) {
+          if (!layer.imageFile) {
+            const rel = `images/${id}.png`;
+            writeBlankPng(root, rel, m.canvas.width, m.canvas.height);
+            layer.imageFile = rel;
+          }
+          const img = await loadImage(resolve(root, layer.imageFile));
+          const cv = createCanvas(img.width, img.height);
+          cv.getContext('2d').clearRect(0, 0, img.width, img.height);
+          writeProjectFile(root, layer.imageFile, cv.toBuffer('image/png'));
+        }
+        if (hasMask) {
+          if (!layer.mask) {
+            const rel = `images/${id}.mask.png`;
+            synthesizePng(root, resolve(root, rel), { width: m.canvas.width, height: m.canvas.height, background: '#ffffff', shapes: [] });
+            layer.mask = { file: rel, enabled: true, linked: true };
+            if (layer.isGroup === true && m.version < 3) m.version = 3;
+          } else {
+            const mimg = await loadImage(resolve(root, layer.mask.file));
+            const cv = createCanvas(mimg.width, mimg.height);
+            const cx = cv.getContext('2d');
+            cx.fillStyle = '#ffffff';
+            cx.fillRect(0, 0, mimg.width, mimg.height);
+            writeProjectFile(root, layer.mask.file, cv.toBuffer('image/png'));
+          }
+        }
         await replayStrokes(root, layer, layer.strokes, 0);
         console.error(`setStrokes ${id}: ${layer.strokes.length} strokes replayed`);
       }
@@ -1779,19 +1801,24 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`addStrokes: strokes[${si}].seed must be a number`);
         const context = contextProblem(st as Record<string, unknown>, `addStrokes: strokes[${si}]`);
         if (context) throw new Error(context);
-        const list = inStrokeListProblem(st as Record<string, unknown>, `addStrokes: strokes[${si}]`);
-        if (list) throw new Error(list);
       });
-      layer.strokes = [...existing, ...stampRecords(op.strokes as Array<Record<string, unknown>>)];
+      const appended = stampRecords(op.strokes as Array<Record<string, unknown>>);
+      layer.strokes = [...existing, ...appended];
       if (m.version < 13) m.version = 13;
-      // …and a record carrying what it was painted under takes it to 27, the appended ones too
+      // …27 for context, 28 for mask records, the appended ones too
       const carries = versionToCarry(m.version, ...(op.strokes as unknown[]));
       if (carries) m.version = carries;
-      // P1.4: incremental materialization — only the appended tail replays
-      if (!layer.imageFile) {
+      // P1.4 / 3.16: incremental materialization — only the appended tail replays, per target
+      if (appended.some((r) => !isMaskRecord(r)) && !layer.imageFile) {
         const rel = `images/${id}.png`;
         writeBlankPng(root, rel, m.canvas.width, m.canvas.height);
         layer.imageFile = rel;
+      }
+      if (appended.some((r) => isMaskRecord(r)) && !layer.mask) {
+        const rel = `images/${id}.mask.png`;
+        synthesizePng(root, resolve(root, rel), { width: m.canvas.width, height: m.canvas.height, background: '#ffffff', shapes: [] });
+        layer.mask = { file: rel, enabled: true, linked: true };
+        if (layer.isGroup === true && m.version < 3) m.version = 3;
       }
       await replayStrokes(root, layer, layer.strokes, existing.length);
       console.error(`addStrokes ${id}: +${op.strokes.length} strokes replayed`);

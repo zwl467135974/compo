@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps, type Op } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
-import { carriesContext, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, inStrokeListProblem, isMaskRecord, maskPlane, MASK_VERSION, recordContextProblem, SELECTION_MAX_BYTES, versionToCarry, type SelectionRle } from '../src/paint/stroke-context.js';
+import { carriesContext, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, isMaskRecord, maskPlane, MASK_VERSION, recordContextProblem, SELECTION_MAX_BYTES, versionToCarry, type SelectionRle } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -132,7 +132,7 @@ await test('the version a document moves to: 27 when a record carries a context,
   assert(contextProblem({ kind: 'density', lockAlpha: false }, 'x') === null, 'the other kinds are not its business');
 });
 
-await test('a mask stroke\'s record: 28 to hold it, the loader\'s words below it, and no place in layer.strokes', () => {
+await test('a mask stroke\'s record: 28 to hold it, and the loader\'s words below it', () => {
   const plain = { brush: {}, points: [{ x: 1, y: 2 }] };
   assert(MASK_VERSION === 28, 'the version a mask record needs');
   assert(versionToCarry(27, { target: 'mask' }) === 28, 'a mask record at 27');
@@ -142,7 +142,6 @@ await test('a mask stroke\'s record: 28 to hold it, the loader\'s words below it
   assert(recordContextProblem({ target: 'mask' }, 'r.strokes[0]', 28) === null, 'at 28 it reads');
   assert(/target must be "mask"/.test(contextProblem({ target: 'pixels' }, 'x') ?? ''), 'a target is written only for a mask stroke');
   assert(isMaskRecord({ target: 'mask' }) && !isMaskRecord({ kind: 'density', target: 'mask' }) && !isMaskRecord({}), 'what a mask record is');
-  assert(/does not go into a layer's strokes/.test(inStrokeListProblem({ target: 'mask' }, 'layers[0].strokes[0]') ?? ''), 'and it has no place in layer.strokes');
 });
 
 await test('maskPlane normalizes a mask to an opaque gray plane by luma (twin of Rust paint_v2::mask_plane)', () => {

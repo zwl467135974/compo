@@ -640,37 +640,42 @@ await test('strokePath v2 on a mask (format v28): the colour is its luma, the ma
   assert(Buffer.from(readFileSync(join(dir, 'images', 'l.png'))).equals(before), 'the layer\'s pixels are as they were');
 });
 
-await test('on a mask the eraser is a black brush and the mask stays opaque; a mask stroke\'s record goes nowhere in layer.strokes — by name', async () => {
+await test('on a mask the eraser is a black brush, record: true writes target "mask" into layer.strokes (v28), and the stroke library materializes pixels and mask per target (3.16)', async () => {
   const dir = maskProject('mask-v2-eraser');
+  const pxBefore = Buffer.from(readFileSync(join(dir, 'images', 'l.png')));
+  // eraser on mask with record: true → records black brush with target "mask" and bumps to v28
   await applyOps(dir, [{
-    op: 'strokePath', id: 'l', target: 'mask', brush: { size: 20, hardness: 1, spacing: 0.02, color: [255, 255, 255], erase: true, seed: 5 },
+    op: 'strokePath', id: 'l', target: 'mask', record: true, brush: { size: 20, hardness: 1, spacing: 0.02, color: [255, 255, 255], erase: true, seed: 5 },
     points: [{ x: 10, y: 30 }, { x: 90, y: 30 }],
   } as unknown as never]);
   const at = await rgbaAt(dir, 'images/l.mask.png', 50, 30);
   assert(at.join() === '0,0,0,255', `the eraser paints black on a mask: ${at.join()}`);
-  // `record: true` has nowhere to put a mask stroke's record: refused by name, nothing painted
-  let message = '';
-  try {
-    await applyOps(dir, [{
-      op: 'strokePath', id: 'l', target: 'mask', record: true, brush: { size: 20, hardness: 1, color: [0, 0, 0], seed: 5 },
-      points: [{ x: 10, y: 70 }, { x: 90, y: 70 }],
-    } as unknown as never]);
-  } catch (e) {
-    message = e instanceof Error ? e.message : String(e);
-  }
-  assert(/does not go into a layer's strokes/.test(message), `refused by name: ${message}`);
-  assert((await rgbaAt(dir, 'images/l.mask.png', 50, 70)).join() === '255,255,255,255', 'and the refused stroke painted nothing');
-  // the stroke library refuses a mask record too, and so does the loader
-  const maskRec = { brush: { size: 20, hardness: 1 }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 5, target: 'mask' };
-  message = '';
-  try {
-    await applyOps(dir, [{ op: 'addStrokes', id: 'l', strokes: [maskRec] } as unknown as never]);
-  } catch (e) {
-    message = e instanceof Error ? e.message : String(e);
-  }
-  assert(/addStrokes: strokes\[0\]: a mask stroke's record/.test(message), `the library refuses it: ${message}`);
+  const m1 = loadProject(dir).manifest;
+  assert(m1.version === 28, `record: true on mask bumps to 28, got ${m1.version}`);
+  assert(m1.layers[0].strokes?.length === 1 && (m1.layers[0].strokes[0] as Record<string, unknown>).target === 'mask', `recorded mask stroke in layer.strokes: ${JSON.stringify(m1.layers[0].strokes)}`);
+  assert(Buffer.from(readFileSync(join(dir, 'images', 'l.png'))).equals(pxBefore), 'layer pixels untouched by mask stroke');
+
+  // addStrokes with a mask record appends and replays onto the mask only
+  const maskGray = { brush: { size: 20, hardness: 1, spacing: 0.02, color: [220, 40, 90] }, points: [{ x: 10, y: 70 }, { x: 90, y: 70 }], seed: 6, target: 'mask' };
+  await applyOps(dir, [{ op: 'addStrokes', id: 'l', strokes: [maskGray] } as unknown as never]);
+  const g = await rgbaAt(dir, 'images/l.mask.png', 50, 70);
+  assert(g[0] === g[1] && g[1] === g[2] && Math.abs(g[0]! - 82) <= 1 && g[3] === 255, `addStrokes mask painted luma ~82: ${g.join()}`);
+  assert((await rgbaAt(dir, 'images/l.mask.png', 50, 30)).join() === '0,0,0,255', 'earlier eraser stroke stayed on mask');
+  assert(Buffer.from(readFileSync(join(dir, 'images', 'l.png'))).equals(pxBefore), 'layer pixels still untouched');
+
+  // setStrokes with mixed pixel + mask records clears pixels to transparent & mask to full-white and replays each onto its own raster
+  const pixelStroke = { brush: { size: 20, hardness: 1, spacing: 0.02, color: [255, 0, 0] }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 7 };
+  await applyOps(dir, [{ op: 'setStrokes', id: 'l', strokes: [pixelStroke, maskGray] } as unknown as never]);
+  const pOn = await rgbaAt(dir, 'images/l.png', 50, 50);
+  const pOff = await rgbaAt(dir, 'images/l.png', 50, 10);
+  assert(pOn[0]! > 200 && pOn[3] === 255 && pOff[3] === 0, `setStrokes materialized pixel stroke on transparent base: on=${pOn.join()} off=${pOff.join()}`);
+  assert((await rgbaAt(dir, 'images/l.mask.png', 50, 30)).join() === '255,255,255,255', 'setStrokes reset mask to white before replaying mask records');
+  const mg = await rgbaAt(dir, 'images/l.mask.png', 50, 70);
+  assert(Math.abs(mg[0]! - 82) <= 1 && mg[3] === 255, `setStrokes replayed mask record: ${mg.join()}`);
+
+  // below v28, a mask record in layer.strokes is refused by the loader
   const raw = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-  raw.layers[0].strokes = [maskRec];
+  raw.version = 27;
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(raw) + String.fromCharCode(10));
   let refused = '';
   try {
@@ -678,7 +683,7 @@ await test('on a mask the eraser is a black brush and the mask stays opaque; a m
   } catch (e) {
     refused = (e as { issues?: string[] }).issues?.join('\n') ?? String(e);
   }
-  assert(/does not go into a layer's strokes/.test(refused), `the loader refuses it: ${refused}`);
+  assert(/needs version 28/.test(refused), `below v28 the loader refuses it: ${refused}`);
 });
 
 await test('a native-size mask on a transformed layer takes doc strokes through the transform — the legacy tools\' rule', async () => {

@@ -37,38 +37,89 @@ fn normalize_brush_colors(rec: &mut serde_json::Value) {
 }
 
 /// Materialize a stroke-library slice onto the layer PNG (P1.4 / item 3.13):
-/// `clear_first = true` for `setStrokes` (clears to transparent at the layer's
-/// own dimensions and replays every record), `false` for `addStrokes` (replays
-/// the appended tail onto the existing raster). Creates a blank canvas-sized
-/// `images/<id>.png` when the layer has no `imageFile` yet.
+/// Materialize a stroke-library slice onto the layer PNG and/or its mask PNG
+/// per record target (P1.4 / 3.13 / 3.16):
+/// - Pixel records (`!is_mask_record`): `clear_first = true` clears to
+///   transparent at the layer's own dimensions; `false` replays onto the
+///   existing PNG; creates blank canvas-sized `images/<id>.png` if absent.
+/// - Mask records (`is_mask_record`): `clear_first = true` resets to opaque
+///   full-white at the mask's own dimensions; `false` replays onto the
+///   existing mask; creates full-white canvas-sized `images/<id>.mask.png`
+///   and attaches `layer.mask` if absent.
 fn replay_strokes_onto(m: &mut serde_json::Value, root: &Path, id: &str, records: &[serde_json::Value], clear_first: bool) {
     let cw = m["canvas"]["width"].as_u64().unwrap_or(0) as u32;
     let ch = m["canvas"]["height"].as_u64().unwrap_or(0) as u32;
-    let li = find_idx(layers_mut(m), id);
-    let existing_rel = layers_mut(m)[li].get("imageFile").and_then(|v| v.as_str()).map(|s| s.to_string());
-    let (rel, w, h, mut px) = if let Some(rf) = existing_rel {
-        let abs = root.join(&rf);
-        let bytes = fs::read(&abs).unwrap_or_else(|e| fail(&format!("replayStrokes: {rf}: {e}")));
-        let img = crate::decode_png(&bytes, &rf);
-        let (w, h) = (img.w as i32, img.h as i32);
-        let px = if clear_first { vec![0u8; (w as usize) * (h as usize) * 4] } else { img.px };
-        (rf, w, h, px)
-    } else {
-        let rf = format!("images/{id}.png");
-        let li2 = find_idx(layers_mut(m), id);
-        layers_mut(m)[li2].as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(rf.clone()));
-        (rf, cw as i32, ch as i32, vec![0u8; (cw as usize) * (ch as usize) * 4])
-    };
+    let pixel_recs: Vec<&serde_json::Value> = records.iter().filter(|r| !crate::paint::stroke_context::is_mask_record(r)).collect();
+    let mask_recs: Vec<&serde_json::Value> = records.iter().filter(|r| crate::paint::stroke_context::is_mask_record(r)).collect();
     let ident = |p: (f64, f64)| -> (f64, f64) { p };
-    for (i, rec) in records.iter().enumerate() {
-        crate::paint_v2::stroke_v2_execute(&mut px, w, h, rec, &ident, 1.0, None, false)
-            .unwrap_or_else(|e| fail(&format!("replayStrokes: stroke {i}: {e}")));
+
+    if !pixel_recs.is_empty() {
+        let li = find_idx(layers_mut(m), id);
+        let existing_rel = layers_mut(m)[li].get("imageFile").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let (rel, w, h, mut px) = if let Some(rf) = existing_rel {
+            let abs = root.join(&rf);
+            let bytes = fs::read(&abs).unwrap_or_else(|e| fail(&format!("replayStrokes: {rf}: {e}")));
+            let img = crate::decode_png(&bytes, &rf);
+            let (w, h) = (img.w as i32, img.h as i32);
+            let px = if clear_first { vec![0u8; (w as usize) * (h as usize) * 4] } else { img.px };
+            (rf, w, h, px)
+        } else {
+            let rf = format!("images/{id}.png");
+            let li2 = find_idx(layers_mut(m), id);
+            layers_mut(m)[li2].as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(rf.clone()));
+            (rf, cw as i32, ch as i32, vec![0u8; (cw as usize) * (ch as usize) * 4])
+        };
+        for (i, rec) in pixel_recs.iter().enumerate() {
+            crate::paint_v2::stroke_v2_execute(&mut px, w, h, rec, &ident, 1.0, None, false)
+                .unwrap_or_else(|e| fail(&format!("replayStrokes: stroke {i}: {e}")));
+        }
+        let abs = root.join(&rel);
+        if let Some(parent) = abs.parent() {
+            fs::create_dir_all(parent).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+        }
+        crate::hygiene::encode_png_kept(root, &abs, w as u32, h as u32, &px);
     }
-    let abs = root.join(&rel);
-    if let Some(parent) = abs.parent() {
-        fs::create_dir_all(parent).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+
+    if !mask_recs.is_empty() {
+        let li = find_idx(layers_mut(m), id);
+        let (existing_mask, is_group) = {
+            let layers = layers_mut(m);
+            (
+                layers[li].get("mask").and_then(|v| v.get("file")).and_then(|v| v.as_str()).map(|s| s.to_string()),
+                layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false),
+            )
+        };
+        let (rel, w, h, mut px) = if let Some(rf) = existing_mask {
+            let abs = root.join(&rf);
+            let bytes = fs::read(&abs).unwrap_or_else(|e| fail(&format!("replayStrokes: {rf}: {e}")));
+            let img = crate::decode_png(&bytes, &rf);
+            let (w, h) = (img.w as i32, img.h as i32);
+            let px = if clear_first { vec![255u8; (w as usize) * (h as usize) * 4] } else { img.px };
+            (rf, w, h, px)
+        } else {
+            let rf = format!("images/{id}.mask.png");
+            let li2 = find_idx(layers_mut(m), id);
+            layers_mut(m)[li2].as_object_mut().unwrap().insert(
+                "mask".into(),
+                serde_json::json!({ "file": rf, "enabled": true, "linked": true }),
+            );
+            if is_group && m.get("version").and_then(|v| v.as_u64()).unwrap_or(0) < 3 {
+                m.as_object_mut().unwrap().insert("version".into(), serde_json::json!(3));
+            }
+            (rf, cw as i32, ch as i32, vec![255u8; (cw as usize) * (ch as usize) * 4])
+        };
+        crate::paint_v2::mask_plane(&mut px);
+        for (i, rec) in mask_recs.iter().enumerate() {
+            crate::paint_v2::stroke_v2_execute_mask_plane(&mut px, w, h, rec, &ident, 1.0, None)
+                .unwrap_or_else(|e| fail(&format!("replayStrokes (mask): stroke {i}: {e}")));
+        }
+        crate::paint_v2::mask_plane(&mut px);
+        let abs = root.join(&rel);
+        if let Some(parent) = abs.parent() {
+            fs::create_dir_all(parent).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+        }
+        crate::hygiene::encode_png_kept(root, &abs, w as u32, h as u32, &px);
     }
-    crate::hygiene::encode_png_kept(root, &abs, w as u32, h as u32, &px);
 }
 
 /// Stage an external image into the project (R2 scope: .png verbatim —
@@ -508,9 +559,6 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             // appends the stroke to the layer's `strokes` (format v13) — pixels only.
             if op.get("brush").is_some() {
                 if op.get("discrete").is_some() { fail("strokePath v2: discrete is legacy-tool semantics"); }
-                if target == "mask" && op.get("record").and_then(|v| v.as_bool()).unwrap_or(false) {
-                    fail("strokePath v2: a mask stroke's record (target \"mask\") does not go into a layer's strokes — the list rasterizes the layer's pixels; it travels in a revision");
-                }
                 // the engine's colour fields are straight RGBA in 0..1 floats; agents write
                 // 0..255 8-bit channels and a 3-channel [r, g, b]. Normalized here as the
                 // TS forwarder normalizes them before it calls the native entry, so the two
@@ -532,7 +580,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 // A mask is an opaque gray plane (paint_v2::mask_plane): read
                 // as one, painted under the lock with the colour's luma, and
                 // written back as one
-                let record = if target == "mask" {
+                let mut record = if target == "mask" {
                     crate::paint_v2::stroke_v2_execute_mask(&mut img.px, nw as i32, nh as i32, &op_norm, &to_local, sx, sel)
                         .unwrap_or_else(|e| fail(&e))
                 } else {
@@ -540,14 +588,23 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                         .unwrap_or_else(|e| fail(&e))
                 };
                 // Recording: append the executed stroke to the layer's `strokes`
-                // (format v13 — the layer PNG is the rasterization of its strokes).
+                // (format v13 for plain pixels, v27 for context, v28 for mask records — item 3.16).
                 if op.get("record").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    if let Some(ro) = record.as_object_mut() {
+                        if !ro.contains_key("by") {
+                            ro.insert("by".into(), serde_json::json!("agent"));
+                        }
+                    }
+                    let want = if crate::paint::stroke_context::is_mask_record(&record) {
+                        crate::paint::stroke_context::MASK_VERSION
+                    } else if crate::paint::stroke_context::carries_context(&record) {
+                        crate::paint::stroke_context::CONTEXT_VERSION
+                    } else {
+                        13
+                    };
                     let li2 = find_idx(layers_mut(m), &id);
                     let lobj = layers_mut(m)[li2].as_object_mut().unwrap();
                     let strokes = lobj.entry("strokes".to_string()).or_insert_with(|| serde_json::Value::Array(vec![]));
-                    // a record with a context needs 27: a reader before it
-                    // would replay the stroke unclipped and unlocked
-                    let want = if crate::paint::stroke_context::carries_context(&record) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
                     if let Some(arr) = strokes.as_array_mut() {
                         arr.push(record);
                     }
@@ -1033,12 +1090,17 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     if let Some(seed) = so.get("seed") {
                         if seed.as_u64().is_none() { fail(&format!("setStrokes: strokes[{si}].seed must be u64")); }
                     }
-                    // the lock written only as true, the selection a plane the engine reads (as the TS op checks them)
+                    // the lock written only as true, the selection a plane the engine reads, target only "mask"
                     for p in crate::paint::stroke_context::context_problems(st, &format!("setStrokes: strokes[{si}]")) { fail(&p); }
-                    if let Some(p) = crate::paint::stroke_context::in_stroke_list_problem(st, &format!("setStrokes: strokes[{si}]")) { fail(&p); }
                 }
-                // …and a record carrying what it was painted under takes the document to 27
-                let want = if arr.iter().any(crate::paint::stroke_context::carries_context) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
+                // 28 for mask records, 27 for context, else 13
+                let want = if arr.iter().any(crate::paint::stroke_context::is_mask_record) {
+                    crate::paint::stroke_context::MASK_VERSION
+                } else if arr.iter().any(crate::paint::stroke_context::carries_context) {
+                    crate::paint::stroke_context::CONTEXT_VERSION
+                } else {
+                    13
+                };
                 let li2 = find_idx(layers_mut(m), &id);
                 layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(arr.clone()));
                 let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -1100,10 +1162,15 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     if seed.as_u64().is_none() { fail(&format!("addStrokes: strokes[{si}].seed must be u64")); }
                 }
                 for p in crate::paint::stroke_context::context_problems(st, &format!("addStrokes: strokes[{si}]")) { fail(&p); }
-                if let Some(p) = crate::paint::stroke_context::in_stroke_list_problem(st, &format!("addStrokes: strokes[{si}]")) { fail(&p); }
             }
-            // …and one carrying what it was painted under takes the document to 27, the appended ones too
-            let want = if arr.iter().any(crate::paint::stroke_context::carries_context) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
+            // 28 for mask records, 27 for context, else 13
+            let want = if arr.iter().any(crate::paint::stroke_context::is_mask_record) {
+                crate::paint::stroke_context::MASK_VERSION
+            } else if arr.iter().any(crate::paint::stroke_context::carries_context) {
+                crate::paint::stroke_context::CONTEXT_VERSION
+            } else {
+                13
+            };
             let li2 = find_idx(layers_mut(m), &id);
             let mut combined = layers_mut(m)[li].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
             combined.extend(arr.iter().cloned());

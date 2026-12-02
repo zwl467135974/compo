@@ -122,7 +122,8 @@ refuse(make('solid-colour', { version: 26, layers: [{ id: 'flat', kind: 'solid',
 agree(make('v28', { version: 28, layers: [image] }), 'a v28 document');
 refuse(make('v29', { version: 29, layers: [image] }), 'a version past the current one', /version must be 1\.\.28/);
 refuse(make('v0', { version: 0, layers: [image] }), 'no version at all worth the name', /version must be 1\.\.28/);
-refuse(make('mask-in-strokes', { version: 28, layers: [{ ...image, strokes: [{ ...plainStroke, target: 'mask' }] }] }), "a mask stroke's record inside a layer's strokes", /does not go into a layer's strokes/);
+agree(make('mask-in-strokes-v28', { version: 28, layers: [{ ...image, strokes: [{ ...plainStroke, target: 'mask' }] }] }), "a mask stroke's record inside a layer's strokes at v28");
+refuse(make('mask-in-strokes-v27', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, target: 'mask' }] }] }), "a mask stroke's record inside a layer's strokes at v27", /needs version 28/);
 refuse(make('missing-file', { version: 26, layers: [{ ...image, imageFile: 'images/none.png' }] }), 'a layer whose file is not there', /none\.png/);
 refuse(make('absolute', { version: 26, layers: [{ ...image, imageFile: '/etc/passwd' }] }), 'an absolute path', /absolute/);
 refuse(make('escape', { version: 26, layers: [{ ...image, imageFile: 'images/../secret.png' }] }), 'a path out of the project', /inside the project|\.\./);

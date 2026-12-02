@@ -11,7 +11,7 @@ import {
   type Adjustment, type Manifest,
 } from './types.js';
 import { handStrokeProblem } from './paint/hand-strokes.js';
-import { inStrokeListProblem, recordContextProblem } from './paint/stroke-context.js';
+import { recordContextProblem } from './paint/stroke-context.js';
 
 /** The document surface budget, scaled by the machine's RAM: the working
  *  set is ~20 bytes/pixel (layer tiles + composite + mips), and we allow
@@ -1060,9 +1060,6 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
             }
             const context = recordContextProblem(st, sl, doc.version as number);
             if (context) issues.push(context);
-            // a mask stroke's record does not rasterize the layer's pixels: it does not belong in this list
-            const list = inStrokeListProblem(st, sl);
-            if (list) issues.push(list);
           });
         }
       }

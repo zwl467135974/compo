@@ -64,8 +64,9 @@ sample another layer's alpha with `setMaskSource source`.
 - `strokePath` v2 takes `target: "mask"` since format 28: the brush colour's
   luma lands on the mask (`erase: true` is black), the mask is created
   full-white when the layer has none, and the layer's pixels stay as they
-  were. `record: true` is refused for it — a mask stroke's record says
-  `target: "mask"` and travels in a revision, not in `layer.strokes`
+  were. `record: true`, `setStrokes`, and `addStrokes` record and materialize
+  mask records (`target: "mask"`) beside pixel records per target and bump the
+  document to 28
 - The v2 brush colour is straight RGBA — a 3-channel `[r,g,b]` is padded
   with alpha 1
 - Rotated / anisotropic layers are not paint-targetable (the editor's rule)

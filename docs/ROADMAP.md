@@ -7746,3 +7746,44 @@ deviation.
 704 passed, 0 failed. Rust parity gates: ops PASS (+19 `guard:`
 checks), refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 77/0;
 `cargo test` 123 + 172 + 0 (+1 unit test). Iteration list updated (bilingual).
+
+## 2026-12-02 — the stroke library takes mask records (3.16) — the iteration list's 3.12–3.16 all closed
+
+**What was missing.** Since part 3a an engine record can say `target: "mask"`
+(format 28), but it travelled in a revision and in the journal only: a layer's
+`strokes` rasterizes the layer's pixels, so the list itself, `setStrokes`,
+`addStrokes` and `strokePath { record: true, target: "mask" }` refused the
+record by name.
+
+**What landed.** `layer.strokes` takes mask records beside pixel records: the
+`inStrokeListProblem` / `in_stroke_list_problem` refusals are gone from the
+loader, both validators and all three ops (TS and Rust).
+`strokePath { brush, target: "mask", record: true }` records the stroke —
+with `by: "agent"` — into `layer.strokes` on both engines. TS `replayStrokes`
+and Rust `replay_strokes_onto` split the list by `isMaskRecord` /
+`is_mask_record`: pixel records materialize the layer's `imageFile` (cleared to
+transparent for `setStrokes`, appended for `addStrokes`), mask records
+materialize `layer.mask.file` (created full-white canvas-size when the layer
+has none, reset full-white for `setStrokes`, appended for `addStrokes`,
+replayed through `paint-strokes --mask` / `stroke_v2_execute_mask_plane`),
+and `versionToCarry` / `MASK_VERSION` take the document to 28. Both validators
+accept a mask record in the list at 28 and refuse it below with "needs version
+28". `scripts/rust-ops-parity.mjs` replaces the old "refused by both" check
+with `record: true` on a mask stroke and mixed pixel+mask `setStrokes` +
+`addStrokes`, both PNGs byte-identical across the engines;
+`scripts/rust-validate-parity.mjs` 77 → 78. `docs/format.md` and the
+headless-painting manual say so (bilingual, with `skills/headless-painting.md`
+regenerated).
+
+**Under the split.** Planned on GLM-5.4 as `scratch/iter-3-16/3-16.patch`
+(17 files, +298/−212) and dry-run built, typechecked and tested in a throwaway
+worktree — compiled, typechecked and green on the first pass; executed by the
+`executor` subagent (GLM-5.3-Flash) in 10 requests (~10.3 minutes) with zero
+deviation.
+
+**Measured here.** Typecheck and the full test chain, as one command, once:
+704 passed, 0 failed (the unit rewrites one `stroke-op` test in
+place, so the count holds). Rust parity gates: ops PASS (+2 byte-identical
+checks), refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 78/0
+(77 → 78); `cargo test` 123 + 172 + 0. Iteration list updated (bilingual):
+3.12, 3.13, 3.14, 3.15 and 3.16 are all closed as of today.

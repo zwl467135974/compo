@@ -328,7 +328,18 @@ target: "mask" }` 都按名字拒绝它。做完的标志：清单能同时收�
 `replayStrokes` 和原生的 `paint-strokes --mask`，按目标分——两个校验器在 28 接受清单里的蒙版记录、在 28 以下拒绝，`record: true`
 把蒙版笔画记在像素笔画旁边。Rust 那一半等 3.13。
 
-*2026-12-02 按规划的一轮的建议开项（owner 授权按建议定）；未动手。*
+*2026-12-02 关闭（台账）。* `layer.strokes` 在像素记录旁边接收蒙版记录（`target: "mask"`）：
+`inStrokeListProblem` / `in_stroke_list_problem` 的拒绝从 loader、两个校验器与三个 op 里全部移除。
+`strokePath { brush, target: "mask", record: true }` 在两个引擎上都把笔画（带 `by: "agent"`）
+记入 `layer.strokes`。TS `replayStrokes` 与 Rust `replay_strokes_onto` 按 `isMaskRecord` /
+`is_mask_record` 拆分清单：像素记录栅格化图层的 `imageFile`（`setStrokes` 清空为透明，
+`addStrokes` 增量追加），蒙版记录栅格化 `layer.mask.file`（缺失时新建画布尺寸全白蒙版，
+`setStrokes` 重置全白，`addStrokes` 增量追加，经 `paint-strokes --mask` /
+`stroke_v2_execute_mask_plane` 重放），并由 `versionToCarry` / `MASK_VERSION` 把文档带到 28。
+两个校验器在 28 接受清单里的蒙版记录、在 28 以下以「needs version 28」拒绝。
+`scripts/rust-ops-parity.mjs` 新增蒙版笔画 `record: true` 与混合像素+蒙版 `setStrokes` +
+`addStrokes` 两项双 PNG 逐字节对拍；`rust-validate-parity.mjs` 77→78。
+双语更新 `docs/format.md` 与 headless-painting 手册。
 
 ## 4. 对 agent 面清单的更正
 

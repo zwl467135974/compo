@@ -1028,18 +1028,21 @@ the field claim `version: 13`.
   colour's luma, and its eraser a black brush: a mask is an opaque gray plane
   (the luma of its RGB; the alpha is never read), and the engine paints it
   under the transparency lock, so the plane stays opaque. Such a record
-  travels in a revision and in the editor's journal; a layer's `strokes`
-  refuses it — that list rasterizes the layer's pixels — and so do
-  `setStrokes`, `addStrokes` and `strokePath { record: true, target: "mask" }`,
-  each by name. A replay is `compo-rs paint-strokes <mask.png> <records.json>
-  --mask`: every record must say `target: "mask"`, and without the flag none
-  may — a record is never replayed onto the other raster by silence.
-  `strokePath` with a `brush` takes `target: "mask"` since v28: it paints the
-  layer's mask — created full-white and canvas-size when the layer has none —
-  with the brush colour's luma (`erase: true` is black), and leaves the
-  layer's pixels and the document's version alone. A revision that holds
-  such a record takes the document to 28: a reader before it would paint the
-  stroke onto the layer's pixels.
+  travels in a revision, in the editor's journal, and (since item 3.16) in a
+  layer's `strokes` beside pixel records: `setStrokes` and `addStrokes`
+  materialize the layer's pixels and its mask each from its own records (reset
+  full-white for `setStrokes` when mask records are present; appended onto the
+  existing mask for `addStrokes`), and `strokePath { brush, target: "mask",
+  record: true }` records the stroke into `layer.strokes`. A standalone replay
+  is `compo-rs paint-strokes <mask.png> <records.json> --mask`: every record
+  must say `target: "mask"`, and without the flag none may — a record is never
+  replayed onto the other raster by silence. `strokePath` with a `brush` takes
+  `target: "mask"` since v28: it paints the layer's mask — created full-white
+  and canvas-size when the layer has none — with the brush colour's luma
+  (`erase: true` is black), and leaves the layer's pixels alone (moving the
+  document to 28 only when `record: true` writes the record). A revision or
+  layer `strokes` list that holds such a record takes the document to 28: a
+  reader before it would paint the stroke onto the layer's pixels.
 - **画布纹理通道 (T17 slice 2, self-built)**: the op may carry `grain:
   { style: "noise"|"canvas"|"paper"|"dots", size?, seed?, depth }` — after the
   stroke composite the deposited ink's alpha modulates by the seamless
@@ -1381,7 +1384,7 @@ reader that does not know the fields misrenders nothing. The ops stamp them
 into a document of any version, so the version keeps saying what the
 document needs.
 
-- **v28** — `target: "mask"` on an engine record: the stroke painted a layer mask. A reader that ignored it would paint the stroke onto the layer's pixels, so a revision that holds one takes the document to 28. Both validators refuse one in a revision below 28, and both refuse one anywhere in a layer's `strokes`.
+- **v28** — `target: "mask"` on an engine record: the stroke painted a layer mask. A reader that ignored it would paint the stroke onto the layer's pixels, so a revision or a layer's `strokes` list that holds one (`strokePath { brush, target: "mask", record: true }`, `setStrokes`, `addStrokes`) takes the document to 28. Both validators accept one at 28 and refuse one below 28 in both revisions and `layer.strokes`.
 - **v27** — `lockAlpha` and `selection` on a stroke record: what a v2 stroke was painted under. A reader that ignored them would replay the stroke unclipped and unlocked, so a record that carries either takes the document to 27 — onto a layer through `strokePath { brush, record: true }`, or into a revision — and both validators refuse them below 27.
 - **v26** — `recipe.input` on a raster transform's recipe: the file the op read, its stamp and the layer's placement as it read it (see *What made a layer*). The six raster transforms take the document to 26 when they stamp one; the field is additive, and a reader that does not know it ignores it.
 - **v25** — `kind: "solid"` layers: a flat colour as `solid.color` instead of a full-size PNG (see *Solid layers*). A reader that does not know the kind would drop the layer, so the version moves; `addLayer` and `toneBands` take the document to 25 when they make one. `recipe` is an additive field and takes no version of its own.

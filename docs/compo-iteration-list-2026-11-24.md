@@ -473,8 +473,23 @@ each from its own records — the TS engine's `replayStrokes` and the native
 the list at 28 and refuse it below, and `record: true` records a mask stroke
 beside the pixel ones. Its Rust half waits on 3.13.
 
-*2026-12-02 opened on the planning turn's recommendation, under the owner's
-leave to decide; not started.*
+*2026-12-02 closed (ROADMAP).* `layer.strokes` takes mask records (`target:
+"mask"`) beside pixel records: the `inStrokeListProblem` /
+`in_stroke_list_problem` refusals are gone from the loader, both validators
+and all three ops. `strokePath { brush, target: "mask", record: true }`
+records the stroke (with `by: "agent"`) into `layer.strokes` on both engines.
+TS `replayStrokes` and Rust `replay_strokes_onto` split the list by
+`isMaskRecord` / `is_mask_record`: pixel records materialize the layer's
+`imageFile` (cleared transparent for `setStrokes`, appended for `addStrokes`),
+mask records materialize `layer.mask.file` (created full-white canvas-size
+when absent, reset full-white for `setStrokes, appended for `addStrokes`,
+replayed through `paint-strokes --mask` / `stroke_v2_execute_mask_plane`), and
+`versionToCarry` / `MASK_VERSION` take the document to 28. Both validators
+accept a mask record in the list at 28 and refuse it below with "needs version
+28". `scripts/rust-ops-parity.mjs` adds `record: true` on a mask stroke and
+mixed pixel+mask `setStrokes` + `addStrokes`, both PNGs byte-identical across
+the engines; `rust-validate-parity.mjs` 77 → 78. `docs/format.md` and the
+headless-painting manual updated (bilingual).
 
 ## 4. Corrections to the agent-side list
 

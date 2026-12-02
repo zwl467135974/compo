@@ -350,10 +350,10 @@ try {
         : spawnSync(RUST, ['apply', dir, join(dir, 'ops.json')], { encoding: 'utf8' });
       const m = r.status === 0 ? JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) : null;
       const file = (rel) => (existsSync(join(dir, rel)) ? readFileSync(join(dir, rel)) : null);
-      return { status: r.status, text: `${r.stdout}${r.stderr}`, version: m?.version, mask: m?.layers[0].mask, pic: file('images/pic.png'), maskPng: file('images/pic.mask.png') };
+      return { status: r.status, text: `${r.stdout}${r.stderr}`, version: m?.version, mask: m?.layers[0].mask, strokes: m?.layers[0].strokes, pic: file('images/pic.png'), maskPng: file('images/pic.mask.png') };
     });
     const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
-    const shape = (x) => `exit ${x.status}, version ${x.version}, mask ${JSON.stringify(x.mask)}`;
+    const shape = (x) => `exit ${x.status}, version ${x.version}, mask ${JSON.stringify(x.mask)}, strokes ${x.strokes?.length ?? 0}`;
     const brush = { size: 30, hardness: 1, spacing: 0.02, color: [220, 40, 90], seed: 5 };
     {
       const [t, r] = bothMask([
@@ -366,10 +366,27 @@ try {
       check(Boolean(t.pic?.equals(photo) && r.pic?.equals(photo)), "strokePath v2 on a mask: the layer's pixels are as they were, on both", `ts ${t.pic?.length} bytes, rust ${r.pic?.length} bytes, the photo ${photo.length}`);
     }
     {
+      // 3.16: record: true on a mask stroke records target "mask" in layer.strokes and bumps to v28 on both engines
       const [t, r] = bothMask([{ op: 'strokePath', id: 'pic', target: 'mask', record: true, brush, points: [{ x: 20, y: 45 }, { x: 100, y: 45 }] }]);
-      const why = /does not go into a layer's strokes/;
-      check(t.status !== 0 && r.status !== 0 && why.test(t.text) && why.test(r.text), "a mask stroke's record does not go into layer.strokes: refused by both, by name",
-        `ts exit ${t.status}: ${(t.text.match(/does not go[^\n]*/) ?? ['no match'])[0]}\n      rust exit ${r.status}: ${(r.text.match(/does not go[^\n]*/) ?? ['no match'])[0]}`);
+      check(t.status === 0 && r.status === 0 && t.version === 28 && r.version === 28
+        && t.strokes?.length === 1 && r.strokes?.length === 1 && t.strokes[0].target === 'mask' && r.strokes[0].target === 'mask'
+        && Boolean(t.maskPng?.equals(r.maskPng)) && Boolean(t.pic?.equals(photo) && r.pic?.equals(photo)),
+        'strokePath v2 on a mask with record: true: both record target "mask", bump to 28, and match bytes',
+        `${shape(t)}\n      rust: ${shape(r)}`);
+    }
+    {
+      // 3.16: setStrokes + addStrokes with mixed pixel & mask records materialize both rasters byte-identically
+      const pixelRec = { brush: { size: 16, hardness: 1, spacing: 0.02, color: [40, 120, 220] }, points: [{ x: 10, y: 20 }, { x: 100, y: 20 }], seed: 8 };
+      const maskRec1 = { brush: { size: 24, hardness: 1, spacing: 0.02, color: [220, 40, 90] }, points: [{ x: 20, y: 50 }, { x: 180, y: 50 }], seed: 9, target: 'mask' };
+      const maskRec2 = { brush: { size: 20, hardness: 1, spacing: 0.02, color: [0, 0, 0] }, points: [{ x: 20, y: 120 }, { x: 180, y: 120 }], seed: 10, target: 'mask' };
+      const [t, r] = bothMask([
+        { op: 'setStrokes', id: 'pic', strokes: [pixelRec, maskRec1] },
+        { op: 'addStrokes', id: 'pic', strokes: [maskRec2] },
+      ]);
+      check(t.status === 0 && r.status === 0 && t.version === 28 && r.version === 28 && t.strokes?.length === 3 && r.strokes?.length === 3
+        && Boolean(t.pic?.equals(r.pic)) && Boolean(t.maskPng?.equals(r.maskPng)),
+        'setStrokes + addStrokes with mixed pixel & mask records: both engines bump to 28 and match both PNGs byte-for-byte',
+        `${shape(t)} pic ${t.pic?.length}B mask ${t.maskPng?.length}B\n      rust: ${shape(r)} pic ${r.pic?.length}B mask ${r.maskPng?.length}B`);
     }
     {
       // the gate's first v2 pixel stroke: an agent's 8-bit colour, the same bytes from both

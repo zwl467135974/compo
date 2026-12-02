@@ -383,13 +383,14 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                     issues.push(format!("{sl}: must be an object"));
                     continue;
                 };
-                // the lock written only as true, the selection a plane this build reads (as the TS loader checks them)
+                // the lock written only as true, the selection a plane this build reads, and a mask record needs v28 (as the TS loader checks them)
                 issues.extend(crate::paint::stroke_context::context_problems(st, &sl));
                 if crate::paint::stroke_context::carries_context(st) && version < crate::paint::stroke_context::CONTEXT_VERSION {
                     issues.push(format!("{sl}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)"));
                 }
-                // a mask stroke's record does not rasterize the layer's pixels: it does not belong in this list
-                issues.extend(crate::paint::stroke_context::in_stroke_list_problem(st, &sl));
+                if crate::paint::stroke_context::is_mask_record(st) && version < crate::paint::stroke_context::MASK_VERSION {
+                    issues.push(format!("{sl}: a mask stroke's record (target \"mask\") needs version 28 (a reader before it would paint the stroke onto the layer's pixels)"));
+                }
                 match so.get("brush") {
                     Some(b) => {
                         if let Err(e) = serde_json::from_value::<crate::paint::BrushSettings>(b.clone()) {

@@ -290,10 +290,8 @@ mod tests {
         let record = stroke_v2_execute_mask(&mut px, 100, 100, &eraser, &ident, 1.0, None).unwrap();
         assert_eq!(record["brush"]["erase"], serde_json::Value::Bool(false));
         assert_eq!(at(&px, 50, 60), [0, 0, 0, 255], "black under the eraser");
-        // a pixel stroke's record is left to the pixels: the mask entry refuses it by name
+        // a pixel stroke's record vs a mask stroke's record
         let plain = serde_json::json!({ "brush": { "size": 20.0, "hardness": 1.0 }, "points": [{ "x": 1.0, "y": 1.0 }, { "x": 9.0, "y": 9.0 }] });
-        assert_eq!(crate::paint::stroke_context::in_stroke_list_problem(&record, "strokes[0]").is_some(), true);
-        assert_eq!(crate::paint::stroke_context::in_stroke_list_problem(&plain, "strokes[0]"), None);
         assert!(crate::paint::stroke_context::is_mask_record(&record) && !crate::paint::stroke_context::is_mask_record(&plain));
     }
 
