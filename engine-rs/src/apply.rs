@@ -98,6 +98,8 @@ pub fn apply_command(dir: &Path, ops_path: &Path) {
     let ops: Vec<serde_json::Value> = serde_json::from_slice(&ops_raw).unwrap_or_else(|e| fail(&format!("ops parse: {e}")));
 
     for op in &ops {
+        // locks and provenance gate (item 3.5 / 3.15 — mirror of guard() in ops.ts)
+        guard(&m, op).unwrap_or_else(|e| fail(&e));
         // what the op writes is read off the manifest as it is now, as the TS
         // engine reads it (ops.ts: `written` and `known`)
         let targets = op_targets(op, &m);
@@ -380,20 +382,16 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
         }
         "strokePath" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("strokePath without id")).to_string();
-            let (lkind, llocked, lmask_file, limage, lis_group) = {
+            let (lkind, lmask_file, limage, lis_group) = {
                 let layers = layers_mut(m);
                 let li = find_idx(layers, &id);
                 (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                 layers[li].get("locked").and_then(|v| v.as_bool()).unwrap_or(false),
                  layers[li].get("mask").and_then(|v| v.get("file")).and_then(|v| v.as_str()).map(String::from),
                  layers[li].get("imageFile").and_then(|v| v.as_str()).map(String::from),
                  layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false))
             };
             if lkind != "image" {
                 fail("strokePath: needs an image layer");
-            }
-            if llocked {
-                fail("strokePath: layer is locked");
             }
             let target = op.get("target").and_then(|v| v.as_str()).unwrap_or("pixels").to_string();
             if target != "pixels" && target != "mask" { fail("strokePath: target must be pixels or mask"); }
@@ -1003,13 +1001,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             // deserialises onto BrushSettings, points carry the channels.
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("setStrokes without id")).to_string();
             let li = find_idx(layers_mut(m), &id);
-            let (lkind, llocked) = {
-                let layers = layers_mut(m);
-                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                 layers[li].get("locked").and_then(|v| v.as_bool()).unwrap_or(false))
-            };
+            let lkind = layers_mut(m)[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
             if lkind != "image" { fail("setStrokes: needs an image layer"); }
-            if llocked { fail("setStrokes: layer is locked"); }
             if op.get("strokes").map(|v| v.is_null()).unwrap_or(false) {
                 let li2 = find_idx(layers_mut(m), &id);
                 layers_mut(m)[li2].as_object_mut().unwrap().remove("strokes");
@@ -1076,13 +1069,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             // incremental rasterization of the appended tail (P1.4 / 3.13).
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("addStrokes without id")).to_string();
             let li = find_idx(layers_mut(m), &id);
-            let (lkind, llocked) = {
-                let layers = layers_mut(m);
-                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                 layers[li].get("locked").and_then(|v| v.as_bool()).unwrap_or(false))
-            };
+            let lkind = layers_mut(m)[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
             if lkind != "image" { fail("addStrokes: needs an image layer"); }
-            if llocked { fail("addStrokes: layer is locked"); }
             let mut arr = op.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("addStrokes: strokes must be a non-empty array"));
             crate::hygiene::stamp_records(&mut arr);
             if arr.is_empty() { fail("addStrokes: strokes must be a non-empty array"); }
@@ -1709,13 +1697,6 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                  layers[li].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
             };
             if lkind != "image" || limage.is_empty() { fail("applyLensProfile: needs an image layer"); }
-            let llocked = {
-                let layers = layers_mut(m);
-                layers[find_idx(layers, &id)].get("locked").and_then(|v| v.as_bool()).unwrap_or(false)
-            };
-            if llocked {
-                fail("applyLensProfile: layer is locked");
-            }
             let model = op.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let maker = op.get("maker").and_then(|v| v.as_str()).map(String::from);
             let hits = crate::ops2::find_lens(&model, maker.as_deref());
@@ -1815,11 +1796,6 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                  layers[li].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
             };
             if lkind != "image" || limage.is_empty() { fail("liquify: needs an image layer"); }
-            let llocked = {
-                let layers = layers_mut(m);
-                layers[find_idx(layers, &id)].get("locked").and_then(|v| v.as_bool()).unwrap_or(false)
-            };
-            if llocked { fail("liquify: layer is locked"); }
             let strokes = op.get("strokes").and_then(|v| v.as_array()).cloned()
                 .unwrap_or_else(|| fail("liquify: needs at least one stroke"));
             let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
@@ -2099,6 +2075,13 @@ enum What {
     Place,
 }
 
+/// ops that rewrite a layer whole (`WHOLESALE` in ops.ts)
+const WHOLESALE: &[&str] = &[
+    "removeLayer", "replaceImage", "importImage", "setStrokes", "setLayerAnimation",
+    "warp", "contentAwareScale", "contentAwareMove", "frequencySeparate", "cleanMatte", "softenBoundary", "applyLensProfile",
+    "setMask", "clearMask", "setMaskSource", "pathToMask", "applyImage", "calculations", "refineMask",
+];
+
 /// the ops that write a layer's own raster (`PIXEL_OPS` in ops.ts)
 const PIXEL_OPS: &[&str] = &[
     "setStrokes", "addStrokes", "heal", "paintGradient", "paintBucket", "lassoFill", "paintPowerStroke",
@@ -2107,17 +2090,17 @@ const PIXEL_OPS: &[&str] = &[
     "setLayerAnimation",
 ];
 
-/// The layers an op rewrites, and what it rewrites in them — `opTargets` in
-/// ops.ts, for the ops the Rust apply mirrors. Read before the op runs, off
-/// the manifest as it is then.
-fn op_targets(op: &serde_json::Value, m: &serde_json::Value) -> Vec<(String, What)> {
+/// The layers an op rewrites, what it rewrites in them, and whether the op
+/// itself is a whole rewrite (`opTargets` in ops.ts). Read before the op runs,
+/// off the manifest as it is then.
+fn op_targets(op: &serde_json::Value, m: &serde_json::Value) -> Vec<(String, What, bool)> {
     let name = op.get("op").and_then(|v| v.as_str()).unwrap_or("");
     let text = |key: &str| op.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let one = |id: &str, what: What| if id.is_empty() { Vec::new() } else { vec![(id.to_string(), what)] };
+    let one = |id: &str, what: What| if id.is_empty() { Vec::new() } else { vec![(id.to_string(), what, false)] };
     let layers = m.get("layers").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let sharing = |rel: String| layers.iter()
         .filter(|l| l.get("imageFile").and_then(|v| v.as_str()) == Some(rel.as_str()))
-        .filter_map(|l| l.get("id").and_then(|v| v.as_str()).map(|id| (id.to_string(), What::Pixels)))
+        .filter_map(|l| l.get("id").and_then(|v| v.as_str()).map(|id| (id.to_string(), What::Pixels, false)))
         .collect::<Vec<_>>();
     match name {
         "removeLayer" => one(&text("id"), What::Existence),
@@ -2127,8 +2110,11 @@ fn op_targets(op: &serde_json::Value, m: &serde_json::Value) -> Vec<(String, Wha
             let patch = op.get("patch");
             let has = |k: &str| patch.map(|p| p.get(k).is_some()).unwrap_or(false);
             let mut out = Vec::new();
-            if has("mask") || has("maskSourceId") { out.extend(one(&text("id"), What::Mask)); }
-            if has("strokes") { out.extend(one(&text("id"), What::Pixels)); }
+            let id = text("id");
+            if !id.is_empty() {
+                if has("mask") || has("maskSourceId") { out.push((id.clone(), What::Mask, false)); }
+                if has("strokes") { out.push((id, What::Pixels, true)); }
+            }
             out
         }
         "setMask" | "clearMask" | "setMaskSource" | "applyImage" | "calculations" | "refineMask" => one(&text("id"), What::Mask),
@@ -2144,9 +2130,116 @@ fn op_targets(op: &serde_json::Value, m: &serde_json::Value) -> Vec<(String, Wha
         }
         // overwrites images/<as>.png in place: every layer on that file changes
         "importImage" => sharing(format!("images/{}.png", text("as"))),
+        "alignLayers" | "distributeLayers" => op.get("ids").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(|id| (id.to_string(), What::Place, false))).collect())
+            .unwrap_or_default(),
         _ if PIXEL_OPS.contains(&name) => one(&text("id"), What::Pixels),
         _ => Vec::new(),
     }
+}
+
+const UNATTRIBUTED: &str = "carries no record of who made it";
+
+/// Why the layer is protected, or `None` when it is not (`protectedWhy` in
+/// ops.ts): made by the owner, painted on by them, carrying their strokes — or
+/// with no record at all (fails closed).
+fn protected_why(layer: &serde_json::Value) -> Option<&'static str> {
+    if layer.get("madeBy").and_then(|v| v.as_str()) == Some("owner") {
+        return Some("is made by the owner");
+    }
+    if layer.get("touchedBy").and_then(|v| v.as_array())
+        .map(|a| a.iter().any(|x| x.as_str() == Some("owner")))
+        .unwrap_or(false)
+    {
+        return Some("was painted on by the owner");
+    }
+    if layer.get("strokes").and_then(|v| v.as_array())
+        .map(|a| a.iter().any(|st| st.get("by").and_then(|x| x.as_str()) == Some("owner")))
+        .unwrap_or(false)
+    {
+        return Some("holds strokes by the owner");
+    }
+    if layer.get("madeBy").and_then(|v| v.as_str()) == Some("agent") { None } else { Some(UNATTRIBUTED) }
+}
+
+/// How a batch gets past an unread correction (`readFirst` in ops.ts).
+fn read_first(unread: &[&serde_json::Value]) -> String {
+    let n = unread.len();
+    let names = unread.iter().map(|r| {
+        let name = r.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let id = r.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        format!("\"{name}\" ({id})")
+    }).collect::<Vec<_>>().join(", ");
+    let ids = unread.iter().map(|r| {
+        let id = r.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        format!("\"{id}\"")
+    }).collect::<Vec<_>>().join(", ");
+    let s = if n == 1 { "" } else { "s" };
+    let verb = if n == 1 { "is" } else { "are" };
+    let pron = if n == 1 { "it" } else { "them" };
+    format!("{n} correction revision{s} by the owner {verb} unread — {names}. Read {pron} first (compo_revisions returns the overlay of each), then pass read: [{ids}] with the batch; force alone does not carry a rule over the owner's hand")
+}
+
+/// Refuses an op that a locked layer, or a layer that is (or may be) the
+/// owner's, must refuse (`guard` in `src/ops.ts`, item 3.15). While the owner
+/// has an unread correction revision, `force` is suspended for a whole rewrite
+/// and for re-attribution.
+fn guard(m: &serde_json::Value, op: &serde_json::Value) -> Result<(), String> {
+    let op_name = op.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    let force = op.get("force").and_then(|v| v.as_bool()) == Some(true);
+    let unread: Vec<&serde_json::Value> = m.get("revisions").and_then(|v| v.as_array())
+        .map(|a| a.iter().filter(|r| r.get("read").map(|x| x.is_null()).unwrap_or(true)).collect())
+        .unwrap_or_default();
+    if force && unread.is_empty() {
+        return Ok(());
+    }
+    let layers = m.get("layers").and_then(|v| v.as_array());
+    let find_layer = |id: &str| layers.and_then(|a| a.iter().find(|l| l.get("id").and_then(|v| v.as_str()) == Some(id)));
+
+    for (id, what, whole) in op_targets(op, m) {
+        let Some(layer) = find_layer(&id) else { continue };
+        if layer.get("locked").and_then(|v| v.as_bool()).unwrap_or(false) && !force {
+            let change = match what {
+                What::Existence => "being removed",
+                What::Place => "being moved",
+                What::Pixels => "changes to its pixels",
+                What::Mask => "changes to its mask",
+            };
+            return Err(format!("{op_name}: layer \"{id}\" is locked and refuses {change}. Unlock it first (updateLayer {{ id: \"{id}\", patch: {{ locked: null }} }}), or pass force: true on the op when the edit is meant"));
+        }
+        let why = if what == What::Place { None } else { protected_why(layer) };
+        if let Some(why) = why {
+            if WHOLESALE.contains(&op_name) || whole {
+                if !unread.is_empty() {
+                    return Err(format!("{op_name}: layer \"{id}\" {why}, and {op_name} would rewrite it whole — {}", read_first(&unread)));
+                }
+                if force {
+                    continue;
+                }
+                let out = if why == UNATTRIBUTED {
+                    format!("Look at it first (compo_render with layers: [\"{id}\"]), then pass force: true on the op when the rewrite is meant — and if the layer is the agent's own, say so once (updateLayer {{ id: \"{id}\", patch: {{ madeBy: \"agent\" }}, force: true }}) and it stops asking")
+                } else {
+                    "Paint onto it instead, or pass force: true on the op when the rewrite is meant".to_string()
+                };
+                return Err(format!("{op_name}: layer \"{id}\" {why}, and {op_name} would rewrite it whole. {out}"));
+            }
+        }
+    }
+    // the record is what protects a layer, so re-attributing a protected one
+    // is a guarded act too — every release from the guard is one `force`
+    if op_name == "updateLayer" {
+        let patch = op.get("patch").and_then(|v| v.as_object());
+        if patch.map(|p| p.contains_key("madeBy") || p.contains_key("touchedBy")).unwrap_or(false) {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(why) = find_layer(id).and_then(protected_why) {
+                if !unread.is_empty() {
+                    return Err(format!("{op_name}: layer \"{id}\" {why}; changing who it is recorded as waits on the owner's corrections — {}", read_first(&unread)));
+                }
+                return Err(format!("{op_name}: layer \"{id}\" {why}; changing who it is recorded as needs force: true on the op"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn layer_id(l: &serde_json::Value) -> String {
@@ -2190,7 +2283,7 @@ fn raster_input_of(op: &serde_json::Value, m: &serde_json::Value, root: &Path) -
 /// agent (a move is not a write); and a layer whose pixels an op makes from
 /// its parameters alone carries the recipe — the op and its parameters,
 /// detached — so it can be made again.
-fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[String], targets: &[(String, What)], read: Option<&serde_json::Value>) {
+fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[String], targets: &[(String, What, bool)], read: Option<&serde_json::Value>) {
     let name = op.get("op").and_then(|v| v.as_str()).unwrap_or("");
     let layers = layers_mut(m);
     for l in layers.iter_mut() {
@@ -2201,7 +2294,7 @@ fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[St
             }
         }
     }
-    for (id, what) in targets {
+    for (id, what, _) in targets {
         // the maker writing to their own layer is no news
         if *what == What::Place || !known.contains(id) {
             continue;
@@ -2225,7 +2318,7 @@ fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[St
     params.shift_remove("op");
     params.shift_remove("force");
     let made: Vec<String> = layers.iter().filter(|l| !known.contains(&layer_id(l))).map(layer_id).collect();
-    let mut ids: Vec<String> = targets.iter().filter(|(_, what)| *what != What::Place).map(|(id, _)| id.clone()).collect();
+    let mut ids: Vec<String> = targets.iter().filter(|(_, what, _)| *what != What::Place).map(|(id, _, _)| id.clone()).collect();
     ids.dedup();
     for id in &made {
         if !ids.contains(id) {
@@ -2251,5 +2344,61 @@ fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[St
     // recipe.input is the v26 addition
     if read.is_some() && m.get("version").and_then(|v| v.as_u64()).unwrap_or(0) < 26 {
         m.as_object_mut().unwrap().insert("version".into(), serde_json::json!(26));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn guard_enforces_locks_provenance_reattribution_and_unread_revisions() {
+        let m = json!({
+            "format": "compo-project", "version": 28, "canvas": { "width": 32, "height": 32 },
+            "layers": [
+                { "id": "locked", "kind": "image", "imageFile": "images/a.png", "madeBy": "agent", "locked": true },
+                { "id": "mine", "kind": "image", "imageFile": "images/b.png", "madeBy": "owner" },
+                { "id": "shared", "kind": "image", "imageFile": "images/c.png", "madeBy": "agent", "touchedBy": ["owner"] },
+                { "id": "strokes", "kind": "image", "imageFile": "images/d.png", "madeBy": "agent", "strokes": [{ "by": "owner" }] },
+                { "id": "old", "kind": "image", "imageFile": "images/e.png" },
+                { "id": "agent", "kind": "image", "imageFile": "images/f.png", "madeBy": "agent" }
+            ]
+        });
+        // locked layer refuses pixel/mask/remove/place, allows property update and force: true
+        assert!(guard(&m, &json!({ "op": "removeLayer", "id": "locked" })).unwrap_err().contains("refuses being removed"));
+        assert!(guard(&m, &json!({ "op": "paintGradient", "id": "locked" })).unwrap_err().contains("changes to its pixels"));
+        assert!(guard(&m, &json!({ "op": "setMask", "id": "locked" })).unwrap_err().contains("changes to its mask"));
+        assert!(guard(&m, &json!({ "op": "alignLayers", "ids": ["locked"] })).unwrap_err().contains("being moved"));
+        assert!(guard(&m, &json!({ "op": "updateLayer", "id": "locked", "patch": { "opacity": 0.5 } })).is_ok());
+        assert!(guard(&m, &json!({ "op": "removeLayer", "id": "locked", "force": true })).is_ok());
+
+        // owner / shared / owner-strokes / unattributed refuse wholesale rewrites, allow painting
+        for (id, why) in [
+            ("mine", "is made by the owner"),
+            ("shared", "was painted on by the owner"),
+            ("strokes", "holds strokes by the owner"),
+            ("old", "carries no record of who made it"),
+        ] {
+            let err = guard(&m, &json!({ "op": "setStrokes", "id": id, "strokes": [] })).unwrap_err();
+            assert!(err.contains(why) && err.contains("would rewrite it whole"), "{id}: {err}");
+            assert!(guard(&m, &json!({ "op": "paintGradient", "id": id })).is_ok(), "{id} allows painting");
+            let re = guard(&m, &json!({ "op": "updateLayer", "id": id, "patch": { "madeBy": "agent" } })).unwrap_err();
+            assert!(re.contains("changing who it is recorded as"), "{id}: {re}");
+            assert!(guard(&m, &json!({ "op": "updateLayer", "id": id, "patch": { "madeBy": "agent" }, "force": true })).is_ok());
+        }
+        // agent layer allows wholesale without force
+        assert!(guard(&m, &json!({ "op": "removeLayer", "id": "agent" })).is_ok());
+
+        // unread correction suspends force for wholesale rewrites and re-attribution
+        let mut with_unread = m.clone();
+        with_unread["revisions"] = json!([{ "id": "r-1", "name": "fix", "layer": "mine", "by": "owner", "at": 1, "overlay": "images/ov.png", "strokes": [], "marks": [] }]);
+        let u = guard(&with_unread, &json!({ "op": "removeLayer", "id": "mine", "force": true })).unwrap_err();
+        assert!(u.contains("1 correction revision by the owner is unread") && u.contains("read: [\"r-1\"]"), "{u}");
+        let ur = guard(&with_unread, &json!({ "op": "updateLayer", "id": "mine", "patch": { "madeBy": "agent" }, "force": true })).unwrap_err();
+        assert!(ur.contains("waits on the owner's corrections"), "{ur}");
+        // once read, force carries it
+        with_unread["revisions"][0]["read"] = json!({ "by": "agent", "at": 2 });
+        assert!(guard(&with_unread, &json!({ "op": "removeLayer", "id": "mine", "force": true })).is_ok());
     }
 }

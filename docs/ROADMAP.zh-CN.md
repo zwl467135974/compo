@@ -5200,3 +5200,13 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 **分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-14/3-14.patch`（4 个文件，+387/−2），在一次性工作树编译试跑；`executor` 子代理（GLM-5.3-Flash）13 次请求、约 4.9 分钟完成，零偏差。
 
 **在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败。Rust 对拍闸门：ops PASS，refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 77/0（67→77，新增 10 项）；`cargo test` 123 加 171 加 0（新增 1 项单元测试）。双语迭代清单已关闭 3.14。
+
+## 2026-12-02——Rust 镜像补上来源闸门（3.15）
+
+**原先缺什么。** 3.5 在 TS `src/ops.ts` 落了 `guard()`，而 Rust 镜像（`compo-rs apply` 与 Rust MCP）只在零星几个 op 分支里查了 `locked`，对 owner 图层、owner 画过的图层、含 owner 笔画的图层、无 `madeBy` 的旧图层整层改写、改归属以及未读修订挡 `force` 均未设防——Rust MCP 上的 agent 可以不问一声就改写 owner 的图层。
+
+**落了什么。** `engine-rs/src/apply.rs` 从 `src/ops.ts` 完整移植了 `WHOLESALE`、`protected_why`、`read_first` 与 `guard()`，扩充 `op_targets` 返回 `whole: bool`（覆盖 `updateLayer` 替换 `strokes`）并补上 `alignLayers`/`distributeLayers`，在 `apply_command` 每次 `apply_one` 前执行 `guard(&m, op)`（同时覆盖命令行 `apply` 与 Rust MCP），移除 5 处旧 `if llocked` 硬拦截使 `force: true` 与 TS 规则一致，并新增单元测试 `guard_enforces_locks_provenance_reattribution_and_unread_revisions`。`scripts/rust-ops-parity.mjs` 新增 3d 段共 19 项双引擎对拍，覆盖锁定层、四种受保护层（owner 创建、owner 画过、含 owner 笔画、无来源）、改归属，以及未读与已读修订。
+
+**分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-15/3-15.patch`（2 个文件，+247/−40），在一次性工作树编译试跑；`executor` 子代理（GLM-5.3-Flash）12 次请求、约 8.5 分钟完成，零偏差。
+
+**在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败。Rust 对拍闸门：ops PASS（新增 19 项 `guard:` 对拍），refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 77/0；`cargo test` 123 加 172 加 0（新增 1 项单元测试）。双语迭代清单已关闭 3.15。

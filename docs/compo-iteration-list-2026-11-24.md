@@ -450,8 +450,17 @@ refuses the Rust mirror refuses with the same message, and the ops parity
 gate has a fixture per rule (`test/lock-provenance.test.ts` is the TS side's
 five).
 
-*2026-12-01 opened, on the owner's decision; found while planning part 2b
-(ROADMAP). Not started.*
+*2026-12-02 closed (ROADMAP).* `engine-rs/src/apply.rs` now runs `guard(&m,
+op)` before every `apply_one` (covering both `compo-rs apply` and the Rust
+MCP), mirroring `src/ops.ts` (`WHOLESALE`, `protected_why`, `read_first`,
+`op_targets` with `whole: bool` and `alignLayers`/`distributeLayers`, and
+re-attribution on `updateLayer`), and drops the five ad-hoc `if llocked`
+blocks so `force: true` carries edits on locked layers identically.
+`apply.rs` adds unit test
+`guard_enforces_locks_provenance_reattribution_and_unread_revisions`;
+`scripts/rust-ops-parity.mjs` adds section 3d with 19 parity checks across
+both engines (locked layers, owner/touched/owner-strokes/unattributed layers,
+re-attribution, and unread vs read correction revisions).
 
 **3.16 The stroke library takes mask records (agent, S to M).** Since part
 3a an engine record can say `target: "mask"` (format 28), but it travels in a

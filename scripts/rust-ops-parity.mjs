@@ -380,6 +380,64 @@ try {
     }
   }
 
+  // 3d. locks and provenance gate (item 3.15): every rule guard() enforces on TS
+  //     is enforced by the Rust mirror with the same message — locked layers,
+  //     owner/shared/owner-strokes/unattributed wholesale rewrites, re-attribution,
+  //     and unread correction revisions blocking force
+  {
+    let n = 0;
+    const photo = makePhoto(64, 64);
+    const plain = { brush: { size: 12, hardness: 1, spacing: 0.02 }, points: [{ x: 8, y: 32 }, { x: 48, y: 32 }], seed: 2 };
+    const bothGuard = (manifest, ops) => ['ts', 'rs'].map((engine) => {
+      const dir = join(T, `guard-${engine}-${n++}`);
+      makeProject(dir);
+      writeFileSync(join(dir, 'images', 'a.png'), photo);
+      writeFileSync(join(dir, 'images', 'ov.png'), photo);
+      writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 28, canvas: { width: 64, height: 64 }, ...manifest }) + '\n');
+      writeFileSync(join(dir, 'ops.json'), JSON.stringify(ops));
+      const r = engine === 'ts'
+        ? spawnSync(process.execPath, [join(repo, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/cli.ts', 'apply', dir, join(dir, 'ops.json')], { cwd: repo, encoding: 'utf8' })
+        : spawnSync(RUST, ['apply', dir, join(dir, 'ops.json')], { encoding: 'utf8' });
+      const m = r.status === 0 ? JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) : null;
+      return { status: r.status, text: `${r.stdout}${r.stderr}`, layers: m?.layers };
+    });
+    const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
+    const refusedAlike = (manifest, ops, pattern, note) => {
+      const [t, r] = bothGuard(manifest, ops);
+      check(t.status !== 0 && r.status !== 0 && pattern.test(t.text) && pattern.test(r.text),
+        `guard: ${note}`, `ts exit ${t.status}: ${t.text.trim().slice(0, 140)}\n      rust exit ${r.status}: ${r.text.trim().slice(0, 140)}`);
+    };
+    const allowedAlike = (manifest, ops, note) => {
+      const [t, r] = bothGuard(manifest, ops);
+      check(t.status === 0 && r.status === 0, `guard: ${note}`,
+        `ts exit ${t.status}: ${t.text.trim().slice(0, 140)}\n      rust exit ${r.status}: ${r.text.trim().slice(0, 140)}`);
+    };
+
+    const lockedM = { layers: [{ id: 'art', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent', locked: true }] };
+    refusedAlike(lockedM, [{ op: 'removeLayer', id: 'art' }], /is locked and refuses being removed/, 'locked layer refuses removeLayer on both engines');
+    refusedAlike(lockedM, [{ op: 'paintGradient', id: 'art', from: { x: 0, y: 0 }, to: { x: 32, y: 32 } }], /is locked and refuses changes to its pixels/, 'locked layer refuses paintGradient on both engines');
+    allowedAlike(lockedM, [{ op: 'updateLayer', id: 'art', patch: { opacity: 0.5 } }], 'locked layer allows property updates on both engines');
+    allowedAlike(lockedM, [{ op: 'removeLayer', id: 'art', force: true }], 'locked layer allows removeLayer with force: true on both engines');
+
+    for (const [layer, pattern, label] of [
+      [{ id: 'l', kind: 'image', imageFile: 'images/a.png', madeBy: 'owner' }, /is made by the owner, and setStrokes would rewrite it whole/, 'owner layer'],
+      [{ id: 'l', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent', touchedBy: ['owner'] }, /was painted on by the owner, and setStrokes would rewrite it whole/, 'owner-touched layer'],
+      [{ id: 'l', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent', strokes: [{ ...plain, by: 'owner' }] }, /holds strokes by the owner, and setStrokes would rewrite it whole/, 'owner-strokes layer'],
+      [{ id: 'l', kind: 'image', imageFile: 'images/a.png' }, /carries no record of who made it, and setStrokes would rewrite it whole/, 'unattributed layer'],
+    ]) {
+      refusedAlike({ layers: [layer] }, [{ op: 'setStrokes', id: 'l', strokes: [plain] }], pattern, `${label} refuses setStrokes without force on both engines`);
+      allowedAlike({ layers: [layer] }, [{ op: 'paintGradient', id: 'l', from: { x: 0, y: 0 }, to: { x: 32, y: 32 } }], `${label} allows non-wholesale painting on both engines`);
+      refusedAlike({ layers: [layer] }, [{ op: 'updateLayer', id: 'l', patch: { madeBy: 'agent' } }], /changing who it is recorded as needs force: true/, `${label} refuses re-attribution without force on both engines`);
+    }
+
+    const unreadRev = { id: 'r-1', name: 'ear fix', layer: 'l', by: 'owner', at: 1000, overlay: 'images/ov.png', strokes: [], marks: [] };
+    const unreadM = { layers: [{ id: 'l', kind: 'image', imageFile: 'images/a.png', madeBy: 'owner' }], revisions: [unreadRev] };
+    refusedAlike(unreadM, [{ op: 'removeLayer', id: 'l', force: true }], /1 correction revision by the owner is unread[\s\S]*force alone does not carry/, 'unread correction blocks removeLayer even with force: true on both engines');
+    refusedAlike(unreadM, [{ op: 'updateLayer', id: 'l', patch: { madeBy: 'agent' }, force: true }], /changing who it is recorded as waits on the owner's corrections/, 'unread correction blocks re-attribution even with force: true on both engines');
+    const readM = { layers: [{ id: 'l', kind: 'image', imageFile: 'images/a.png', madeBy: 'owner' }], revisions: [{ ...unreadRev, read: { by: 'agent', at: 2000 } }] };
+    allowedAlike(readM, [{ op: 'removeLayer', id: 'l', force: true }], 'read correction lets force: true carry removeLayer on both engines');
+  }
+
   // 4. render parity
   tsCli(['render', a, '-o', join(T, 'ts.png')]);
   rustCli(['render', b, '-o', join(T, 'rs.png')]);

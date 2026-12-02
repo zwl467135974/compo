@@ -313,7 +313,14 @@ PNG，双引擎完全一致。
 图层。做完的标志：TS 的闸门拒绝的每一个 op，Rust 镜像用同一条消息拒绝，ops 对拍闸门每条规则各有一例（TS 那边
 是 `test/lock-provenance.test.ts` 的五项）。
 
-*2026-12-01 按 owner 的决定开项；规划画笔第二段后一半时发现（台账）。未动手。*
+*2026-12-02 关闭（台账）。* `engine-rs/src/apply.rs` 现于每次 `apply_one` 前调用
+`guard(&m, op)`（同时覆盖 `compo-rs apply` 与 Rust MCP），完整镜像 `src/ops.ts`
+（`WHOLESALE`、`protected_why`、`read_first`、`op_targets` 增补 `whole` 与
+`alignLayers`/`distributeLayers`，以及 `updateLayer` 改归属闸门），并移除 5 处旧
+`if llocked` 硬拦截使 `force: true` 规则一致。新增单元测试
+`guard_enforces_locks_provenance_reattribution_and_unread_revisions`；
+`scripts/rust-ops-parity.mjs` 新增 3d 段 19 项双引擎对拍（锁定层、四种受保护层、
+改归属、未读与已读修订）。
 
 **3.16 笔画库认蒙版记录（agent，小到中）。** 画笔第三段前一半之后，引擎记录可以写 `target: "mask"`（格式 28），但它只走修订和
 日志：图层的 `strokes` 栅格化的是图层的像素，所以清单本身、`setStrokes`、`addStrokes` 和 `strokePath { record: true,

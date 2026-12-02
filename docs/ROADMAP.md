@@ -7715,3 +7715,34 @@ minutes) with zero deviation.
 704 passed, 0 failed. Rust parity gates: ops PASS, refine-mask
 22/0, hygiene 20/0, field-strokes 121/0, validate 77/0 (67 → 77, +10);
 `cargo test` 123 + 171 + 0 (+1 unit test). Iteration list updated (bilingual).
+
+## 2026-12-02 — the Rust mirror has the provenance gate (3.15)
+
+**What was missing.** Item 3.5 landed `guard()` in `src/ops.ts`, but the Rust
+mirror (`compo-rs apply` and the Rust MCP) only checked `locked` in five
+individual op arms and enforced none of the provenance rules, re-attribution
+checks, or unread-revision blocks — an agent on the Rust MCP could rewrite the
+owner's or unattributed layers without `force`.
+
+**What landed.** `engine-rs/src/apply.rs` ports `WHOLESALE`, `protected_why`,
+`read_first` and `guard()` from `src/ops.ts`, extends `op_targets` with
+`whole: bool` (for `updateLayer` replacing `strokes`) and
+`alignLayers`/`distributeLayers`, runs `guard(&m, op)` before every
+`apply_one` in `apply_command` (covering both CLI `apply` and the Rust MCP),
+drops the five old ad-hoc `if llocked` checks so `force: true` overrides locks
+identically to TS, and adds unit test
+`guard_enforces_locks_provenance_reattribution_and_unread_revisions`.
+`scripts/rust-ops-parity.mjs` adds section 3d with 19 parity checks across
+both engines covering locked layers, all four protected-layer classes
+(owner-made, owner-touched, owner-strokes, unattributed), re-attribution, and
+unread vs read correction revisions.
+
+**Under the split.** Planned on GLM-5.4 as `scratch/iter-3-15/3-15.patch`
+(2 files, +247/−40) and built/tested in a throwaway worktree; executed by the
+`executor` subagent (GLM-5.3-Flash) in 12 requests (~8.5 minutes) with zero
+deviation.
+
+**Measured here.** Typecheck and the full test chain, as one command, once:
+704 passed, 0 failed. Rust parity gates: ops PASS (+19 `guard:`
+checks), refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 77/0;
+`cargo test` 123 + 172 + 0 (+1 unit test). Iteration list updated (bilingual).
