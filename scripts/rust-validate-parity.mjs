@@ -131,6 +131,29 @@ refuse(make('blend', { version: 26, layers: [{ ...image, blendMode: 'sparkle' }]
 refuse(make('kind', { version: 26, layers: [{ ...image, kind: 'hologram' }] }), 'a kind that does not exist', /kind/);
 refuse(make('ext', { version: 26, layers: [{ ...image, imageFile: 'images/../README.md' }] }), 'nothing doing', /inside the project|\.\./);
 
+// revisions and marks (item 3.14): both validators walk marks[] and revisions[] with the same rules
+const revFiles = { 'images/a.png': png(16, 16, '#336699'), 'images/ov.png': png(16, 16, '#ffffff') };
+const goodMark = { id: 'm-1', rect: [0, 0, 8, 8], text: 'edge looks soft', by: 'owner', at: 1000 };
+const goodRev = {
+  id: 'r-1', name: 'fix 1', layer: 'pic', by: 'owner', at: 1000, overlay: 'images/ov.png', marks: ['m-1'],
+  strokes: [
+    { ...plainStroke, by: 'owner' },
+    { kind: 'density', tool: 'brush', points: [{ x: 2, y: 2, pressure: 1 }], size: 8, hardness: 1, opacity: 1, color: [0, 0, 0], target: 'pixels', space: 'layer', selection: false, lockAlpha: false, rendered: 'cpu', replay: 'exact', by: 'owner' },
+    { kind: 'conv', tool: 'blur', points: [{ x: 2, y: 2 }], size: 8, strength: 0.5, replay: 'exact', by: 'owner' },
+    { kind: 'stamp', tool: 'clone', replay: 'none', why: 'reads its source', by: 'owner' },
+  ],
+};
+agree(make('rev-good', { version: 26, layers: [image], marks: [goodMark], revisions: [goodRev] }, revFiles), 'well-formed marks and revision with all four stroke kinds');
+refuse(make('rev-bad-stroke', { version: 26, layers: [image], revisions: [{ ...goodRev, strokes: [{ kind: 'bogus', points: [{ x: 1, y: 1 }], by: 'owner' }] }] }, revFiles), 'a revision with a malformed stroke kind', /not one of density, conv, stamp/);
+refuse(make('rev-bad-by', { version: 26, layers: [image], revisions: [{ ...goodRev, strokes: [{ ...plainStroke, by: 'agent' }] }] }, revFiles), 'a revision stroke not attributed to owner', /needs by: "owner"/);
+refuse(make('rev-lock-v26', { version: 26, layers: [image], revisions: [{ ...goodRev, strokes: [{ ...lockedStroke, by: 'owner' }] }] }, revFiles), 'a carried context record in a revision at v26', /need version 27/);
+agree(make('rev-lock-v27', { version: 27, layers: [image], revisions: [{ ...goodRev, strokes: [{ ...lockedStroke, by: 'owner' }] }] }, revFiles), 'a carried context record in a revision at v27');
+refuse(make('rev-mask-v27', { version: 27, layers: [image], revisions: [{ ...goodRev, strokes: [{ ...plainStroke, target: 'mask', by: 'owner' }] }] }, revFiles), 'a mask stroke record in a revision at v27', /needs version 28/);
+agree(make('rev-mask-v28', { version: 28, layers: [image], revisions: [{ ...goodRev, strokes: [{ ...plainStroke, target: 'mask', by: 'owner' }] }] }, revFiles), 'a mask stroke record in a revision at v28');
+refuse(make('rev-missing-ov', { version: 26, layers: [image], revisions: [{ ...goodRev, overlay: 'images/missing.png' }] }, revFiles), 'a revision whose overlay file is missing', /missing\.png/);
+refuse(make('mark-bad-rect', { version: 26, layers: [image], marks: [{ ...goodMark, rect: [0, 0, -4, 8] }] }, revFiles), 'a mark with a negative rect width', /rect must be/);
+refuse(make('review-dup-id', { version: 26, layers: [image], marks: [{ ...goodMark, id: 'r-1' }], revisions: [goodRev] }, revFiles), 'duplicate id shared by a mark and a revision', /is duplicated/);
+
 rmSync(TMP, { recursive: true, force: true });
 console.log(`validate parity: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

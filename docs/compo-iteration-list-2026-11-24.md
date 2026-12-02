@@ -425,8 +425,14 @@ when `validate_into` walks both with the TS rules, and the validator parity
 gate has a fixture for each: a malformed revision stroke, a carried record in
 a revision at 26, and a well-formed one.
 
-*2026-12-01 opened, on the owner's decision; found while planning part 2b
-(ROADMAP). Not started.*
+*2026-12-02 closed (ROADMAP).* `engine-rs/src/validate.rs` now validates
+`marks[]` and `revisions[]` (`validate_review`, `validate_revisions`,
+`hand_stroke_problem`, `points_problem`) with the TS rules: shared unique ids
+across marks and revisions, jailed overlay file checks, all four stroke kinds
+(engine, `density`, `conv`, `stamp`), `by: "owner"`, and both the v27 context
+and v28 mask-record version gates. `scripts/rust-validate-parity.mjs` adds 10
+parity cases (67 → 77 passed, 0 failed); `validate.rs` adds unit test
+`revisions_and_marks_match_ts_loader`; `docs/format.md` (bilingual) updated.
 
 **3.15 The Rust mirror has the provenance gate (agent, M).** Item 3.5 landed
 the gate in the TS engine (`guard` in `src/ops.ts`): a locked layer refuses

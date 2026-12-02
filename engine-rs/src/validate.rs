@@ -85,6 +85,8 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
             issues.push(format!("version must be 1..{FORMAT_VERSION} (found {found})"));
         }
     }
+    let doc_version = m.get("version").and_then(|v| version_of(v)).map(|f| f as i64).unwrap_or(0);
+    validate_review(root, m, doc_version, issues);
     let canvas = m.get("canvas");
     let (cw, ch) = match canvas {
         Some(c) => (
@@ -793,6 +795,315 @@ fn validate_adjustment(adj: Option<&Value>, label: &str, issues: &mut Vec<String
     }
 }
 
+const CONV_TOOLS: [&str; 6] = ["blur", "smudge", "warp", "dodge", "burn", "sponge"];
+
+fn points_problem(pts: Option<&Value>, what: &str) -> Option<String> {
+    let Some(arr) = pts.and_then(|v| v.as_array()) else {
+        return Some(format!("{what} must be a non-empty array of points"));
+    };
+    if arr.is_empty() {
+        return Some(format!("{what} must be a non-empty array of points"));
+    }
+    for (i, p) in arr.iter().enumerate() {
+        let Some(po) = p.as_object() else {
+            return Some(format!("{what}[{i}] must be {{ x, y, pressure? }} of finite numbers"));
+        };
+        let ok_x = po.get("x").map(finite).unwrap_or(false);
+        let ok_y = po.get("y").map(finite).unwrap_or(false);
+        let ok_p = po.get("pressure").map(finite).unwrap_or(true);
+        if !ok_x || !ok_y || !ok_p {
+            return Some(format!("{what}[{i}] must be {{ x, y, pressure? }} of finite numbers"));
+        }
+    }
+    None
+}
+
+/// Mirror of `handStrokeProblem` (`src/paint/hand-strokes.ts`): checks every
+/// stroke record a revision carries by its `kind` (absent = paint engine).
+fn hand_stroke_problem(v: &Value, what: &str) -> Option<String> {
+    let Some(s) = v.as_object() else {
+        return Some(format!("{what} must be an object"));
+    };
+    let one_of = |key: &str, words: &[&str]| -> bool {
+        s.get(key).and_then(|x| x.as_str()).map(|x| words.contains(&x)).unwrap_or(false)
+    };
+    match s.get("kind") {
+        None => {
+            if !s.get("brush").map(|b| b.is_object()).unwrap_or(false) {
+                return Some(format!("{what}: an engine record needs brush (the brush spec it ran)"));
+            }
+            if let Some(p) = points_problem(s.get("points"), &format!("{what}.points")) {
+                return Some(p);
+            }
+            if !s.get("seed").map(finite).unwrap_or(false) {
+                return Some(format!("{what}.seed must be a finite number"));
+            }
+            if let Some(t) = s.get("target") {
+                if t.as_str() != Some("mask") {
+                    return Some(format!("{what}.target must be \"mask\" (an engine record's target is written only for a mask stroke)"));
+                }
+            }
+            if let Some(la) = s.get("lockAlpha") {
+                if la != &Value::Bool(true) {
+                    return Some(format!("{what}.lockAlpha must be true (written only when the stroke was painted under the lock)"));
+                }
+            }
+            if let Some(sel) = s.get("selection").filter(|q| !q.is_null()) {
+                return crate::paint::stroke_context::selection_shape_problem(sel, &format!("{what}.selection"));
+            }
+            None
+        }
+        Some(Value::String(k)) if k == "density" => {
+            if !one_of("tool", &["brush", "eraser"]) {
+                return Some(format!("{what}.tool must be \"brush\" or \"eraser\" (a density stroke)"));
+            }
+            if let Some(p) = points_problem(s.get("points"), &format!("{what}.points")) {
+                return Some(p);
+            }
+            for key in ["size", "hardness", "opacity"] {
+                if !s.get(key).map(finite).unwrap_or(false) {
+                    return Some(format!("{what}.{key} must be a finite number"));
+                }
+            }
+            let ok_color = s.get("color").and_then(|c| c.as_array()).map(|a| a.len() == 3 && a.iter().all(finite)).unwrap_or(false);
+            if !ok_color {
+                return Some(format!("{what}.color must be [r, g, b]"));
+            }
+            if !one_of("target", &["pixels", "mask"]) {
+                return Some(format!("{what}.target must be \"pixels\" or \"mask\""));
+            }
+            if !one_of("space", &["layer", "doc"]) {
+                return Some(format!("{what}.space must be \"layer\" or \"doc\""));
+            }
+            if !s.get("selection").map(|x| x.is_boolean()).unwrap_or(false)
+                || !s.get("lockAlpha").map(|x| x.is_boolean()).unwrap_or(false)
+            {
+                return Some(format!("{what}.selection and .lockAlpha must be true or false"));
+            }
+            if !one_of("rendered", &["cpu", "gpu"]) {
+                return Some(format!("{what}.rendered must be \"cpu\" or \"gpu\""));
+            }
+            if !one_of("replay", &["exact", "approx"]) {
+                return Some(format!("{what}.replay must be \"exact\" or \"approx\""));
+            }
+            None
+        }
+        Some(Value::String(k)) if k == "conv" => {
+            if !one_of("tool", &CONV_TOOLS) {
+                return Some(format!("{what}.tool must be one of {} (a conv stroke)", CONV_TOOLS.join(", ")));
+            }
+            if let Some(p) = points_problem(s.get("points"), &format!("{what}.points")) {
+                return Some(p);
+            }
+            if !s.get("size").map(finite).unwrap_or(false) || !s.get("strength").map(finite).unwrap_or(false) {
+                return Some(format!("{what}.size and .strength must be finite numbers"));
+            }
+            if s.get("replay").and_then(|x| x.as_str()) != Some("exact") {
+                return Some(format!("{what}.replay must be \"exact\" (a conv stroke replays through convStrokes)"));
+            }
+            None
+        }
+        Some(Value::String(k)) if k == "stamp" => {
+            if !s.get("tool").and_then(|x| x.as_str()).map(|x| !x.is_empty()).unwrap_or(false) {
+                return Some(format!("{what}.tool must name the tool"));
+            }
+            if let Some(pts) = s.get("points") {
+                if !pts.is_array() || points_problem(Some(pts), &format!("{what}.points")).is_some() {
+                    return Some(format!("{what}.points must be an array of {{ x, y, pressure? }}"));
+                }
+            }
+            if let Some(sz) = s.get("size") {
+                if !finite(sz) {
+                    return Some(format!("{what}.size must be a finite number"));
+                }
+            }
+            if let Some(op) = s.get("opacity") {
+                if !finite(op) {
+                    return Some(format!("{what}.opacity must be a finite number"));
+                }
+            }
+            if s.get("replay").and_then(|x| x.as_str()) != Some("none") {
+                return Some(format!("{what}.replay must be \"none\" (a stamp reads a source the record does not carry)"));
+            }
+            if !s.get("why").and_then(|x| x.as_str()).map(|x| !x.trim().is_empty()).unwrap_or(false) {
+                return Some(format!("{what}.why must say why it cannot be replayed"));
+            }
+            None
+        }
+        Some(other) => {
+            let shown = match other {
+                Value::String(st) => st.clone(),
+                _ => other.to_string(),
+            };
+            Some(format!("{what}.kind \"{shown}\" is not one of density, conv, stamp (absent: the paint engine's record)"))
+        }
+    }
+}
+
+/// Mirror of `src/loader.ts` lines 629–693 (item 3.14): validates `marks[]`
+/// and `revisions[]` — unique ids across both, jailed overlay files, every
+/// revision stroke by kind, and the v27/v28 version rules on engine records.
+fn validate_review(root: &Path, m: &Value, doc_version: i64, issues: &mut Vec<String>) {
+    let mut review_ids = std::collections::HashSet::<String>::new();
+    let who = |v: Option<&Value>| matches!(v.and_then(|x| x.as_str()), Some("owner" | "agent"));
+
+    if let Some(marks_v) = m.get("marks") {
+        let Some(marks) = marks_v.as_array() else {
+            issues.push("marks must be an array".into());
+            // still validate revisions below, as TS loader does
+            validate_revisions(root, m, doc_version, &mut review_ids, issues);
+            return;
+        };
+        for (i, mk) in marks.iter().enumerate() {
+            let ml = format!("marks[{i}]");
+            let k = mk.as_object();
+            match k.and_then(|o| o.get("id")).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                None => issues.push(format!("{ml}: id must be a non-empty string")),
+                Some(id) => {
+                    if !review_ids.insert(id.to_string()) {
+                        issues.push(format!("{ml}: id \"{id}\" is duplicated"));
+                    }
+                }
+            }
+            let ok_rect = k
+                .and_then(|o| o.get("rect"))
+                .and_then(|v| v.as_array())
+                .map(|r| {
+                    r.len() == 4
+                        && r.iter().all(finite)
+                        && r[2].as_f64().unwrap() >= 0.0
+                        && r[3].as_f64().unwrap() >= 0.0
+                })
+                .unwrap_or(false);
+            if !ok_rect {
+                issues.push(format!("{ml}.rect must be [x, y, w, h] in document px, w and h not below 0"));
+            }
+            let ok_text = k
+                .and_then(|o| o.get("text"))
+                .and_then(|v| v.as_str())
+                .map(|s| {
+                    let len = s.encode_utf16().count();
+                    (1..=2000).contains(&len)
+                })
+                .unwrap_or(false);
+            if !ok_text {
+                issues.push(format!("{ml}.text must be 1..2000 chars"));
+            }
+            if !who(k.and_then(|o| o.get("by"))) {
+                issues.push(format!("{ml}.by must be \"owner\" or \"agent\""));
+            }
+            if !k.and_then(|o| o.get("at")).map(finite).unwrap_or(false) {
+                issues.push(format!("{ml}.at must be epoch ms"));
+            }
+            if let Some(lid) = k.and_then(|o| o.get("layerId")) {
+                if !lid.is_string() {
+                    issues.push(format!("{ml}.layerId must be a layer id"));
+                }
+            }
+            if let Some(res) = k.and_then(|o| o.get("resolved")) {
+                let ok_res = res
+                    .as_object()
+                    .map(|ro| who(ro.get("by")) && ro.get("at").map(finite).unwrap_or(false))
+                    .unwrap_or(false);
+                if !ok_res {
+                    issues.push(format!("{ml}.resolved must be {{ by, at, note? }}"));
+                }
+            }
+        }
+    }
+    validate_revisions(root, m, doc_version, &mut review_ids, issues);
+}
+
+fn validate_revisions(
+    root: &Path,
+    m: &Value,
+    doc_version: i64,
+    review_ids: &mut std::collections::HashSet<String>,
+    issues: &mut Vec<String>,
+) {
+    let Some(revs_v) = m.get("revisions") else { return };
+    let Some(revs) = revs_v.as_array() else {
+        issues.push("revisions must be an array".into());
+        return;
+    };
+    for (i, rv) in revs.iter().enumerate() {
+        let rl = format!("revisions[{i}]");
+        let r = rv.as_object();
+        let text = |key: &str| {
+            r.and_then(|o| o.get(key))
+                .and_then(|v| v.as_str())
+                .map(|s| !s.is_empty())
+                .unwrap_or(false)
+        };
+        if r.is_none()
+            || !text("id")
+            || !text("name")
+            || !text("layer")
+            || r.and_then(|o| o.get("by")).and_then(|v| v.as_str()) != Some("owner")
+            || !r.and_then(|o| o.get("at")).map(finite).unwrap_or(false)
+        {
+            issues.push(format!("{rl}: needs id, name, layer, by: \"owner\" and at (epoch ms)"));
+        } else if let Some(id) = r.and_then(|o| o.get("id")).and_then(|v| v.as_str()) {
+            if !review_ids.insert(id.to_string()) {
+                issues.push(format!("{rl}: id \"{id}\" is duplicated"));
+            }
+        }
+        if let Some(ov) = r.and_then(|o| o.get("overlay")).filter(|v| v.is_string()) {
+            check_safe_file(root, ov, &format!("{rl}.overlay"), issues);
+        } else {
+            issues.push(format!("{rl}.overlay: the overlay picture is required"));
+        }
+        match r.and_then(|o| o.get("strokes")).and_then(|v| v.as_array()) {
+            None => issues.push(format!("{rl}.strokes must be an array (empty when the strokes had no data form)")),
+            Some(strokes) => {
+                for (si, st) in strokes.iter().enumerate() {
+                    let sw = format!("{rl}.strokes[{si}]");
+                    if let Some(p) = hand_stroke_problem(st, &sw) {
+                        issues.push(p);
+                    } else if st.get("by").and_then(|v| v.as_str()) != Some("owner") {
+                        issues.push(format!("{sw}: needs by: \"owner\" — a revision holds the owner's strokes only"));
+                    } else {
+                        for p in crate::paint::stroke_context::context_problems(st, &sw) {
+                            issues.push(p);
+                        }
+                        if crate::paint::stroke_context::carries_context(st)
+                            && doc_version < crate::paint::stroke_context::CONTEXT_VERSION as i64
+                        {
+                            issues.push(format!(
+                                "{sw}: lockAlpha and selection on a stroke record need version {} (a reader before it would replay the stroke unclipped)",
+                                crate::paint::stroke_context::CONTEXT_VERSION
+                            ));
+                        }
+                        if crate::paint::stroke_context::is_mask_record(st)
+                            && doc_version < crate::paint::stroke_context::MASK_VERSION as i64
+                        {
+                            issues.push(format!(
+                                "{sw}: a mask stroke's record (target \"mask\") needs version {} (a reader before it would paint the stroke onto the layer's pixels)",
+                                crate::paint::stroke_context::MASK_VERSION
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if !r.and_then(|o| o.get("marks")).map(|v| v.is_array()).unwrap_or(false) {
+            issues.push(format!("{rl}.marks must be an array of mark ids"));
+        }
+        if let Some(read) = r.and_then(|o| o.get("read")) {
+            let ok_read = read
+                .as_object()
+                .map(|ro| {
+                    ro.get("by").and_then(|v| v.as_str()) == Some("agent")
+                        && ro.get("at").map(finite).unwrap_or(false)
+                })
+                .unwrap_or(false);
+            if !ok_read {
+                issues.push(format!("{rl}.read must be {{ by: \"agent\", at, note? }}"));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,5 +1156,56 @@ mod tests {
         }
         let layer = serde_json::json!({ "id": "adj", "kind": "adjustment", "adjustment": { "type": "sparkle" } });
         assert!(issues_of(serde_json::json!(26), serde_json::json!([layer])).iter().any(|i| i == "layers[0] (adj): unknown adjustment type \"sparkle\""));
+    }
+
+    /// revisions and marks follow src/loader.ts (item 3.14)
+    #[test]
+    fn revisions_and_marks_match_ts_loader() {
+        let dir = std::env::temp_dir().join(format!("compo-validate-rev-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(dir.join("images"));
+        let _ = std::fs::write(dir.join("images/a.png"), [0u8; 67]);
+        let _ = std::fs::write(dir.join("images/ov.png"), [0u8; 67]);
+        let run = |extra: serde_json::Value, version: u64| {
+            let mut m = serde_json::json!({ "format": "compo-project", "version": version, "canvas": { "width": 16, "height": 16 }, "layers": [image()] });
+            m.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+            let mut issues = Vec::new();
+            validate_into(&dir, &m, &mut issues);
+            issues
+        };
+        let good_rev = serde_json::json!({
+            "id": "r-1", "name": "fix", "layer": "pic", "by": "owner", "at": 1000,
+            "overlay": "images/ov.png", "marks": ["m-1"],
+            "strokes": [
+                { "brush": { "size": 8 }, "points": [{ "x": 1, "y": 2 }], "seed": 1, "by": "owner" },
+                { "kind": "density", "tool": "brush", "points": [{ "x": 1, "y": 2 }], "size": 8, "hardness": 1, "opacity": 1, "color": [0, 0, 0], "target": "pixels", "space": "layer", "selection": false, "lockAlpha": false, "rendered": "cpu", "replay": "exact", "by": "owner" },
+                { "kind": "conv", "tool": "blur", "points": [{ "x": 1, "y": 2 }], "size": 8, "strength": 0.5, "replay": "exact", "by": "owner" },
+                { "kind": "stamp", "tool": "clone", "replay": "none", "why": "reads its source", "by": "owner" }
+            ]
+        });
+        let good_mark = serde_json::json!({ "id": "m-1", "rect": [0, 0, 10, 10], "text": "check edge", "by": "owner", "at": 1000 });
+        assert_eq!(run(serde_json::json!({ "marks": [good_mark], "revisions": [good_rev] }), 26), Vec::<String>::new());
+
+        // carried context in revision at v26 refused; v27 accepted
+        let locked_rev = serde_json::json!({
+            "id": "r-2", "name": "fix", "layer": "pic", "by": "owner", "at": 1000,
+            "overlay": "images/ov.png", "marks": [],
+            "strokes": [{ "brush": { "size": 8 }, "points": [{ "x": 1, "y": 2 }], "seed": 1, "lockAlpha": true, "by": "owner" }]
+        });
+        assert!(run(serde_json::json!({ "revisions": [&locked_rev] }), 26).iter().any(|i| i.contains("need version 27")));
+        assert_eq!(run(serde_json::json!({ "revisions": [&locked_rev] }), 27), Vec::<String>::new());
+
+        // mask record in revision at v27 refused; v28 accepted
+        let mask_rev = serde_json::json!({
+            "id": "r-3", "name": "fix", "layer": "pic", "by": "owner", "at": 1000,
+            "overlay": "images/ov.png", "marks": [],
+            "strokes": [{ "brush": { "size": 8 }, "points": [{ "x": 1, "y": 2 }], "seed": 1, "target": "mask", "by": "owner" }]
+        });
+        assert!(run(serde_json::json!({ "revisions": [&mask_rev] }), 27).iter().any(|i| i.contains("needs version 28")));
+        assert_eq!(run(serde_json::json!({ "revisions": [&mask_rev] }), 28), Vec::<String>::new());
+
+        // duplicate id across mark & revision
+        let dup_mark = serde_json::json!({ "id": "r-1", "rect": [0, 0, 5, 5], "text": "dup", "by": "agent", "at": 1000 });
+        assert!(run(serde_json::json!({ "marks": [dup_mark], "revisions": [good_rev] }), 26).iter().any(|i| i.contains("is duplicated")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

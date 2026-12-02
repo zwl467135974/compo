@@ -5190,3 +5190,13 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 **分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-13/3-13.patch`（2 个文件，+103/−36），在一次性工作树编译试跑（试跑抓到一处夹具把缺 `imageFile` 的 `kind: "image"` 图层写进初始清单被 TS loader 拒收，改为测合法的 `setStrokes []`）；`executor` 子代理（GLM-5.3-Flash）13 次请求、约 6.5 分钟完成，零偏差。
 
 **在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败。Rust 对拍闸门：ops PASS（新增 5 项逐字节 PNG 对比），refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 67/0；`cargo test` 123 加 170 加 0。双语迭代清单已关闭 3.13。
+
+## 2026-12-02——Rust 校验器看 revisions 和 marks（3.14）
+
+**原先缺什么。** `compo-rs validate` 里没有一行代码碰 `revisions[]` 或 `marks[]`，导致畸形的修订笔画、缺失的叠图、重复的审阅 id，或低版本修订里的 v27 上下文 / v28 蒙版记录被 TS loader 拒绝而被 Rust 校验器放行。
+
+**落了什么。** `engine-rs/src/validate.rs` 按 `src/loader.ts:629-693` 与 `handStrokeProblem`（`src/paint/hand-strokes.ts`）移植了 `validate_review`、`validate_revisions`、`hand_stroke_problem` 与 `points_problem`，检查跨 `marks` 与 `revisions` 的唯一 id、mark 各字段（`rect`、`text`、`by`、`at`、`layerId`、`resolved`）、revision 各字段（`id`/`name`/`layer`/`by: "owner"`/`at`、`overlay` 沙箱路径与存在性、`marks`、`read`）、四种手画记录（引擎、`density`、`conv`、`stamp`）、`by: "owner"`，以及 v27 上下文与 v28 蒙版记录的版本闸门，并新增单元测试 `revisions_and_marks_match_ts_loader`。`scripts/rust-validate-parity.mjs` 新增 10 项对拍用例（成形的 marks+四种笔画 revision、畸形 kind、非 owner 署名、v26/v27 修订上下文、v27/v28 修订蒙版记录、缺失 overlay、负宽 mark rect、跨 mark 与 revision 重名 id）。双语 `docs/format.md` 同步去掉「Rust 校验器还不读 revisions」的旧注。
+
+**分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-14/3-14.patch`（4 个文件，+387/−2），在一次性工作树编译试跑；`executor` 子代理（GLM-5.3-Flash）13 次请求、约 4.9 分钟完成，零偏差。
+
+**在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败。Rust 对拍闸门：ops PASS，refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 77/0（67→77，新增 10 项）；`cargo test` 123 加 171 加 0（新增 1 项单元测试）。双语迭代清单已关闭 3.14。

@@ -7682,3 +7682,36 @@ case); executed by the `executor` subagent (GLM-5.3-Flash) in 13 requests
 byte-identical PNG checks), refine-mask 22/0, hygiene 20/0, field-strokes
 121/0, validate 67/0; `cargo test` 123 + 170 + 0. Iteration list updated
 (bilingual).
+
+## 2026-12-02 — the Rust validator checks revisions and marks (3.14)
+
+**What was missing.** `compo-rs validate` had no code for `revisions[]` or
+`marks[]`, so a malformed revision stroke, missing overlay, duplicate review
+id, or a v27 context / v28 mask record in an older revision was refused by the
+TS loader and passed by the Rust validator.
+
+**What landed.** `engine-rs/src/validate.rs` ports `src/loader.ts` lines
+629–693 and `handStrokeProblem` (`src/paint/hand-strokes.ts`):
+`validate_review`, `validate_revisions`, `hand_stroke_problem` and
+`points_problem` check unique ids across marks and revisions, mark fields
+(`rect`, `text`, `by`, `at`, `layerId`, `resolved`), revision fields
+(`id`/`name`/`layer`/`by: "owner"`/`at`, jailed `overlay` file existence,
+`marks`, `read`), all four stroke kinds (engine, `density`, `conv`, `stamp`),
+`by: "owner"`, and both the v27 context and v28 mask-record version gates, plus
+unit test `revisions_and_marks_match_ts_loader`.
+`scripts/rust-validate-parity.mjs` adds 10 parity fixtures (well-formed marks +
+four-kind revision, malformed stroke kind, non-owner stroke, v26/v27 context in
+revision, v27/v28 mask record in revision, missing overlay, negative mark rect,
+duplicate id across mark and revision). `docs/format.md` and
+`docs/format.zh-CN.md` drop the stale note that the Rust validator does not
+read revisions.
+
+**Under the split.** Planned on GLM-5.4 as `scratch/iter-3-14/3-14.patch`
+(4 files, +387/−2) and dry-run compiled/tested in a throwaway worktree;
+executed by the `executor` subagent (GLM-5.3-Flash) in 13 requests (~4.9
+minutes) with zero deviation.
+
+**Measured here.** Typecheck and the full test chain, as one command, once:
+704 passed, 0 failed. Rust parity gates: ops PASS, refine-mask
+22/0, hygiene 20/0, field-strokes 121/0, validate 77/0 (67 → 77, +10);
+`cargo test` 123 + 171 + 0 (+1 unit test). Iteration list updated (bilingual).

@@ -297,7 +297,12 @@ PNG，双引擎完全一致。
 做完的标志：`validate_into` 按 TS 的规则走这两处，校验对拍闸门各有一例——一条畸形的修订笔画、修订里一条带条件
 的记录在 26、一条成形的。
 
-*2026-12-01 按 owner 的决定开项；规划画笔第二段后一半时发现（台账）。未动手。*
+*2026-12-02 关闭（台账）。* `engine-rs/src/validate.rs` 现按 TS 规则校验 `marks[]` 与
+`revisions[]`（`validate_review`、`validate_revisions`、`hand_stroke_problem`、
+`points_problem`）：跨两者唯一 id、overlay 路径沙箱与存在性、四种手画记录、
+`by: "owner"`，以及 v27 上下文与 v28 蒙版记录的版本闸门。`scripts/rust-validate-parity.mjs`
+新增 10 项对拍用例（67→77 项 0 失败）；`validate.rs` 新增单元测试
+`revisions_and_marks_match_ts_loader`；双语 `docs/format.md` 同步更新。
 
 **3.15 Rust 镜像补上来源闸门（agent，中）。** 3.5 那一项把闸门落在了 TS 引擎里（`src/ops.ts` 的 `guard`）：锁定
 的图层拒绝一切改它的 op；属于 owner 的、被 owner 画过的、带着 owner 笔画的——或者根本没有记录的——图层，没有
