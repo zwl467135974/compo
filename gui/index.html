@@ -5,12 +5,12 @@
   <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>compo</title>
-  <script type="module" crossorigin src="/assets/index-grPodj3q.js"></script>
+  <script type="module" crossorigin src="/assets/index-DYNMktyN.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-Dd_uD5pT.js">
   <link rel="modulepreload" crossorigin href="/assets/cancel-BuwugKSa.js">
   <link rel="modulepreload" crossorigin href="/assets/crt-Cb4Rx8kd.js">
   <link rel="modulepreload" crossorigin href="/assets/compose-BMKxVNYv.js">
-  <link rel="stylesheet" crossorigin href="/assets/index-CONGaKKL.css">
+  <link rel="stylesheet" crossorigin href="/assets/index-DUyUgtbR.css">
 </head>
 <body>
   <div id="app">
@@ -37,7 +37,6 @@
         <label id="lbl-persp-snap" title="透视吸附：笔迹方向投影到最近消失点的辅助线（采集时吸附，记录点=吸附点，重放一致）。需先在 视图›透视助手… 设置"><input id="opt-persp-snap" type="checkbox"> 透视吸附</label>
         <label id="lbl-bucket-contiguous" title="连续：只填与起点连成一片的匹配区（关=全图所有匹配）"><input id="opt-bucket-contiguous" type="checkbox" checked> 连续</label><label id="lbl-bucket-gap" title="间隙闭合：洪水可跨越 ≤ 2×半径 的缺口（对匹配图做形态学闭运算）">间隙闭合 <input id="opt-bucket-gap" type="number" min="0" max="16" value="0" class="num">px</label><label id="lbl-bucket-expand" title="扩展：填充区向外扩张 N px（PS 扩展）">扩展 <input id="opt-bucket-expand" type="number" min="0" max="16" value="0" class="num">px</label><label id="lbl-bucket-sampleall" title="取样所有图层：按合成图取色匹配（写回仍是当前图层）"><input id="opt-bucket-sampleall" type="checkbox"> 所有图层</label><label id="lbl-flow" title="v2 笔刷：每 dab 的着墨量（≠ 不透明度，重叠可积累到不透明度上限）">流量 <input id="opt-flow" type="range" min="1" max="100" value="50"><span id="opt-flow-v">50%</span></label>
         <label id="lbl-pressure-size" title="v2 笔刷：压力驱动笔尖粗细"><input id="opt-pressure-size" type="checkbox"> 压感尺寸</label>
-        <label id="lbl-v2-brush" title="实验性：笔画走 wasm 绘画引擎（压感粗细/流量/散布）"><input id="opt-v2-brush" type="checkbox"> v2 笔刷</label>
         <button id="opt-v2-settings" title="v2 笔刷设置：间距/散布/抖动/湿边/噪点">v2 设置…</button>
       </span>
       <span id="opt-grad" class="opt-group" hidden>
@@ -359,6 +358,6 @@
       <span id="st-history"></span>
       <span id="st-project"></span>
     </footer>
-  </div>
+  </div>
 </body>
 </html>

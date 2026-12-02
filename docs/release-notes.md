@@ -1,5 +1,76 @@
 # Release notes
 
+## v0.7.0 (2026-12-02) — unified paint engine, 8–40× wasm speedup, painted-portrait glaze & eye detail
+
+35 commits since v0.6.0. Highlights:
+
+**Unified paint engine & 8–40× faster live brushwork (format v27–v28)**
+- **One brush engine for hand painting**: the Rust/wasm paint engine is now
+  the default and sole interactive brush path in the editor. The legacy
+  WebGPU density brush (`gpu-stroke.ts`) and the editor's "v2 paint
+  engine" toggle have been removed; the brush options bar wraps cleanly
+  with zero horizontal overflow at 1280 px and narrower viewports.
+- **Stroke context as data (format v27)**: active selections (`delta1`
+  encoded plane) and `lockAlpha` now flow through both the live wasm
+  renderer and persisted stroke records, so strokes painted under a
+  selection or alpha lock replay bit-identically across native and wasm.
+- **Masks as a first-class paint-engine target (format v28)**: brush and
+  eraser strokes on layer masks paint opaque greyscale through the paint
+  engine, record `target: "mask"`, and live alongside pixel strokes in
+  `layer.strokes`, revisions and crash journals.
+- **8–40× wasm live-compositing speedup + leak fix**: eliminated full-canvas
+  clones and copy-backs on every pointer move (dirty-rect copy-back only),
+  fixed `LiveStroke` wasm linear-memory leaks, and enabled wasm SIMD128
+  (`.cargo/config.toml`). On a 4000×3000 canvas, interactive frame time
+  dropped from ~15.4 ms to 0.38–1.93 ms (500–2600+ fps).
+
+**Every hand tool recorded & clearer owner reviews**
+- All hand tools now produce typed session records (`engine`, `density`,
+  `conv`, `stamp`) tied to undo/redo history; dodge, burn and sponge now
+  drag smoothly in one undo step.
+- Revision overlays draw only the owner's hand strokes over the dimmed
+  photo (erases in red, mask strokes in cyan), and `compo revisions` /
+  `compo_revisions` lists unread revisions first with structured hand
+  summaries.
+
+**Painted portrait — glaze, eye detail & editor entry**
+- **Portrait glaze & eye detail**: `portraitGlaze` brings skin/hair/cloth
+  tone fidelity close to the photo (fixing border seams and haloes), and
+  `portraitDetail` adds pixel-measured, designed eye details (lashes,
+  liner, iris rings and highlights) on top. The portrait batch now bakes
+  through the paint engine (`bake: "native"`) on both CLI/MCP and the
+  editor.
+- **Editor entry**: `Layer › Painted Portrait…` runs the same shared
+  dual-target planner (`portrait-plan.ts` / `portrait-run.ts`) in one undo
+  step using the bundled wasm face-parse model and paint engine.
+
+**Two engines — TS first, Rust mirror closed on 3.12–3.16**
+- Settled engine workflow: new capabilities land in TS first (agent op +
+  editor UI), followed by the Rust mirror under the parity gates.
+- Rust `compo-rs apply` and Rust MCP now replay `setStrokes` /
+  `addStrokes` (both pixel and mask records) onto PNGs byte-for-byte with
+  TS, enforce the full lock/provenance/unread-revision `guard()`, and
+  validate `revisions[]`, `marks[]`, v27 context and v28 mask records.
+- Gates at release: 705 tests (0 failed), Rust 5 parity gates all green
+  (`ops`, `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0,
+  `validate` 75/0), `cargo test` 123 + 172 passing.
+
+**Format**: v27 (stroke context: `lockAlpha` + `delta1` selection plane)
+and v28 (mask stroke records `target: "mask"` in `layer.strokes` and
+revisions).
+
+**Packaging**: rebuilt `gui/` bundle with the SIMD128 ABI-2 paint wasm
+and updated `compo-rs` sidecar. The installer carries u2netp,
+face-parse-r18 and onnxruntime; u2net and birefnet_lite remain separate
+release assets (unchanged since v0.5.0). Binaries are unsigned.
+
+**Known gaps**: portrait lip/brow/hairline detail stages and 2× HD card
+are next in the face line; the 5 portrait ops and `kind: "solid"` layers
+are not yet mirrored in Rust; mixer/grain strokes on masks and selections
+whose `delta1` plane exceeds 256 KB fall back to the legacy density
+brush; Wacom / XP-Pen hardware matrix columns remain to be verified on
+physical tablets.
+
 ## v0.6.0 (2026-11-28) — the paint engine, the face line, an agent that sees and is corrected
 
 322 commits since v0.5.0. Highlights:

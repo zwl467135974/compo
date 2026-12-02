@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "compo",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "app.compo.gui",
   "build": {
     "beforeDevCommand": "npm run editor:dev",
