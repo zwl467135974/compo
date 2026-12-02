@@ -5266,9 +5266,9 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 
 **全项目当前遗留任务（五块）。**
 
-1. **最直接的交付债：重建 `gui/` 快照与更新桌面安装包。**
+1. **最直接的交付债：重建 `gui/` 快照与更新桌面安装包。** *（已于同日 `v0.7.0` 发布关闭，见下文。）*
    - 自 `v0.6.0`（2026-11-28）以来，`main` 已积累 34 个提交（人像罩染与眼睛细部、编辑器「手绘肖像…」入口、全工具手画数据化与修订叠图、格式 v28、3.12–3.16 全部闭环、下掉旧 GPU 笔刷与开关、以及 8–40× wasm 提速）。
-   - 仓库里的 `gui/` 仍是 2026-11-28 的旧构建（内含 ABI 1 旧 wasm 与旧 GPU/v2 切换界面）。随时可跑 `npm run editor:build` / `npm run gui:build` 刷新 `gui/`、在打包形态 Tauri 外壳里实测并切 `v0.7.0`（NSIS/MSI）。（MSI 管理员静默安装未实测；代码签名按 11-28 约定不做。）
+   - 仓库里的 `gui/` 曾停留在 2026-11-28 的旧构建，现已随 `v0.7.0` 刷新并发布（MSI 管理员静默安装仍未实测；代码签名按 11-28 约定不做）。
 2. **进行中的业务主线：手绘肖像 / 人脸线（等 owner 拍板方向）。**
    - 2026-11-29 留待 owner 决定的两件事：① 睫毛与睑线的最终轻重（目前停在偏保守的第五稿，切绘画引擎后略重）；② 下一步先后顺序——先补嘴唇、眉毛、发际线的像素级细部阶段（`portraitDetail`），还是先立 2 倍高清卡。
    - 同线其余未做项：内眼角 2–4 列细节；把「渲染裁图 → 看 → 调参 → 重跑」做成 agent 自主闭环（目前仍是手工循环）；编辑器「图层 › 手绘肖像…」对话框目前只跑整套批次，无预览、不能分阶段单独调参、「其余参数」仍是整块 JSON；肖像笔画规划器尚未用上绘画引擎的颗粒、纹理、湿边、散布。
@@ -5284,3 +5284,13 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 5. **长期硬骨头（PSD / Photoshop 深度对齐，非当前阻塞）。**
    - 258 张 PSD oracle 语料的残余类目：Bevel/轮廓曲线族（凿刻硬/软、内轮廓、绸缎、外发光渐变）与带纹理文字环（如「我超勇猛」残差 2.51 mean）；CMYK 原生引擎内调整差异（色相/饱和度着色、照片滤镜）与部分 32-bit 浮点调整残差；Adobe 私有 `FMsk` 智能滤镜硬遮罩块（规范未公开）。
    - `.asl` 样式导出在真 Photoshop Styles 面板中的实机回读验证（待有 PS 环境的机器时执行）。
+
+## 2026-12-02 —— v0.7.0 发布（交付债清零）
+
+自 `v0.6.0`（2026-11-28）以来的 35 个提交，双语发行说明见 `docs/release-notes.md` / `docs/release-notes.zh-CN.md`。标签 `v0.7.0` 打在发布提交 `e54b22b` 上：版本号在 `package.json`、`package-lock.json` 和 `src-tauri/tauri.conf.json` 升到 `0.7.0`，同步更新双语 `README` 下载段并提交刷新后的 `gui/` 快照（`gui/assets/compo-paint.wasm` 与刚编译的 SIMD128 `compo_paint_wasm.wasm` 逐字节一致，sha256 `c7a64e4e…`；暂存的 sidecar 与 `engine-rs/target/release/compo-rs.exe` 一致，sha256 `504a07de…`）。
+
+- **分工之下。** GLM-5.4 重编原生引擎与 SIMD128 wasm、在一次性工作树生成并校验 7 文件升版补丁 `scratch/release-v0-7-0/v0.7.0.patch`；`executor` 子代理（GLM-5.3-Flash）5 次工具调用、约 3.2 分钟零偏离落地；GLM-5.4 验收 diff 逐字一致，并在实测对拍后顺手将双语发行说明里的 `validate` 数字从 `78/0` 更正为本机实测 `75/0`（38 个有效仓库工程 + 37 个合成夹具，少 3 个未跟踪工程目录）。
+- **构建与打包态实测。** `npm run gui:build` 产出 `compo_0.7.0_x64-setup.exe`（NSIS，74.15 MiB，sha256 `59c9e9de72a973d0…`）与 `compo_0.7.0_x64_en-US.msi`（78.93 MiB，sha256 `ef767f83b064c75d…`）；`compo-gui.exe` 版本资源读出 `ProductVersion = 0.7.0`、`FileVersion = 0.7.0`。打包态 `compo-gui.exe` 经 WebView2 调试口冒烟验证：页面正常加载、`window.__TAURI__` 就位、DOM 无旧 `#opt-v2-brush` 开关、内置 `compo-paint.wasm`（806,238 字节）导出 ABI 2 入口（`wasm_stroke_safe_ctx` / `wasm_renderer_context` / `wasm_renderer_adopt`），零控制台异常。
+- **全量闸门。** 类型检查 + 全量 79 套测试 **705 passed / 0 failed**，`manual:check` 绿（111 中、111 英、113 skills）；`cargo test` **123 + 172 passed / 0 failed**；Rust 五项对拍全绿（`ops` PASS、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 75/0）。
+- **Gitee Release 发布与回下校验。** 经 Gitee API 创建 Release（`id=1398748`，tag `v0.7.0`）并上传四个附件：`compo_0.7.0_x64-setup.exe`（74.15 MiB）、`compo_0.7.0_x64_en-US.msi`（78.93 MiB）、`compo-0.7.0-u2net.zip`（78.04 MiB）、`compo-0.7.0-birefnet_lite.zip`（78.37 MiB；两个模型自 v0.5.0 未变）。通过 Gitee API 将上传后的 NSIS 与 MSI 安装包重新下载回本地核对 SHA-256，与本地构建产物完全一致。二进制仍无签名；未在此轮重跑安装→卸载往返。
+
