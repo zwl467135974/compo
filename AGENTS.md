@@ -118,43 +118,63 @@ rules are about effort, and each one can be checked against the transcript:
 
 ## Which model does what: plan on one, execute on the other
 
-The owner's standing instruction (2026-12-01). The owner switches this
-session between GLM models; before any work that edits the repository, check
-which one is running — the system prompt names it, and `ListModels` marks the
-current row — and go by it:
+The owner's standing instruction (2026-12-01; since 2026-12-02 the executing
+turn runs as a subagent). GLM-5.4 plans and accepts; GLM-5.3-Flash executes.
+Before any work that edits the repository, go by which one is running — the
+system prompt names it, and `ListModels` marks the current row:
 
 - **GLM-5.4 plans.** Investigate, decide, and write the work order: the files
   to change, what to change in each, the single test file to run, and what
-  "done" means for each step — kept under `scratch/`. Then stop and say the
-  order is ready. 5.4 does not execute it. Prefer an order whose code is a
-  patch: apply it in a throwaway worktree, compile, run the named tests
-  green there, and let the order name the steps, the test files and the line
-  each must print. 2a's order carried its code typed out and was wrong nine
-  times, most of them transcription; 2b's was a patch and deviated nowhere.
-- **GLM-5.3-Flash executes.** Once the owner has switched, and only after
-  checking that the current model is GLM-5.3-Flash, carry the order out step
-  by step: only the files it names; where the code does not match the order,
-  stop and report — unless the fix is small, evident and inside the files the
-  order names (a mistyped anchor, a missing import): make it, and write it
-  down in the report, each one with what changed and why. A fix that reaches
-  outside those files, changes what the order meant, or leaves a doubt is a
-  stop. Never reinterpret the order, never weaken a test to make it pass;
-  the single test files it names, never the full gate. No commit, no push.
-  When the steps are done, stop and report.
-- **Execution runs in a new, short session.** A model switch inside a long
-  session is refused by the provider — measured 2026-12-01: in a session of
-  439 messages (about 1.21 M characters) the first request on the new model
-  carried the whole transcript, and the provider answered error 1210; of 60
-  requests, the 56 sent without the full body succeeded and the 4 sent with
-  it failed. The planning turn ends with the order on disk; the owner opens
-  a fresh session for the executing model and points it at the order.
+  "done" means for each step — kept under `scratch/`. Prefer an order whose
+  code is a patch: apply it in a throwaway worktree, compile, run the named
+  tests green there, and let the order name the steps, the test files and the
+  line each must print. 2a's order carried its code typed out and was wrong
+  nine times, most of them transcription; 2b's was a patch and deviated
+  nowhere. 5.4 does not execute it: hand the order to the executor — the
+  `executor` subagent below, with the order's path as its task — and stop.
+  Its report comes back to this session.
+- **The `executor` subagent executes — the default.** `.zcode/agents/executor.md`
+  defines it. Its frontmatter names the model,
+  `account:bigmodel-individual-coding-plan/GLM-5.3-Flash` — any
+  `GLM-5.3-Flash` entry is this model (the idle plan and the highspeed card
+  too; `GLM-5.3-FlashX` and `GLM-5.3` are other models), so moving it to
+  another entry is an edit to that line — and `injectAgentsMd: true`, so this
+  file is in its context. Its conversation is fresh, nothing of this one's, so
+  the provider's refusal of a model switch inside a long session does not
+  arise. A session discovers its agents when it starts: one opened before the
+  definition existed does not see it ("Agent type 'executor' not found",
+  measured 2026-12-02) — open a new session, or take the by-hand way below.
+  Its model is the definition's; a subagent has no `ListModels`, so an order
+  written for it does not ask for that check. A project-defined agent cannot
+  set its own permission mode: its edits ask the owner as this session's mode
+  asks. What it does with the order: carry it out step by step — only the
+  files it names; where the code does not match the order, stop and report,
+  unless the fix is small, evident and inside the files the order names (a
+  mistyped anchor, a missing import): then make it, and write it down in the
+  report, each one with what changed and why. A fix that reaches outside
+  those files, changes what the order meant, or leaves a doubt is a stop.
+  Never reinterpret the order, never weaken a test to make it pass; the
+  single test files it names, never the full gate. No commit, no push. When
+  the steps are done, it stops and reports — to 5.4, not to the owner, who is
+  not shown a subagent's report: relay what matters.
+- **By hand — the fallback.** The owner switches the session's model to
+  GLM-5.3-Flash and points a fresh, short session at the order. That turn
+  checks the model itself first — the system prompt and `ListModels` together
+  — and then follows the subagent's rules above. A new session, because a
+  model switch inside a long one is refused by the provider — measured
+  2026-12-01: in a session of 439 messages (about 1.21 M characters) the
+  first request on the new model carried the whole transcript, and the
+  provider answered error 1210; of 60 requests, the 56 sent without the full
+  body succeeded and the 4 sent with it failed.
 - **Any other model at execution time — 5.4 included — prompts instead of
   executing:** say which model is current and that the order waits for
-  GLM-5.3-Flash. Execute anyway only when the owner insists.
-- **GLM-5.4 accepts.** After the owner switches back: read the diff oneself
-  (an executing turn's report says where to look; it is not a verification),
-  run the gate once, check the running editor where the unit touches it,
-  write the ledger, commit and push.
+  GLM-5.3-Flash — the subagent, or the owner's switch. Execute anyway only
+  when the owner insists.
+- **GLM-5.4 accepts.** Once the executor has reported (or the owner has
+  switched back): read the diff oneself (an executing turn's report says
+  where to look; it is not a verification), run the gate once, check the
+  running editor where the unit touches it, write the ledger, commit and
+  push.
 - **The accepting turn mends what the order broke at compile time.** The
   gate's typecheck runs only there — the executing turn runs single test
   files — so a type error or a compile error the order caused is first seen
