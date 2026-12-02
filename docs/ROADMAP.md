@@ -7428,3 +7428,100 @@ through — so a stroke painted while the engine is not loaded still takes the
 old way. The crash recovery carries the two fields but was not exercised in
 the running editor; the headless suite covers `journalStrokeOf`. `gui/` was
 not rebuilt.
+
+## 2026-12-02 — a mask is a target of the paint engine (part 3 of 3, first half)
+
+**What was missing.** A v2 stroke could not land on a mask — `strokePath {
+brush, target: "mask" }` was refused by name on both engines ("mask lands with
+the mask-v2 increment") — and an engine record could not say which raster it
+painted, so a mask stroke's record would have replayed onto the layer's
+pixels. The legacy tools painted masks with the density brush: the colour's
+luma, and an eraser that thinned the alpha. This unit
+(`scratch/brush-which/order-part3a.md`, the code in `3a.patch`) makes the mask
+a target, format-first; the editor's own mask strokes are 3b.
+
+**Four decisions the owner left to the planning turn, taken as recommended
+and reported.** (1) A mask is an opaque gray plane: its value is the luma of
+its RGB, and the compositor never reads its alpha. The engine paints it under
+the transparency lock — the brush colour's luma as a gray brush, the eraser as
+a black brush — which is what the legacy path did in luma, without the alpha
+it left behind. A mask file the engine writes is opaque gray throughout:
+where a mask had alpha below 255 the file changes and the picture does not.
+(2) Format 28. An engine record may say `target: "mask"`; a reader that
+ignored it would paint the stroke onto the layer's pixels, so a revision that
+holds one takes the document to 28 and the TS loader refuses one below it. A
+mask record travels in a revision and in the journal only: a layer's `strokes`
+rasterizes the layer's pixels, so it, `setStrokes`, `addStrokes` and
+`strokePath { record: true, target: "mask" }` refuse the record by name. The
+stroke library learning mask records is queued as the iteration list's 3.16.
+(3) A record never lands on the other raster by silence:
+`compo-rs paint-strokes --mask` requires every record to say `target: "mask"`,
+and without the flag refuses any that does. (4) The Rust `apply` mirror did
+not normalize an agent's 8-bit brush colour to the engine's 0..1 RGBA — the TS
+forwarder does — so a v2 `strokePath` with `[220, 40, 90]` failed on the Rust
+MCP with "invalid length 3". This unit's own parity case met it; it is fixed
+in the arm the unit rewrites, with no item of its own, and the gate's first
+v2 pixel stroke holds it.
+
+**What landed.** `paint_v2::stroke_v2_execute_mask` — and `_plane`, for a run
+of records over one mask: the plane is normalized before and after
+(`mask_plane`), the lock is forced, the brush is mapped, and the record says
+`target: "mask"` with no `lockAlpha`, the lock being part of being a mask
+stroke rather than a condition on it. `compo-rs paint-stroke` and
+`paint-strokes` take `--mask`. `strokePath` with a `brush` takes
+`target: "mask"` on both engines: the layer's mask, created full-white and
+canvas-size when the layer has none; a canvas-sized mask paints doc-space and
+a native-size one maps through the layer transform — the legacy tools' rule —
+and the layer's pixels and the document's version do not move.
+`src/paint/stroke-context.ts` carries the rule (`MASK_VERSION`, `isMaskRecord`,
+`inStrokeListProblem`, and `versionToCarry` returning 27 or 28) with its Rust
+twin; the format version moved in its three places and in the Rust validator.
+`docs/format.md` has the v28 entry and a section on a mask stroke's record.
+
+**Under the split.** Planned on GLM-5.4 as a patch, dry-run in a throwaway
+worktree; executed on GLM-5.3-Flash in the second session, 14 requests in ten
+minutes, zero deviation, and the accepting turn's diff against the patch is
+identical. The dry run caught three of the planning turn's own mistakes: a
+mask test measured one pixel the engine quantises to 81 where its neighbours
+read 82, on every base — the test checks the luma to within one now; the
+plane's normalization sat in three callers until a unit test called the core
+directly and met an un-normalized plane — it moved into the core, with a
+pass-free variant for a run of records; and the mirror's colour normalization
+above. Midway the session's model was switched to another provider's and back;
+the work done in between was three edits inside the throwaway worktree, and
+everything was re-run after the switch. At acceptance the accepting turn
+stopped its own parity run by a slip of the task tool, and ran it again in
+full before reading it.
+
+**Measured on the rebuilt engines.** A mask stroke and an eraser, through the
+TS CLI and through the Rust mirror: the same mask bytes, the layer's pixels as
+they were, the version at 13; the mask reads 82 on the stroke (the luma of
+220/40/90), 0 under the eraser and 255 elsewhere, all opaque. A v2 pixel
+stroke with an 8-bit colour: both engines, the same bytes. `record: true` on
+a mask stroke: refused by name on both. `compo new` is 28. A revision holding
+a mask record: refused at 27 ("needs version 28"), read at 28.
+
+**Seen, not touched:** the Rust validator does not read revisions (3.14), so
+below 28 the rule is the TS loader's alone. The stroke library takes no mask
+record (3.16). The editor's hand strokes on a mask are still the legacy
+brush's, a `density` record (3b).
+
+**Measured here.** TypeScript: `stroke-op` 18 → 22 (a v2 stroke on a mask is
+the colour's luma, creates the mask full-white and leaves the pixels and the
+version alone; the eraser is black and the mask stays opaque, and a mask
+stroke's record is refused by name in `layer.strokes`, in the library and by
+the loader; a native-size mask on a transformed layer takes doc strokes
+through the transform; a mask stroke's record replays onto its mask to the
+same bytes and is refused on the layer's pixels by name); `hand-strokes`
+5 → 6; `stroke-context` 8 → 9; `review` 8 → 9 (a revision carries a mask
+record from 28). Rust: `paint_v2::tests` 13 → 14; the crate 123 + 169 →
+123 + 170. The ops parity gate PASS with five new checks — a v2 mask stroke on
+both engines (the mask attached, byte-identical, the pixels untouched), the
+record refused by both, and the gate's first v2 pixel stroke (an 8-bit
+colour, the same bytes); the validator parity 65 → 67 (a v28 document; a mask
+record inside a layer's `strokes`, refused by both). Typecheck and the full test chain, as one command, once: 698 passed, 0 failed (691 at part 2b; the 7 this unit adds). The Rust parity gates: ops PASS, refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 67/0. `manual:check` and `manual:ui` ok.
+
+**Not done, and the limits:** 3b — the editor's mask strokes. A mask the
+engine wrote is opaque gray, which changes files that had alpha in the mask
+though not the picture. The mixer and the grain have no mask form yet. `gui/`
+was not rebuilt.

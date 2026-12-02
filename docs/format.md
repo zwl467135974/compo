@@ -7,7 +7,7 @@ masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images);
 v6 adds the pattern-overlay blend field; v7 adds frame animation (GIF
 timelines); v12 adds the document timeline (keyframe animation — the
 Genesis track's 时间维, docs/genesis.md); v25 adds solid-colour layers; v26
-adds a raster transform's recipe `input`; v27 lets a stroke record carry the selection and the transparency lock it was painted under — all optional fields. v1 documents remain readable and older readers reject newer versions
+adds a raster transform's recipe `input`; v27 lets a stroke record carry the selection and the transparency lock it was painted under; v28 lets an engine record say it painted a layer mask (`target: "mask"`) — all optional fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
 A `.compo` project is a **directory**:
@@ -1021,6 +1021,25 @@ the field claim `version: 13`.
   `lockAlpha` are recorded with it. Under the lock the eraser does not remove
   alpha — the reference engine's rule. A reader that meets an `enc` it does
   not know refuses the record by name.
+- **A mask stroke's record (v28)**: an engine record with `target: "mask"`
+  painted a layer mask, not the layer's pixels. Its points are in the mask
+  raster's own space — a canvas-sized mask's is the document's; a native-size
+  one takes the layer transform, as pixel strokes do. Its brush is gray, the
+  colour's luma, and its eraser a black brush: a mask is an opaque gray plane
+  (the luma of its RGB; the alpha is never read), and the engine paints it
+  under the transparency lock, so the plane stays opaque. Such a record
+  travels in a revision and in the editor's journal; a layer's `strokes`
+  refuses it — that list rasterizes the layer's pixels — and so do
+  `setStrokes`, `addStrokes` and `strokePath { record: true, target: "mask" }`,
+  each by name. A replay is `compo-rs paint-strokes <mask.png> <records.json>
+  --mask`: every record must say `target: "mask"`, and without the flag none
+  may — a record is never replayed onto the other raster by silence.
+  `strokePath` with a `brush` takes `target: "mask"` since v28: it paints the
+  layer's mask — created full-white and canvas-size when the layer has none —
+  with the brush colour's luma (`erase: true` is black), and leaves the
+  layer's pixels and the document's version alone. A revision that holds
+  such a record takes the document to 28: a reader before it would paint the
+  stroke onto the layer's pixels.
 - **画布纹理通道 (T17 slice 2, self-built)**: the op may carry `grain:
   { style: "noise"|"canvas"|"paper"|"dots", size?, seed?, depth }` — after the
   stroke composite the deposited ink's alpha modulates by the seamless
@@ -1362,6 +1381,7 @@ reader that does not know the fields misrenders nothing. The ops stamp them
 into a document of any version, so the version keeps saying what the
 document needs.
 
+- **v28** — `target: "mask"` on an engine record: the stroke painted a layer mask. A reader that ignored it would paint the stroke onto the layer's pixels, so a revision that holds one takes the document to 28. The TS loader refuses one in a revision below 28 (the Rust validator does not read revisions yet — the iteration list's 3.14); both refuse one anywhere in a layer's `strokes`.
 - **v27** — `lockAlpha` and `selection` on a stroke record: what a v2 stroke was painted under. A reader that ignored them would replay the stroke unclipped and unlocked, so a record that carries either takes the document to 27 — onto a layer through `strokePath { brush, record: true }`, or into a revision — and both validators refuse them below 27.
 - **v26** — `recipe.input` on a raster transform's recipe: the file the op read, its stamp and the layer's placement as it read it (see *What made a layer*). The six raster transforms take the document to 26 when they stamp one; the field is additive, and a reader that does not know it ignores it.
 - **v25** — `kind: "solid"` layers: a flat colour as `solid.color` instead of a full-size PNG (see *Solid layers*). A reader that does not know the kind would drop the layer, so the version moves; `addLayer` and `toneBands` take the document to 25 when they make one. `recipe` is an additive field and takes no version of its own.

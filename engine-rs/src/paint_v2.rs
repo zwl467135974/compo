@@ -253,6 +253,51 @@ mod tests {
     }
 
     #[test]
+    fn a_mask_stroke_is_the_colours_luma_on_an_opaque_gray_plane_and_says_target_mask() {
+        // a mask that is not a clean gray plane: colour in the channels, alpha 128 on the left
+        let mut px = vec![0u8; 100 * 100 * 4];
+        for y in 0..100 {
+            for x in 0..100 {
+                let i = (y * 100 + x) * 4;
+                px[i] = 128;
+                px[i + 1] = 200;
+                px[i + 2] = 40;
+                px[i + 3] = if x < 50 { 128 } else { 255 };
+            }
+        }
+        let ident = |p: (f64, f64)| p;
+        let op = serde_json::json!({
+            "brush": { "size": 20.0, "hardness": 1.0, "spacing": 0.02, "color": [0.8627, 0.1569, 0.3529, 1.0] },
+            "points": [{ "x": 10.0, "y": 40.0 }, { "x": 90.0, "y": 40.0 }],
+        });
+        let record = stroke_v2_execute_mask(&mut px, 100, 100, &op, &ident, 1.0, None).unwrap();
+        assert_eq!(record["target"], "mask", "the record says it painted a mask");
+        assert!(record.get("lockAlpha").is_none(), "the lock is part of being a mask stroke, not a condition on it");
+        let gray = record["brush"]["color"].as_array().unwrap();
+        assert!((gray[0].as_f64().unwrap() - 82.0 / 255.0).abs() < 0.01 && gray[0] == gray[1] && gray[1] == gray[2], "the record's brush is the luma, gray: {gray:?}");
+        let at = |px: &[u8], x: usize, y: usize| -> [u8; 4] {
+            let i = (y * 100 + x) * 4;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        assert_eq!(at(&px, 50, 10), [173, 173, 173, 255], "off the stroke: the pixel's luma, opaque — the half-transparent half too");
+        assert_eq!(at(&px, 20, 10), [173, 173, 173, 255], "the left half, which had alpha 128");
+        assert!(at(&px, 50, 40)[0] >= 81 && at(&px, 50, 40)[0] <= 82 && at(&px, 50, 40)[0] == at(&px, 50, 40)[1] && at(&px, 50, 40)[3] == 255, "the stroke is the colour's luma, gray and opaque: {:?}", at(&px, 50, 40));
+        // the eraser is a black brush, and says so as a brush
+        let eraser = serde_json::json!({
+            "brush": { "size": 20.0, "hardness": 1.0, "spacing": 0.02, "color": [1.0, 1.0, 1.0, 1.0], "erase": true },
+            "points": [{ "x": 10.0, "y": 60.0 }, { "x": 90.0, "y": 60.0 }],
+        });
+        let record = stroke_v2_execute_mask(&mut px, 100, 100, &eraser, &ident, 1.0, None).unwrap();
+        assert_eq!(record["brush"]["erase"], serde_json::Value::Bool(false));
+        assert_eq!(at(&px, 50, 60), [0, 0, 0, 255], "black under the eraser");
+        // a pixel stroke's record is left to the pixels: the mask entry refuses it by name
+        let plain = serde_json::json!({ "brush": { "size": 20.0, "hardness": 1.0 }, "points": [{ "x": 1.0, "y": 1.0 }, { "x": 9.0, "y": 9.0 }] });
+        assert_eq!(crate::paint::stroke_context::in_stroke_list_problem(&record, "strokes[0]").is_some(), true);
+        assert_eq!(crate::paint::stroke_context::in_stroke_list_problem(&plain, "strokes[0]"), None);
+        assert!(crate::paint::stroke_context::is_mask_record(&record) && !crate::paint::stroke_context::is_mask_record(&plain));
+    }
+
+    #[test]
     fn parse_points_validates_and_defaults_to_mouse() {
         let ok = parse_points(&serde_json::json!([
             { "x": 1.0, "y": 2.0 },
@@ -614,6 +659,54 @@ pub fn stroke_v2_execute(
     sel: Option<GraySelection>,
     lock_alpha: bool,
 ) -> Result<serde_json::Value, String> {
+    stroke_v2_execute_inner(px, w, h, op, to_local, sx, sel, lock_alpha, false)
+}
+
+/// The mask-target twin, for one stroke on a mask file: the plane is read as
+/// an opaque gray mask ([`mask_plane`] — whatever the file carried), painted
+/// under the lock with the colour's luma (the eraser a black brush), and
+/// written back as one. The record says `target: "mask"`.
+pub fn stroke_v2_execute_mask(
+    px: &mut Vec<u8>,
+    w: i32,
+    h: i32,
+    op: &serde_json::Value,
+    to_local: &dyn Fn((f64, f64)) -> (f64, f64),
+    sx: f64,
+    sel: Option<GraySelection>,
+) -> Result<serde_json::Value, String> {
+    mask_plane(px);
+    let record = stroke_v2_execute_mask_plane(px, w, h, op, to_local, sx, sel)?;
+    mask_plane(px);
+    Ok(record)
+}
+
+/// [`stroke_v2_execute_mask`] without the two passes over the plane: for a run
+/// of records over one mask, where the caller passes [`mask_plane`] before the
+/// first and after the last.
+pub fn stroke_v2_execute_mask_plane(
+    px: &mut Vec<u8>,
+    w: i32,
+    h: i32,
+    op: &serde_json::Value,
+    to_local: &dyn Fn((f64, f64)) -> (f64, f64),
+    sx: f64,
+    sel: Option<GraySelection>,
+) -> Result<serde_json::Value, String> {
+    stroke_v2_execute_inner(px, w, h, op, to_local, sx, sel, true, true)
+}
+
+fn stroke_v2_execute_inner(
+    px: &mut Vec<u8>,
+    w: i32,
+    h: i32,
+    op: &serde_json::Value,
+    to_local: &dyn Fn((f64, f64)) -> (f64, f64),
+    sx: f64,
+    sel: Option<GraySelection>,
+    lock_alpha: bool,
+    mask: bool,
+) -> Result<serde_json::Value, String> {
     let brush: BrushSettings = serde_json::from_value(
         op.get("brush").cloned().ok_or_else(|| "strokePath brush: missing".to_string())?,
     )
@@ -628,6 +721,15 @@ pub fn stroke_v2_execute(
         })
         .collect();
     let mut brush = brush;
+    // a mask is an opaque gray plane (mask_plane): the stroke's colour is its
+    // luma and its eraser a black brush — the alpha never moves, so the lock
+    // is the mask's own
+    if mask {
+        let c = brush.color;
+        let l = if brush.erase { 0.0 } else { (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).clamp(0.0, 1.0) };
+        brush.color = [l, l, l, c[3]];
+        brush.erase = false;
+    }
     brush.size = ((brush.size as f64 / sx) as f32).clamp(0.5, crate::paint::MAX_BRUSH_SIZE);
     brush.seed = resolve_seed(op, &local_pts);
     // paint symmetry (T13): parsed here, center mapped into the same
@@ -646,11 +748,35 @@ pub fn stroke_v2_execute(
         (None, None | Some(serde_json::Value::Null)) => None,
         (None, Some(q)) => Some(crate::paint::stroke_context::selection_from_json(q, w, h)?),
     };
-    let lock_alpha = match op.get("lockAlpha") {
-        None | Some(serde_json::Value::Null) => lock_alpha,
-        Some(v) => v.as_bool().ok_or_else(|| "strokePath: lockAlpha must be true or false".to_string())? || lock_alpha,
+    let lock_alpha = if mask {
+        true
+    } else {
+        match op.get("lockAlpha") {
+            None | Some(serde_json::Value::Null) => lock_alpha,
+            Some(v) => v.as_bool().ok_or_else(|| "strokePath: lockAlpha must be true or false".to_string())? || lock_alpha,
+        }
     };
     let dmg = stroke_v2_core_sym(px, w, h, &brush, &local_pts, sel.as_ref(), symmetry.as_ref(), lock_alpha, grain.as_ref());
     let _ = dmg;
-    Ok(crate::paint::op_core::stroke_record(&brush, &local_pts, brush.seed, symmetry.as_ref(), lock_alpha, sel.as_ref())?)
+    // a mask stroke's record says so with `target` (format v28) and carries no
+    // `lockAlpha`: the lock is part of being a mask stroke, not a condition
+    let mut record = crate::paint::op_core::stroke_record(&brush, &local_pts, brush.seed, symmetry.as_ref(), lock_alpha && !mask, sel.as_ref())?;
+    if mask {
+        record["target"] = serde_json::Value::String("mask".to_string());
+    }
+    Ok(record)
+}
+
+/// A mask as the engine paints it: an opaque gray plane whose value is each
+/// pixel's luma — what a mask means wherever it is read (the compositor takes
+/// the luma of its RGB and never its alpha). Called before a mask stroke and
+/// after it, so what is written back is exactly that.
+pub fn mask_plane(px: &mut [u8]) {
+    for p in px.chunks_exact_mut(4) {
+        let l = (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])).round().clamp(0.0, 255.0) as u8;
+        p[0] = l;
+        p[1] = l;
+        p[2] = l;
+        p[3] = 255;
+    }
 }

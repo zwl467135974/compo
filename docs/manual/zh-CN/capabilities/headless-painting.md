@@ -57,6 +57,8 @@ agent 在没有编辑器的画布上作画：渲染帧上的细节 pass、游戏
 
 ## 陷阱
 
-- `strokePath` v2 只支持像素目标（`target: "mask"` 要等 mask-v2 增量）
+- `strokePath` v2 从格式 28 起接受 `target: "mask"`：画笔颜色的亮度落到蒙版上
+  （`erase: true` 是黑），图层没有蒙版时先建一张全白的，图层的像素不动。它不接受
+  `record: true`——蒙版笔画的记录写 `target: "mask"`，走修订，不进 `layer.strokes`
 - v2 笔刷颜色是直 RGBA —— 三通道 `[r,g,b]` 自动补 alpha 1
 - 旋转/各向异性缩放的层不可作为绘画目标（编辑器同规则）

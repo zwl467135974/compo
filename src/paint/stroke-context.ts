@@ -18,6 +18,8 @@ export const SELECTION_ENC = 'delta1';
 export const SELECTION_MAX_BYTES = 262144;
 /** the format version a document needs to hold a record with a context */
 export const CONTEXT_VERSION = 27;
+/** …and to hold a mask stroke's record (`target: "mask"`) */
+export const MASK_VERSION = 28;
 
 export interface SelectionRle {
   w: number;
@@ -230,35 +232,63 @@ export function carriesContext(rec: unknown): boolean {
 }
 
 /**
- * The format a document moves to before it holds these records: 27 when one of
- * them carries a context and the document is older, else null (it stays as it
- * is). What a strokePath and a submitted correction both write — one rule.
+ * The engine's record of a stroke that painted a layer mask (format v28): it
+ * says so with `target: "mask"`. Its raster is a mask, not the layer's pixels;
+ * its brush is gray — the colour's luma — and its eraser a black brush.
  */
-export function versionToCarry(version: number, ...recs: unknown[]): 27 | null {
+export function isMaskRecord(rec: unknown): boolean {
+  if (!rec || typeof rec !== 'object') return false;
+  const r = rec as Record<string, unknown>;
+  return r.kind === undefined && r.target === 'mask';
+}
+
+/**
+ * The format a document moves to before it holds these records: 28 when one
+ * of them is a mask stroke's, 27 when one carries a context and the document
+ * is older, else null (it stays as it is). What a submitted correction writes
+ * — one rule.
+ */
+export function versionToCarry(version: number, ...recs: unknown[]): 27 | 28 | null {
+  if (recs.some(isMaskRecord)) return version < MASK_VERSION ? MASK_VERSION : null;
   return version < CONTEXT_VERSION && recs.some(carriesContext) ? CONTEXT_VERSION : null;
+}
+
+/**
+ * A layer's `strokes` list rasterizes the layer's pixels, so a mask stroke's
+ * record does not go into it: it travels in a revision and in the journal.
+ * What the loader and the stroke-library ops check; null for any other record.
+ * A `target` is written only for a mask stroke, so any engine record that
+ * carries one is refused here, whatever it says.
+ */
+export function inStrokeListProblem(rec: Record<string, unknown>, what: string): string | null {
+  if (rec.kind !== undefined || rec.target === undefined) return null;
+  return `${what}: a mask stroke's record (target "mask") does not go into a layer's strokes — the list rasterizes the layer's pixels; it travels in a revision`;
 }
 
 /**
  * A stroke record's two context fields, their shape only — what the loaders
  * and the stroke-library ops (setStrokes, addStrokes) both check: `lockAlpha`
- * is written only as `true`, and the selection decodes. Only the engine's
- * record carries them; the other kinds have rules of their own (handStrokeProblem).
+ * is written only as `true`, the selection decodes, and `target` is written
+ * only as `"mask"`. Only the engine's record carries them; the other kinds
+ * have rules of their own (handStrokeProblem).
  */
 export function contextProblem(rec: Record<string, unknown>, what: string): string | null {
   if (rec.kind !== undefined) return null;
+  if (rec.target !== undefined && rec.target !== 'mask') return `${what}.target must be "mask" (an engine record's target is written only for a mask stroke)`;
   if (rec.lockAlpha !== undefined && rec.lockAlpha !== true) return `${what}.lockAlpha must be true (it is written only when the stroke was painted under the lock)`;
   if (rec.selection !== undefined && rec.selection !== null) return selectionProblem(rec.selection, `${what}.selection`);
   return null;
 }
 
 /**
- * A stroke record's two context fields as the loaders check them: their shape
+ * A stroke record's context and target as the loaders check them: their shape
  * (`contextProblem`), and the version a document needs to hold them — a
- * reader before it would replay the stroke unclipped.
+ * reader before it would replay the stroke unclipped, or onto the wrong raster.
  */
 export function recordContextProblem(rec: Record<string, unknown>, what: string, version: number): string | null {
   const shape = contextProblem(rec, what);
   if (shape) return shape;
   if (carriesContext(rec) && version < CONTEXT_VERSION) return `${what}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)`;
+  if (isMaskRecord(rec) && version < MASK_VERSION) return `${what}: a mask stroke's record (target "mask") needs version 28 (a reader before it would paint the stroke onto the layer's pixels)`;
   return null;
 }

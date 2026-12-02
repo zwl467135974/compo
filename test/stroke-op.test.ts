@@ -8,7 +8,8 @@
  * Run: npx tsx test/stroke-op.test.ts
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCanvas } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
@@ -593,6 +594,145 @@ await test('the stroke library carries a context too: addStrokes takes a v13 doc
   assert(recs.length === 2 && recs[0].lockAlpha === true, `both records stored, the first carrying the lock: ${JSON.stringify(recs.map((r) => Object.keys(r)))}`);
   const sel = decodeSelection(recs[1].selection as SelectionRle, 100, 100)!;
   assert(sel[99 * 100 + 49] === 255 && sel[99 * 100 + 50] === 0, 'the appended record keeps its selection, and the project loads');
+});
+
+/** the RGBA of one pixel of a project file */
+async function rgbaAt(proj: string, rel: string, x: number, y: number): Promise<number[]> {
+  const { loadImage } = await import('@napi-rs/canvas');
+  const img = await loadImage(join(proj, rel));
+  const out = createCanvas(img.width, img.height);
+  out.getContext('2d').drawImage(img, 0, 0);
+  return [...out.getContext('2d').getImageData(x, y, 1, 1).data];
+}
+
+/** a 100×100 project with one blue layer and no mask (v13) */
+function maskProject(name: string): string {
+  const dir = join(TMP, name);
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
+    { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 },
+      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png', madeBy: 'agent' }] }) + String.fromCharCode(10));
+  const cv = createCanvas(100, 100);
+  cv.getContext('2d').fillStyle = '#336699';
+  cv.getContext('2d').fillRect(0, 0, 100, 100);
+  writeFileSync(join(dir, 'images', 'l.png'), cv.toBuffer('image/png'));
+  return dir;
+}
+
+await test('strokePath v2 on a mask (format v28): the colour is its luma, the mask is created full-white, and the layer\'s pixels and the version do not move', async () => {
+  const dir = maskProject('mask-v2');
+  const before = readFileSync(join(dir, 'images', 'l.png'));
+  await applyOps(dir, [{
+    op: 'strokePath', id: 'l', target: 'mask', brush: { size: 20, hardness: 1, spacing: 0.02, color: [220, 40, 90], seed: 5 },
+    points: [{ x: 10, y: 50 }, { x: 90, y: 50 }],
+  } as unknown as never]);
+  const m = loadProject(dir).manifest;
+  const layer = m.layers.find((l) => l.id === 'l')!;
+  assert(layer.mask?.file === 'images/l.mask.png' && layer.mask.enabled === true, `the mask is attached: ${JSON.stringify(layer.mask)}`);
+  assert(m.version === 13, `a mask stroke does not move the version (${m.version})`);
+  // 0.2126·220 + 0.7152·40 + 0.0722·90 = 82: the colour's luma, gray and opaque — not the colour.
+  // The engine quantises each dab its own way: one pixel of the line reads 81 where its
+  // neighbours read 82, on every base (measured), so the line is checked to within one
+  const on = await rgbaAt(dir, layer.mask.file, 50, 50);
+  const off = await rgbaAt(dir, layer.mask.file, 50, 10);
+  assert(on[0] === on[1] && on[1] === on[2] && on[0]! >= 81 && on[0]! <= 82 && on[3] === 255, `the stroke's luma on the mask: ${on.join()}`);
+  assert(off.join() === '255,255,255,255', `the rest reveals: ${off.join()}`);
+  assert(Buffer.from(readFileSync(join(dir, 'images', 'l.png'))).equals(before), 'the layer\'s pixels are as they were');
+});
+
+await test('on a mask the eraser is a black brush and the mask stays opaque; a mask stroke\'s record goes nowhere in layer.strokes — by name', async () => {
+  const dir = maskProject('mask-v2-eraser');
+  await applyOps(dir, [{
+    op: 'strokePath', id: 'l', target: 'mask', brush: { size: 20, hardness: 1, spacing: 0.02, color: [255, 255, 255], erase: true, seed: 5 },
+    points: [{ x: 10, y: 30 }, { x: 90, y: 30 }],
+  } as unknown as never]);
+  const at = await rgbaAt(dir, 'images/l.mask.png', 50, 30);
+  assert(at.join() === '0,0,0,255', `the eraser paints black on a mask: ${at.join()}`);
+  // `record: true` has nowhere to put a mask stroke's record: refused by name, nothing painted
+  let message = '';
+  try {
+    await applyOps(dir, [{
+      op: 'strokePath', id: 'l', target: 'mask', record: true, brush: { size: 20, hardness: 1, color: [0, 0, 0], seed: 5 },
+      points: [{ x: 10, y: 70 }, { x: 90, y: 70 }],
+    } as unknown as never]);
+  } catch (e) {
+    message = e instanceof Error ? e.message : String(e);
+  }
+  assert(/does not go into a layer's strokes/.test(message), `refused by name: ${message}`);
+  assert((await rgbaAt(dir, 'images/l.mask.png', 50, 70)).join() === '255,255,255,255', 'and the refused stroke painted nothing');
+  // the stroke library refuses a mask record too, and so does the loader
+  const maskRec = { brush: { size: 20, hardness: 1 }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 5, target: 'mask' };
+  message = '';
+  try {
+    await applyOps(dir, [{ op: 'addStrokes', id: 'l', strokes: [maskRec] } as unknown as never]);
+  } catch (e) {
+    message = e instanceof Error ? e.message : String(e);
+  }
+  assert(/addStrokes: strokes\[0\]: a mask stroke's record/.test(message), `the library refuses it: ${message}`);
+  const raw = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  raw.layers[0].strokes = [maskRec];
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(raw) + String.fromCharCode(10));
+  let refused = '';
+  try {
+    loadProject(dir);
+  } catch (e) {
+    refused = (e as { issues?: string[] }).issues?.join('\n') ?? String(e);
+  }
+  assert(/does not go into a layer's strokes/.test(refused), `the loader refuses it: ${refused}`);
+});
+
+await test('a native-size mask on a transformed layer takes doc strokes through the transform — the legacy tools\' rule', async () => {
+  const dir = join(TMP, 'mask-v2-native');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  // a 50×40 layer at 2× over a 100×80 canvas, with a 50×40 mask of its own
+  for (const [file, colour] of [['l.png', '#336699'], ['l.mask.png', '#ffffff']] as const) {
+    const cv = createCanvas(50, 40);
+    cv.getContext('2d').fillStyle = colour;
+    cv.getContext('2d').fillRect(0, 0, 50, 40);
+    writeFileSync(join(dir, 'images', file), cv.toBuffer('image/png'));
+  }
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
+    { format: 'compo-project', version: 13, canvas: { width: 100, height: 80 },
+      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png', mask: { file: 'images/l.mask.png', enabled: true, linked: true }, transform: { x: 20, y: 10, width: 100, height: 80 }, madeBy: 'agent' }] }) + String.fromCharCode(10));
+  await applyOps(dir, [{
+    op: 'strokePath', id: 'l', target: 'mask', brush: { size: 20, hardness: 1, spacing: 0.02, color: [0, 0, 0], seed: 5 },
+    points: [{ x: 30, y: 20 }, { x: 110, y: 60 }],
+  } as unknown as never]);
+  // doc (30,20)→(110,60) is mask-local (5,5)→(45,25): the line passes (25,15); a 20-doc-px tip is 10 mask px
+  const on = await rgbaAt(dir, 'images/l.mask.png', 25, 15);
+  const off = await rgbaAt(dir, 'images/l.mask.png', 25, 2);
+  assert(on[0]! < 128 && off[0] === 255, `the stroke lands along the mapped line: ${on.join()} / ${off.join()}`);
+});
+
+await test('a mask stroke\'s record replays onto the mask it was painted on, to the same bytes — and is refused on the layer\'s pixels by name', async () => {
+  const exe = resolve('engine-rs', 'target', 'release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
+  const dir = maskProject('mask-v2-replay');
+  // a mask that is not a clean gray plane: colour in its channels, half of it transparent
+  const mc = createCanvas(100, 100);
+  const id = mc.getContext('2d').createImageData(100, 100);
+  for (let y = 0; y < 100; y++) for (let x = 0; x < 100; x++) { const i = (y * 100 + x) * 4; id.data[i] = 128; id.data[i + 1] = 200; id.data[i + 2] = 40; id.data[i + 3] = x < 50 ? 128 : 255; }
+  mc.getContext('2d').putImageData(id, 0, 0);
+  const original = mc.toBuffer('image/png');
+  const mask = join(dir, 'images', 'l.mask.png');
+  writeFileSync(mask, original);
+  const run = (args: string[]) => spawnSync(exe, args, { encoding: 'utf8' });
+  const writeOp = (name: string, op: unknown): string => { const p = join(dir, name); writeFileSync(p, JSON.stringify(op)); return p; };
+  const brush = { size: 20, hardness: 1, spacing: 0.02, color: [220 / 255, 40 / 255, 90 / 255, 1], seed: 5 };
+  const a = run(['paint-stroke', mask, writeOp('a.json', { brush, points: [{ x: 10, y: 40 }, { x: 90, y: 40 }] }), '--mask', '--record']);
+  const b = run(['paint-stroke', mask, writeOp('b.json', { brush: { ...brush, color: [1, 1, 1, 1], erase: true }, points: [{ x: 10, y: 60 }, { x: 90, y: 60 }] }), '--mask', '--record']);
+  assert(a.status === 0 && b.status === 0, `two mask strokes: ${a.stderr}${b.stderr}`);
+  const recA = JSON.parse(a.stdout).record as { target?: string; brush: { erase?: boolean } };
+  assert(recA.target === 'mask' && recA.brush.erase !== true, 'the record says it painted a mask, with a brush');
+  const painted = readFileSync(mask);
+  const records = writeOp('records.json', [recA, JSON.parse(b.stdout).record]);
+  // from the original mask, the two records replay to the same bytes
+  const again = join(dir, 'again.png');
+  writeFileSync(again, original);
+  const replay = run(['paint-strokes', again, records, '--mask']);
+  assert(replay.status === 0 && readFileSync(again).equals(painted), `the replay is the strokes: ${replay.stderr}`);
+  // and neither lands on the layer's pixels by silence
+  const wrong = run(['paint-strokes', join(dir, 'images', 'l.png'), records]);
+  assert(wrong.status !== 0 && /replay it with --mask/.test(wrong.stderr ?? ''), `refused by name: ${wrong.stderr}`);
 });
 
 rmSync(TMP, { recursive: true, force: true });

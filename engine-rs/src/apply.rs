@@ -451,11 +451,36 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let local: Vec<(f64, f64)> = if mask_doc_space { points.clone() } else { points.iter().map(|p| to_local(*p)).collect() };
             // ---- strokePath v2 (`brush` spec): the paint/ engine (coverage-with-cap,
             // stylus channels, seed protocol). D1/D2: the legacy tools below keep their
-            // density-integration semantics untouched. Pixels only; the recording
-            // (`record: true`) appends the stroke to the layer's `strokes` (format v13).
+            // density-integration semantics untouched. The recording (`record: true`)
+            // appends the stroke to the layer's `strokes` (format v13) — pixels only.
             if op.get("brush").is_some() {
-                if target != "pixels" { fail("strokePath v2: target pixels only (mask lands with the mask-v2 increment)"); }
                 if op.get("discrete").is_some() { fail("strokePath v2: discrete is legacy-tool semantics"); }
+                if target == "mask" && op.get("record").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    fail("strokePath v2: a mask stroke's record (target \"mask\") does not go into a layer's strokes — the list rasterizes the layer's pixels; it travels in a revision");
+                }
+                // the engine's colour fields are straight RGBA in 0..1 floats; agents write
+                // 0..255 8-bit channels and a 3-channel [r, g, b]. Normalized here as the
+                // TS forwarder normalizes them before it calls the native entry, so the two
+                // engines take one op the same way (the mirror used to refuse such a colour)
+                let op_norm = {
+                    let mut o = op.clone();
+                    if let Some(b) = o.get_mut("brush").and_then(|v| v.as_object_mut()) {
+                        for key in ["color", "background"] {
+                            let Some(c) = b.get(key).and_then(|v| v.as_array()).cloned() else { continue };
+                            let n = |i: usize| c.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                            let v = if c.iter().any(|q| q.as_f64().map(|x| x > 1.0).unwrap_or(false)) {
+                                let a = if c.len() > 3 { n(3) } else { 1.0 };
+                                [n(0) / 255.0, n(1) / 255.0, n(2) / 255.0, if a > 1.0 { a / 255.0 } else { a }]
+                            } else if c.len() == 3 {
+                                [n(0), n(1), n(2), 1.0]
+                            } else {
+                                continue;
+                            };
+                            b.insert(key.to_string(), serde_json::json!(v));
+                        }
+                    }
+                    o
+                };
                 let sel: Option<crate::paint::surface::GraySelection> = sel_local.map(|sl| crate::paint::surface::GraySelection {
                     w: nw as i32,
                     h: nh as i32,
@@ -467,10 +492,17 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 let lock_alpha = layers_mut(m)[li0].get("lockAlpha").and_then(|v| v.as_bool()).unwrap_or(false);
                 // the execution core is SHARED with the paint-stroke
                 // rasterizer subcommand (paint_v2::stroke_v2_execute) — one
-                // implementation, the two entry points cannot drift (P0.2)
-                let record = crate::paint_v2::stroke_v2_execute(
-                    &mut img.px, nw as i32, nh as i32, op, &to_local, sx, sel, lock_alpha,
-                ).unwrap_or_else(|e| fail(&e));
+                // implementation, the two entry points cannot drift (P0.2).
+                // A mask is an opaque gray plane (paint_v2::mask_plane): read
+                // as one, painted under the lock with the colour's luma, and
+                // written back as one
+                let record = if target == "mask" {
+                    crate::paint_v2::stroke_v2_execute_mask(&mut img.px, nw as i32, nh as i32, &op_norm, &to_local, sx, sel)
+                        .unwrap_or_else(|e| fail(&e))
+                } else {
+                    crate::paint_v2::stroke_v2_execute(&mut img.px, nw as i32, nh as i32, &op_norm, &to_local, sx, sel, lock_alpha)
+                        .unwrap_or_else(|e| fail(&e))
+                };
                 // Recording: append the executed stroke to the layer's `strokes`
                 // (format v13 — the layer PNG is the rasterization of its strokes).
                 if op.get("record").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -971,6 +1003,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     }
                     // the lock written only as true, the selection a plane the engine reads (as the TS op checks them)
                     for p in crate::paint::stroke_context::context_problems(st, &format!("setStrokes: strokes[{si}]")) { fail(&p); }
+                    if let Some(p) = crate::paint::stroke_context::in_stroke_list_problem(st, &format!("setStrokes: strokes[{si}]")) { fail(&p); }
                 }
                 // …and a record carrying what it was painted under takes the document to 27
                 let want = if arr.iter().any(crate::paint::stroke_context::carries_context) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
@@ -1036,6 +1069,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     if seed.as_u64().is_none() { fail(&format!("addStrokes: strokes[{si}].seed must be u64")); }
                 }
                 for p in crate::paint::stroke_context::context_problems(st, &format!("addStrokes: strokes[{si}]")) { fail(&p); }
+                if let Some(p) = crate::paint::stroke_context::in_stroke_list_problem(st, &format!("addStrokes: strokes[{si}]")) { fail(&p); }
             }
             // …and one carrying what it was painted under takes the document to 27, the appended ones too
             let want = if arr.iter().any(crate::paint::stroke_context::carries_context) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };

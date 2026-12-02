@@ -23,7 +23,7 @@ import { boxBlur3 } from './adjustments.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
-import { contextProblem, versionToCarry } from './paint/stroke-context.js';
+import { contextProblem, inStrokeListProblem, versionToCarry } from './paint/stroke-context.js';
 import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from './paint/tone-bands.js';
 import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPath } from './hygiene-node.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
@@ -881,22 +881,61 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
   if (!engine) {
     throw new Error('strokePath: the "brush" spec (paint engine v2, stylus channels, strokes-as-data) needs the native paint engine — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
   }
-  if (op.target === 'mask') throw new Error('strokePath v2: target pixels only (mask lands with the mask-v2 increment)');
   if (op.discrete !== undefined) throw new Error('strokePath v2: discrete is legacy-tool semantics');
-  if (!layer.imageFile) throw new Error('strokePath: needs an image layer');
+  // which raster takes the stroke: the layer's pixels, or its mask (created
+  // full-white and canvas-size on first paint — the editor's getMaskRaster
+  // contract, and the legacy tools' rule). A mask stroke's record does not
+  // rasterize the layer's pixels, so `record` is refused for it
+  const target = (op.target as string | undefined) ?? 'pixels';
+  if (target !== 'pixels' && target !== 'mask') throw new Error('strokePath: target must be "pixels" or "mask"');
+  if (target === 'mask' && op.record) throw new Error('strokePath v2: a mask stroke\'s record (target "mask") does not go into a layer\'s strokes — the list rasterizes the layer\'s pixels; it travels in a revision');
+  let relFile: string;
+  if (target === 'mask') {
+    if (layer.mask) {
+      relFile = layer.mask.file;
+    } else {
+      relFile = `images/${String(op.id)}.mask.png`;
+      synthesizePng(root, resolve(root, relFile), { width: m.canvas.width, height: m.canvas.height, background: '#ffffff', shapes: [] });
+      layer.mask = { file: relFile, enabled: true, linked: true };
+      // folder masks are the v3 addition — same guard as setMask
+      if (layer.isGroup === true && m.version < 3) m.version = 3;
+    }
+  } else {
+    if (!layer.imageFile) throw new Error('strokePath: needs an image layer');
+    relFile = layer.imageFile;
+  }
   const { loadImage } = await import('@napi-rs/canvas');
-  const img = await loadImage(resolve(root, layer.imageFile));
+  const img = await loadImage(resolve(root, relFile));
   const nw = img.width;
   const nh = img.height;
   const t = layer.transform;
-  if (t?.rotation) throw new Error('strokePath: rotated layers are not stroke-targetable (same rule as the editor)');
+  // A canvas-sized mask paints doc-space (the raster IS the canvas); a
+  // native-size mask is linked — it stretches with the layer — so doc strokes
+  // map through the layer transform exactly like pixel strokes (the legacy
+  // tools' rule)
+  const maskDocSpace = target === 'mask' && nw === m.canvas.width && nh === m.canvas.height;
   let sx = 1;
   let sy = 1;
-  if (t) {
-    sx = (t.width ?? nw) / nw;
-    sy = (t.height ?? nh) / nh;
-    if (Math.abs(sx - sy) > 1e-6) throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
+  if (!maskDocSpace) {
+    if (t?.rotation) throw new Error('strokePath: rotated layers are not stroke-targetable (same rule as the editor)');
+    if (t) {
+      sx = (t.width ?? nw) / nw;
+      sy = (t.height ?? nh) / nh;
+      if (target === 'mask') {
+        // agent fit transforms round width/height independently — sub-0.1% anisotropy is rounding, not intent: paint with the mean scale (the legacy tools' rule)
+        if (Math.abs(sx / sy - 1) > 1e-3) throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
+        const s = (sx + sy) / 2;
+        sx = s;
+        sy = s;
+      } else if (Math.abs(sx - sy) > 1e-6) {
+        throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
+      }
+    }
   }
+  // the doc → raster mapping the native entry receives: the identity for a doc-space mask
+  const mx = maskDocSpace
+    ? { sx: 1, sy: 1, tx: 0, ty: 0, flipX: false, flipY: false }
+    : { sx, sy, tx: t?.x ?? 0, ty: t?.y ?? 0, flipX: t?.flipX === true, flipY: t?.flipY === true };
   // polyline source: the stored path's flattened subpaths, or the raw points
   let polys: Array<Array<{ x: number; y: number }>>;
   if (op.pathId) {
@@ -935,8 +974,8 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
       const sid = scv.getContext('2d').createImageData(nw, nh);
       for (let y = 0; y < nh; y++) {
         for (let x = 0; x < nw; x++) {
-          const dx = (t?.flipX ? nw - (x + 0.5) : x + 0.5) * sx + (t?.x ?? 0);
-          const dy = (t?.flipY ? nh - (y + 0.5) : y + 0.5) * sy + (t?.y ?? 0);
+          const dx = (mx.flipX ? nw - (x + 0.5) : x + 0.5) * mx.sx + mx.tx;
+          const dy = (mx.flipY ? nh - (y + 0.5) : y + 0.5) * mx.sy + mx.ty;
           const v = dx < 0 || dy < 0 || dx >= m.canvas.width || dy >= m.canvas.height ? 0 : selDoc![(dy | 0) * m.canvas.width + (dx | 0)];
           const pi = (y * nw + x) * 4;
           // the native engine reads the coverage off this PNG's alpha (main.rs, --sel)
@@ -962,10 +1001,11 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
     for (const poly of polys) {
       writeFileSync(opPath, JSON.stringify({ ...op, points: poly }));
       const args = [
-        'paint-stroke', resolve(root, layer.imageFile), opPath,
-        '--sx', String(sx), '--sy', String(sy), '--tx', String(t?.x ?? 0), '--ty', String(t?.y ?? 0),
-        ...(t?.flipX ? ['--flip-x'] : []), ...(t?.flipY ? ['--flip-y'] : []),
-        ...(layer.lockAlpha === true ? ['--lock-alpha'] : []),
+        'paint-stroke', resolve(root, relFile), opPath,
+        '--sx', String(mx.sx), '--sy', String(mx.sy), '--tx', String(mx.tx), '--ty', String(mx.ty),
+        ...(mx.flipX ? ['--flip-x'] : []), ...(mx.flipY ? ['--flip-y'] : []),
+        // a mask is painted under the lock by its own mode; a layer's lock is the layer flag
+        ...(target === 'mask' ? ['--mask'] : layer.lockAlpha === true ? ['--lock-alpha'] : []),
         ...(selFile ? ['--sel', selFile] : []),
         ...(op.record ? ['--record'] : []),
       ];
@@ -1698,6 +1738,8 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`setStrokes: strokes[${si}].seed must be a number`);
         const context = contextProblem(st as Record<string, unknown>, `setStrokes: strokes[${si}]`);
         if (context) throw new Error(context);
+        const list = inStrokeListProblem(st as Record<string, unknown>, `setStrokes: strokes[${si}]`);
+        if (list) throw new Error(list);
       });
       layer.strokes = stampRecords(op.strokes as Array<Record<string, unknown>>);
       if (m.version < 13) m.version = 13;
@@ -1737,6 +1779,8 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`addStrokes: strokes[${si}].seed must be a number`);
         const context = contextProblem(st as Record<string, unknown>, `addStrokes: strokes[${si}]`);
         if (context) throw new Error(context);
+        const list = inStrokeListProblem(st as Record<string, unknown>, `addStrokes: strokes[${si}]`);
+        if (list) throw new Error(list);
       });
       layer.strokes = [...existing, ...stampRecords(op.strokes as Array<Record<string, unknown>>)];
       if (m.version < 13) m.version = 13;

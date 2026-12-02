@@ -9,7 +9,7 @@ use std::path::Path;
 pub const CANVAS_SIDE: f64 = 30000.0;
 /// The newest format this validator knows — the TS validator's ceiling
 /// (`FORMAT_VERSION` in src/types.ts): a bump is one edit there and one here.
-const FORMAT_VERSION: u64 = 27;
+const FORMAT_VERSION: u64 = 28;
 const MAX_LAYERS: usize = 500;
 const MAX_CURVE_POINTS: usize = 32;
 const ANIM_MAX_FRAMES: usize = 1024;
@@ -386,6 +386,8 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                 if crate::paint::stroke_context::carries_context(st) && version < crate::paint::stroke_context::CONTEXT_VERSION {
                     issues.push(format!("{sl}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)"));
                 }
+                // a mask stroke's record does not rasterize the layer's pixels: it does not belong in this list
+                issues.extend(crate::paint::stroke_context::in_stroke_list_problem(st, &sl));
                 match so.get("brush") {
                     Some(b) => {
                         if let Err(e) = serde_json::from_value::<crate::paint::BrushSettings>(b.clone()) {

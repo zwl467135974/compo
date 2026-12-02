@@ -62,7 +62,7 @@ const STAMP = { kind: 'stamp', tool: 'clone', points: [{ x: 2, y: 2, pressure: 1
 
 /** a project with an unattributed ink layer, the owner's correction layer,
  *  and a revision of it — read or unread */
-function fresh(name: string, opts: { read?: boolean; marks?: Manifest['marks']; strokes?: unknown[] } = {}): string {
+function fresh(name: string, opts: { read?: boolean; marks?: Manifest['marks']; strokes?: unknown[]; version?: number } = {}): string {
   const proj = join(TMP, name);
   mkdirSync(join(proj, 'images', 'revisions'), { recursive: true });
   png(proj, 'images/ink.png', '#ff0000');
@@ -74,7 +74,7 @@ function fresh(name: string, opts: { read?: boolean; marks?: Manifest['marks']; 
     ...(opts.read ? { read: { by: 'agent', at: 1_764_000_100_000 } } : {}),
   };
   writeFileSync(join(proj, 'manifest.json'), JSON.stringify({
-    format: 'compo-project', version: 1, canvas: { width: W, height: H },
+    format: 'compo-project', version: opts.version ?? 1, canvas: { width: W, height: H },
     layers: [
       { id: 'photo', kind: 'image', imageFile: 'images/ink.png' },
       { id: 'ink', kind: 'image', imageFile: 'images/ink.png' },
@@ -200,6 +200,18 @@ await test('a revision carries every kind of stroke; the loader reads them and r
     try { loadProject(fresh(`kinds-bad-${i}`, { strokes: [stroke] })); } catch (e) { msg = (e as Error).message; }
     assert(msg.includes(word), `${word}: got ${msg || 'nothing'}`);
   });
+});
+
+await test('a revision carries a mask stroke\'s record from format 28; below it the loader refuses it by name', () => {
+  const maskStroke = { ...STROKE, target: 'mask' };
+  let msg = '';
+  try {
+    loadProject(fresh('mask-at-1', { strokes: [maskStroke] }));
+  } catch (e) {
+    msg = (e as { issues?: string[] }).issues?.join('\n') ?? String(e);
+  }
+  assert(/needs version 28/.test(msg), `at v1: ${msg}`);
+  loadProject(fresh('mask-at-28', { strokes: [maskStroke], version: 28 }));
 });
 
 await test('the listing sums the hand up, unread comes first, and the records come when asked', () => {

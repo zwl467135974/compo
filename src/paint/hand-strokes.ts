@@ -63,6 +63,8 @@ export interface EngineStroke {
   /** written only when the stroke was painted under them (format v27) */
   lockAlpha?: true;
   selection?: SelectionRle;
+  /** written only when the stroke painted a layer mask (format v28): its brush is gray — the colour's luma —, its eraser a black brush, and its raster a mask */
+  target?: 'mask';
 }
 
 /** A stroke of the shared density brush: what `strokePath { tool }` takes. */
@@ -176,6 +178,7 @@ export function handStrokeProblem(v: unknown, what = 'stroke'): string | null {
     if (!s.brush || typeof s.brush !== 'object' || Array.isArray(s.brush)) return `${what}: an engine record needs brush (the brush spec it ran)`;
     return pointsProblem(s.points, `${what}.points`)
       ?? (num(s.seed) ? null : `${what}.seed must be a finite number`)
+      ?? (s.target === undefined || s.target === 'mask' ? null : `${what}.target must be "mask" (an engine record's target is written only for a mask stroke)`)
       ?? (s.lockAlpha === undefined || s.lockAlpha === true ? null : `${what}.lockAlpha must be true (written only when the stroke was painted under the lock)`)
       ?? (s.selection === undefined || s.selection === null ? null : selectionProblem(s.selection, `${what}.selection`));
   }

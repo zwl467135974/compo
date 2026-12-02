@@ -22,6 +22,8 @@ pub const SELECTION_ENC: &str = "delta1";
 pub const SELECTION_MAX_BYTES: usize = 262_144;
 /// The format version a document needs to hold a record with a context.
 pub const CONTEXT_VERSION: u64 = 27;
+/// …and to hold a mask stroke's record (`target: "mask"`).
+pub const MASK_VERSION: u64 = 28;
 
 /// A plane as the engine reads it: 0..1 per pixel.
 pub fn from_plane(mask: &[u8], w: i32, h: i32) -> GraySelection {
@@ -272,6 +274,25 @@ pub fn carries_context(v: &serde_json::Value) -> bool {
         || v.get("selection").map(|q| !q.is_null()).unwrap_or(false)
 }
 
+/// The engine's record of a stroke that painted a layer mask (format v28): it
+/// says so with `target: "mask"`. Its raster is a mask, not the layer's pixels;
+/// its brush is gray — the colour's luma — and its eraser a black brush.
+pub fn is_mask_record(v: &serde_json::Value) -> bool {
+    v.get("kind").is_none() && v.get("target").and_then(|q| q.as_str()) == Some("mask")
+}
+
+/// A layer's `strokes` list rasterizes the layer's pixels, so a mask stroke's
+/// record does not go into it: it travels in a revision and in the journal.
+/// What the validator and the stroke-library ops check; `None` for any other
+/// record. A `target` is written only for a mask stroke, so any record that
+/// carries one is refused here, whatever it says.
+pub fn in_stroke_list_problem(rec: &serde_json::Value, what: &str) -> Option<String> {
+    if rec.get("kind").is_some() || rec.get("target").is_none() {
+        return None;
+    }
+    Some(format!("{what}: a mask stroke's record (target \"mask\") does not go into a layer's strokes — the list rasterizes the layer's pixels; it travels in a revision"))
+}
+
 /// A record's `selection` by its shape alone — no layer to be the plane of:
 /// an object with positive integer `w` and `h`, an `enc` this build knows, and
 /// `data` that decodes to `w`×`h`. `None` when it would read; else the
@@ -304,14 +325,20 @@ pub fn selection_shape_problem(v: &serde_json::Value, what: &str) -> Option<Stri
 
 /// A stroke record's two context fields, their shape — what the validator and
 /// the stroke-library ops (`setStrokes`, `addStrokes`) both check, as the TS
-/// `contextProblem` does: `lockAlpha` is written only as `true`, and the
-/// selection is a plane this build can decode. Only the engine's record (no
-/// `kind`) carries them. Empty when the record is fine.
+/// `contextProblem` does: `target` is written only as `"mask"`, `lockAlpha` is
+/// written only as `true`, and the selection is a plane this build can decode.
+/// Only the engine's record (no `kind`) carries them. Empty when the record is
+/// fine.
 pub fn context_problems(rec: &serde_json::Value, what: &str) -> Vec<String> {
     let mut out = Vec::new();
     let Some(so) = rec.as_object() else { return out };
     if so.contains_key("kind") {
         return out;
+    }
+    if let Some(v) = so.get("target") {
+        if v.as_str() != Some("mask") {
+            out.push(format!("{what}.target must be \"mask\" (an engine record's target is written only for a mask stroke)"));
+        }
     }
     if let Some(v) = so.get("lockAlpha") {
         if v != &serde_json::Value::Bool(true) {
@@ -434,5 +461,16 @@ mod tests {
         assert!(dims[0].contains("positive integers"), "{}", dims[0]);
         assert!(sel(4, 4, "delta1", "A/8AAwAAAA==").is_empty(), "a plane that reads");
         assert!(context_problems(&serde_json::json!("not an object"), "x").is_empty());
+        // a mask stroke's record (format v28): recognized, its target written one way, and
+        // refused a place in a layer's strokes
+        assert_eq!(MASK_VERSION, 28);
+        let mask = serde_json::json!({ "brush": {}, "points": [], "target": "mask" });
+        assert!(is_mask_record(&mask) && !is_mask_record(&locked), "what a mask record is");
+        assert!(context_problems(&mask, "strokes[0]").is_empty());
+        let other = context_problems(&serde_json::json!({ "target": "pixels" }), "strokes[0]");
+        assert_eq!(other[0], "strokes[0].target must be \"mask\" (an engine record's target is written only for a mask stroke)");
+        assert!(in_stroke_list_problem(&mask, "strokes[0]").unwrap().contains("does not go into a layer's strokes"));
+        assert_eq!(in_stroke_list_problem(&locked, "strokes[0]"), None);
+        assert_eq!(in_stroke_list_problem(&serde_json::json!({ "kind": "density", "target": "mask" }), "strokes[0]"), None);
     }
 }

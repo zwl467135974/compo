@@ -309,6 +309,55 @@ try {
     }
   }
 
+  // 3c. a v2 stroke on a mask (format v28): both engines paint the mask — the
+  //     colour's luma, the eraser black — create it full-white when missing,
+  //     leave the layer's pixels and the version alone, and refuse a record
+  //     for it by name
+  {
+    let n = 0;
+    const photo = makePhoto(120, 90);
+    /** both engines on one batch over a fresh v13 document: a 120×90 layer, no mask */
+    const bothMask = (ops) => ['ts', 'rs'].map((engine) => {
+      const dir = join(T, `mask-${engine}-${n++}`);
+      makeProject(dir);
+      writeFileSync(join(dir, 'images', 'pic.png'), photo);
+      writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 13, canvas: { width: 400, height: 300 }, layers: [{ id: 'pic', kind: 'image', imageFile: 'images/pic.png', madeBy: 'agent' }] }) + '\n');
+      writeFileSync(join(dir, 'ops.json'), JSON.stringify(ops));
+      const r = engine === 'ts'
+        ? spawnSync(process.execPath, [join(repo, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/cli.ts', 'apply', dir, join(dir, 'ops.json')], { cwd: repo, encoding: 'utf8' })
+        : spawnSync(RUST, ['apply', dir, join(dir, 'ops.json')], { encoding: 'utf8' });
+      const m = r.status === 0 ? JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) : null;
+      const file = (rel) => (existsSync(join(dir, rel)) ? readFileSync(join(dir, rel)) : null);
+      return { status: r.status, text: `${r.stdout}${r.stderr}`, version: m?.version, mask: m?.layers[0].mask, pic: file('images/pic.png'), maskPng: file('images/pic.mask.png') };
+    });
+    const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
+    const shape = (x) => `exit ${x.status}, version ${x.version}, mask ${JSON.stringify(x.mask)}`;
+    const brush = { size: 30, hardness: 1, spacing: 0.02, color: [220, 40, 90], seed: 5 };
+    {
+      const [t, r] = bothMask([
+        { op: 'strokePath', id: 'pic', target: 'mask', brush, points: [{ x: 20, y: 45 }, { x: 100, y: 45 }] },
+        { op: 'strokePath', id: 'pic', target: 'mask', brush: { ...brush, color: [255, 255, 255], erase: true, seed: 6 }, points: [{ x: 20, y: 70 }, { x: 100, y: 70 }] },
+      ]);
+      check(t.status === 0 && r.status === 0 && t.version === 13 && r.version === 13 && t.mask?.file === 'images/pic.mask.png' && r.mask?.file === 'images/pic.mask.png' && t.mask.enabled === true && r.mask.enabled === true,
+        'strokePath v2 on a mask: both engines attach a full-white mask and leave the version', `${shape(t)}\n      rust: ${shape(r)}`);
+      check(Boolean(t.maskPng?.equals(r.maskPng)), 'strokePath v2 on a mask: the painted mask is byte-identical across the engines', `ts ${t.maskPng?.length} bytes, rust ${r.maskPng?.length} bytes`);
+      check(Boolean(t.pic?.equals(photo) && r.pic?.equals(photo)), "strokePath v2 on a mask: the layer's pixels are as they were, on both", `ts ${t.pic?.length} bytes, rust ${r.pic?.length} bytes, the photo ${photo.length}`);
+    }
+    {
+      const [t, r] = bothMask([{ op: 'strokePath', id: 'pic', target: 'mask', record: true, brush, points: [{ x: 20, y: 45 }, { x: 100, y: 45 }] }]);
+      const why = /does not go into a layer's strokes/;
+      check(t.status !== 0 && r.status !== 0 && why.test(t.text) && why.test(r.text), "a mask stroke's record does not go into layer.strokes: refused by both, by name",
+        `ts exit ${t.status}: ${(t.text.match(/does not go[^\n]*/) ?? ['no match'])[0]}\n      rust exit ${r.status}: ${(r.text.match(/does not go[^\n]*/) ?? ['no match'])[0]}`);
+    }
+    {
+      // the gate's first v2 pixel stroke: an agent's 8-bit colour, the same bytes from both
+      // engines (the mirror normalizes it as the TS forwarder does)
+      const [t, r] = bothMask([{ op: 'strokePath', id: 'pic', brush, points: [{ x: 20, y: 45 }, { x: 100, y: 45 }] }]);
+      check(t.status === 0 && r.status === 0 && Boolean(t.pic?.equals(r.pic)), 'strokePath v2 on pixels with an 8-bit colour: both engines paint the same bytes',
+        `ts exit ${t.status}, rust exit ${r.status}: ${(r.text.match(/[^\n]*(error|invalid)[^\n]*/i) ?? [''])[0].slice(0, 120)}; pic ${t.pic?.length} vs ${r.pic?.length} bytes`);
+    }
+  }
+
   // 4. render parity
   tsCli(['render', a, '-o', join(T, 'ts.png')]);
   rustCli(['render', b, '-o', join(T, 'rs.png')]);
