@@ -7885,3 +7885,36 @@ hygiene 20/0, field-strokes 121/0, validate 78/0; `cargo test` 123 + 172 + 0.
 Smoke-checked in the running browser editor (`localhost:1421`,
 `demo/sunset.compo`): rebuilt SIMD128 wasm loads cleanly and paints with zero
 JS/wasm errors.
+
+## 2026-12-02 — project-wide inventory of remaining work (at `92e746b`)
+
+Snapshot recorded at the owner's request so later sessions do not have to
+re-sweep the ledger to see what is closed versus still open.
+
+**Closed baseline (at `92e746b`, format v28).**
+- Three-layer phase target (2026-10-26 phase decision) + core-raise list: all closed.
+- Paint-port checklist (T0–T23, 38 items): all landed.
+- Brush unification track (parts 1, 2a, 2b, 3a, 3b; legacy GPU brush & toggle removed; zero-copy wasm live composite, `LiveStroke` memory-leak fix, wasm SIMD128): all closed.
+- Portrait-replication iteration list (`docs/compo-iteration-list-2026-11-24.md`, 3.1–3.16): all closed.
+- Gates: typecheck + full test suite 705 passed / 0 failed; all 5 Rust parity gates green (`ops`, `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate` 78/0); `cargo test` 123 + 172 + 0.
+
+**Remaining work across the project (5 buckets).**
+
+1. **Desktop `gui/` snapshot & release packaging (most direct delivery debt).**
+   - 34 commits have landed on `main` since `v0.6.0` (2026-11-28): portrait glaze & eye detail, editor `图层 › 手绘肖像…`, owner hand-strokes as data & revision overlays, format v28, iteration items 3.12–3.16, dropping the legacy GPU brush & toggle, and the 8–40× zero-copy + SIMD128 wasm speedup.
+   - `gui/` in the repo is still the 2026-11-28 build (ABI 1 wasm, old GPU/v2 UI). Rebuilding `gui/` (`npm run editor:build` / `npm run gui:build`), verifying inside the packaged Tauri shell, and cutting `v0.7.0` (NSIS/MSI) is ready whenever the owner wants to ship. (MSI admin silent install remains untested; code signing is explicitly skipped per owner's 2026-11-28 decision.)
+2. **Painted portrait / face line (active creative track; waiting on owner calls).**
+   - Two open owner decisions from 2026-11-29: (a) final lash & liner weight (currently conservative draft 5, slightly heavier after switching to the paint engine); (b) next order of work — pixel-measured detail stages for lips, eyebrows, and hairline (`portraitDetail`) versus a 2× hi-res task card first.
+   - Other open items on this line: inner-canthus 2–4 px detail; turning the manual render-crop-inspect-tune loop into an agent-driven closed loop; editor `图层 › 手绘肖像…` dialog currently runs the full batch without preview, per-stage tuning, or structured UI for extra JSON params; portrait stroke planner does not yet use the paint engine's grain/texture/wet-edge/scatter features.
+3. **Rust engine mirror gaps (intentionally behind TS per 2026-11-28 "TS first, Rust mirrors" rule).**
+   - Five portrait ops (`portraitTone`, `portraitGlaze`, `portraitFeatures`, `portraitInk`, `portraitDetail`): deferred until the face line settles.
+   - Solid fill layer `kind: "solid"`: accepted by Rust validator, not yet mirrored in Rust `apply` / compositor.
+   - Fine-grained field validation in `engine-rs/src/validate.rs`: tracks format v28 and checks `revisions`, `marks`, selection context, and mask strokes, while internal fields of v14–v26 additions (27 newer adjustment kinds, `conv`, `faceFit`, paths, puppet-warp metadata) are allowed by name only with TS `src/loader.ts` remaining authoritative.
+4. **Editor & review polish tails (non-blocking, pick as needed).**
+   - Brush / mask edge cases: mixer brush and canvas grain on masks still fall back to the legacy density brush; selection planes > 262,144 bytes encoded fall back silently to density brush without UI notice (a compressed `enc` such as zlib would remove that ceiling); flow, pressure-size, and advanced brush settings are still session-only (not persisted).
+   - Convolution brushes (blur/smudge/liquify/dodge/burn/sponge) lag on large multi-layer documents (e.g. 1424×1796 × 54 layers) because each pointer move re-composites all layers.
+   - Review / revisions: overlays cover the last 100 history steps and current page lifetime (older sessions fall back to whole-layer overlay); `提交修正…` summary text does not live-update if undo/redo happens behind the open dialog; stamp tools do not record tool-specific settings (tolerance/range/offset); no dedicated op yet to replay a revision's strokes directly onto a layer; the two legacy export menu items still carry version numbers (v2 / v16) in their labels.
+   - Verification backlog: tablet matrix still lacks real hardware checks for Wacom and XP-Pen; crash recovery with selection/lockAlpha/mask records is covered by headless tests and code audit, not yet exercised interactively in a live browser.
+5. **Long-tail PSD / Photoshop parity (non-blocking depth work).**
+   - Residual items in the 258-file PSD oracle corpus: bevel/contour curve family (chisel hard/soft, inner contour, satin, outer-glow gradient) and textured styled-text rings (e.g. `我超勇猛` 2.51 mean); native CMYK adjustment engine differences (Hue/Sat colorize, Photo Filter) and a few 32-bit float adjustment residuals; Adobe private `FMsk` smart-filter hard masks (undocumented format).
+   - `.asl` style export round-trip check inside real Photoshop's Styles panel when a Photoshop machine is available.
