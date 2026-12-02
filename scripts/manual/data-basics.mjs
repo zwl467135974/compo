@@ -105,15 +105,6 @@ export const BASICS = [
     v: 'compo validate <dir>',
   },
   {
-    id: 'performance', f: 'basics', t: ['性能设置（GPU 加速）', 'Performance (GPU acceleration)'],
-    u: '设置 › 性能（GPU 加速）…；开关「GPU 笔画加速」',
-    w: ['大笔刷、长描边卡顿时的开关：打开 WebGPU 笔画加速，把绘制搬到显卡。', 'The toggle when big brushes or long strokes stutter: turn on WebGPU brush acceleration to move painting to the GPU.'],
-    s: [['设置 › 性能（GPU 加速）…', '勾选「GPU 笔画加速」', '重开工程生效'], ['Settings › Performance (GPU)…', 'Tick “GPU brush acceleration”', 'Reopen the project to apply']],
-    r: [['默认关闭——兼容性优先，不是性能更差', '老显卡或驱动不支持时打开会回退 CPU，反而更慢'], ['Off by default — compatibility first, not slower', 'On unsupported GPUs it falls back to CPU and can be slower']],
-    p: ['同 PS 的编辑 › 首选项 › 性能 › 图形处理器设置；差别：只有一个开关，没有内存/高速缓存分区。', 'Same as Photoshop’s Preferences › Performance › GPU settings; the difference: one toggle, no memory/cache partitioning.'],
-    v: 'compo validate <dir>',
-  },
-  {
     id: 'redo', f: 'basics', t: ['重做', 'Redo'],
     u: '编辑 › 重做 (Ctrl+Shift+Z / Ctrl+Y)；工具栏/菜单的「重做」项',
     w: ['撤销后又想保留那一步：把刚被撤销的操作重新应用。', 'After undo, bring the step back: re-apply what you just undid.'],

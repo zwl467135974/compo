@@ -7787,3 +7787,44 @@ place, so the count holds). Rust parity gates: ops PASS (+2 byte-identical
 checks), refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 78/0
 (77 → 78); `cargo test` 123 + 172 + 0. Iteration list updated (bilingual):
 3.12, 3.13, 3.14, 3.15 and 3.16 are all closed as of today.
+
+## 2026-12-02 — drop the legacy GPU brush and the editor's engine toggle (one hand-painting brush)
+
+**Why.** After the brush line finished, `editor/src/gpu-stroke.ts` was still
+accelerating the old density brush (not the v2 paint engine), so turning on
+GPU acceleration silently bypassed the paint engine, stripped flow/scatter/
+texture/symmetry/selections/masks, and wrote `density` records in another ink
+model. With the paint engine now covering pixels, selections, lock-alpha and
+masks, the owner decided to keep one hand-painting brush in the editor and
+drop the old GPU brush.
+
+**What landed.** Deleted `editor/src/gpu-stroke.ts` (488 lines),
+`docs/manual/{en,zh-CN}/capabilities/performance.md`, `skills/performance.md`,
+and the `performance` entry in `scripts/manual/data-basics.mjs`. Removed the
+GPU route, `gpuTilesLanded`, `cpuReplay`, `PaintState.v2Brush` and the
+「v2 绘画引擎」 checkbox (`#lbl-v2-brush` / `v2BrushEnabled` /
+`setV2BrushEnabled`), plus the 设置 › 性能（GPU 加速）… menu item, dialog,
+settings row, command-palette entry, and startup `warmGpu()`. The legacy TS
+density brush (`src/paint/stroke.ts`) stays under the hood only for backward
+compatibility (`strokePath { tool }`, older `bake: true` / `"ts"` recipes,
+historical `density` records) and narrow fallbacks (wasm still loading,
+over-cap selections, mask mixer/grain). Updated `test/v2-translate.test.ts`
+(10 → 9, dropped the removed toggle test), `test/stroke-records.test.ts` (19,
+fallback tested via `injectV2Engine(null)`), and bilingual `brush.md` /
+`mask-paint.md` + regenerated `skills/`.
+
+**Under the split.** Planned on GLM-5.4 as `scratch/unit-a/unit-a.patch` (17
+files incl. 4 deletions, +82/−926) and dry-run verified in a throwaway
+worktree; executed by the `executor` subagent (GLM-5.3-Flash) in 6 requests
+and 75 seconds with zero deviation.
+
+**Measured in the running editor** (`localhost:1421`, 1280×720,
+`demo/sunset.compo`, with stale `compo-v2-brush=0` and `compo-gpu-paint=1`
+in `localStorage`): no `#opt-v2-brush` checkbox, 设置 menu holds no GPU item,
+options bar fits on one 30-px row ending at 1106 px (85 px narrower than
+3.12), and dragging with the brush produces an `engine` record.
+
+**Measured here.** Typecheck and the full test chain, as one command, once:
+703 passed, 0 failed (704 at 3.16 minus the 1 removed toggle test
+in `v2-translate`). `manual:check` (111 zh-CN, 111 en, 113 skill files) and
+`manual:ui` ok. No Rust source changed; `gui/` was not rebuilt.

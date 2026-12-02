@@ -991,18 +991,6 @@
       "file": "pen-path.md"
     },
     {
-      "id": "performance",
-      "title": "Performance (GPU acceleration)",
-      "kind": "capability",
-      "family": "basics",
-      "op": [],
-      "tool": null,
-      "ui": "设置 › 性能（GPU 加速）…；开关「GPU 笔画加速」",
-      "when": "The toggle when big brushes or long strokes stutter: turn on WebGPU brush acceleration to move painting to the GPU.",
-      "verify": "compo validate <dir>",
-      "file": "performance.md"
-    },
-    {
       "id": "perspective-fix",
       "title": "Fix building perspective",
       "kind": "task",

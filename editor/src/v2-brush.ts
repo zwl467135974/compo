@@ -1,17 +1,16 @@
 /**
- * The normal brush engine route (T11/T12): brush strokes run through the
- * wasm paint engine (`paint-engine.ts` → compo_paint_wasm.wasm) —
- * pressure→size, flow, scatter, the coverage-with-cap ink model — while the
- * legacy TS brush (src/paint/stroke.ts, density integration) stays available
- * for an explicit compatibility opt-out and old recipes (D2).
+ * The editor's brush engine route (T11/T12): hand-painted brush and eraser
+ * strokes run through the wasm paint engine (`paint-engine.ts` →
+ * compo_paint_wasm.wasm) — pressure→size, flow, scatter, the coverage-with-cap
+ * ink model. The legacy TS density brush (src/paint/stroke.ts) stays under the
+ * hood only for historical `density` records / old recipes (D2) and the narrow
+ * fallback cases (unloaded wasm, over-cap selections, mask mixer/grain).
  *
- * Interface mirrors GpuStrokeEngine: tryCreate at pointer-down (engine
- * pre-warmed at boot; until it resolves the first strokes fall back to the
- * TS engine — honest and documented), lineTo per move feeds the persistent
- * renderer and composites the changed tiles into display copies handed to
- * `onTiles` (tools2d lands them through the same strokeTilesUpdated path
- * the GPU engine uses), commit() bakes the tiles into the store with
- * before/after undo data.
+ * `tryCreate` at pointer-down (engine pre-warmed at boot; until it resolves
+ * the first strokes fall back to the TS engine), `lineTo` per move feeds the
+ * persistent renderer and composites the changed tiles into display copies
+ * handed to `onTiles`, `finish` settles the tail and `tools2d` bakes the tiles
+ * into the store with before/after undo data.
  *
  * What a stroke is painted under — the layer's transparency lock, and the
  * selection it is clipped to — goes with it (format v27; `context` on the
@@ -22,28 +21,11 @@
  * paints under the transparency lock with the colour's luma (the eraser a
  * black brush), and carries `target: 'mask'` without `lockAlpha`. Only a
  * mask stroke with mixer/grain enabled, or a selection too large to carry,
- * stays on the TS engine. The buffer seeds from store.peek tiles.
+ * falls back to the TS engine. The buffer seeds from store.peek tiles.
  */
 import { RasterStore, TILE, tileKey } from '../../src/paint/tiles.js';
 import { loadPaintEngine, type PaintEngine, type PaintSession, type PaintDamage, type LiveStroke } from './paint-engine.js';
 import { maskPlane, type SelectionRle } from '../../src/paint/stroke-context.js';
-
-const STORAGE_KEY = 'compo-v2-brush';
-
-/** The normal route is v2. An explicit local opt-out keeps the legacy density brush. */
-export function v2BrushEnabled(): boolean {
-  try {
-    return localStorage.getItem(STORAGE_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-export function setV2BrushEnabled(on: boolean): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, on ? '1' : '0');
-  } catch { /* settings just won't persist */ }
-}
 
 /** Pre-warmed at editor boot; null until resolved (or on failure). */
 let enginePromise: Promise<PaintEngine | null> | null = null;

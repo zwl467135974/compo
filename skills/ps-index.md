@@ -77,7 +77,6 @@
 | Path selection and editing | Same as Photoshop’s path selection and direct selection | path-select |
 | Path to mask | Photoshop takes three steps (path → selection → mask); we have one op, while the desktop still goes through the selection. | path-to-mask |
 | Pen and paths | Same as Photoshop’s pen | pen-path |
-| Performance (GPU acceleration) | Same as Photoshop’s Preferences › Performance › GPU settings | performance |
 | Fix building perspective | Same as Photoshop’s perspective crop and Upright | perspective-fix |
 | Swap a portrait background, keep the hair | Select and Mask + background replacement | portrait-swap-bg |
 | Poster title layout | Same as Photoshop’s type and warp | poster-title |

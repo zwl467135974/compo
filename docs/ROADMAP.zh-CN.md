@@ -5220,3 +5220,15 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 **分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-16/3-16.patch`（17 个文件，+298/−212），在一次性工作树里编译、双目标类型检查、测试一次通过；`executor` 子代理（GLM-5.3-Flash）10 次请求、约 10.3 分钟完成，零偏差。
 
 **在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败（本单元是原地改写一项 `stroke-op` 测试，项数不变）。Rust 对拍闸门：ops PASS（新增 2 项逐字节对拍），refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 78/0（77→78）；`cargo test` 123 加 172 加 0。双语迭代清单同步更新：3.12、3.13、3.14、3.15、3.16 至今日全部关闭。
+
+## 2026-12-02——下掉旧 GPU 笔刷与引擎切换开关（编辑器只留一种手画笔刷）
+
+**为什么动。** 画笔线收官后，`editor/src/gpu-stroke.ts` 加速的仍是旧版密度笔刷（不是绘画引擎），打开 GPU 加速反而会静默绕过绘画引擎、丢失流量/散布/纹理/对称/选区/蒙版并写出另一种墨模型的 `density` 记录。现在像素、选区、锁定与蒙版均已走绘画引擎，owner 决定编辑器只留一种手画笔刷并下掉旧 GPU 笔刷。
+
+**落了什么。** 删除 `editor/src/gpu-stroke.ts`（488 行）、双语 `docs/manual/{en,zh-CN}/capabilities/performance.md`、`skills/performance.md` 及 `scripts/manual/data-basics.mjs` 里的 `performance` 条目。移除 `tools2d.ts` 的 GPU 分支、`gpuTilesLanded`、`cpuReplay`、`PaintState.v2Brush` 与选项栏「v2 绘画引擎」勾选框（`#lbl-v2-brush`、`v2BrushEnabled`、`setV2BrushEnabled`），以及 设置 › 性能（GPU 加速）… 菜单项、弹窗、设置页按钮、命令面板条目和启动 `warmGpu()`。底层 `src/paint/stroke.ts` 仅保留作向后兼容（`strokePath { tool }`、旧 `bake: true` / `"ts"` 配方、历史 `density` 记录）和极少数兜底（wasm 加载前、超上限选区、蒙版混色笔/画布纹理）。更新 `test/v2-translate.test.ts`（10→9，移除已删开关的测试）、`test/stroke-records.test.ts`（19 项，回退改用 `injectV2Engine(null)`），以及双语 `brush.md` / `mask-paint.md` 与 `skills/` 生成物。
+
+**分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/unit-a/unit-a.patch`（17 个文件含 4 个删除，+82/−926），在一次性工作树试跑通过；`executor` 子代理（GLM-5.3-Flash）6 次请求、75 秒完成，零偏差。
+
+**在运行中的编辑器里量到的**（`localhost:1421`，1280×720，`demo/sunset.compo`，特意在 `localStorage` 预置旧键 `compo-v2-brush=0` 与 `compo-gpu-paint=1`）：DOM 中无 `#opt-v2-brush`，设置菜单无 GPU 项，选项栏单行高 30px、最右 1106px（比 3.12 再省 85px），画笔拖动直接落 `engine` 记录。
+
+**在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，703 项 0 失败（3.16 为 704，减去已移除的 `v2-translate` 开关测试 1 项）。`manual:check`（111 中、111 英、113 skills）与 `manual:ui` 过。未改 Rust 源码；`gui/` 未重建。

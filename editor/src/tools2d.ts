@@ -15,7 +15,6 @@ import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
 import { rasterizeSubpathsCoverage, powerStrokeCoverage, splitSubpathAtRadius, snapAngle } from '../../src/paint/pathfill.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
-import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
 import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, shapeSubpaths, flatShapeAnchors, hitSubpathSegment, type PathAnchor } from './shape.js';
 import { evalRamp } from '../../src/paint/ramp.js';
 import type { Layer, LayerShape, ShapeSubpath } from '../../src/types.js';
@@ -71,11 +70,7 @@ export interface PaintState {
       tipImage?: { width: number; height: number; data: string };
     };
   }>;
-  /** v2 brush (paint engine v2): route brush strokes through the wasm
-   *  engine — pressure→size, flow, scatter (experimental; the legacy TS
-   *  brush stays the default until the device matrix passes) */
-  v2Brush: boolean;
-  /** v2 brush flow (0..1): per-dab build-up — flow ≠ opacity */
+  /** brush flow (0..1): per-dab build-up — flow ≠ opacity */
   flow: number;
   /** v2 brush: pressure drives the tip size (the item-1 shortcut) */
   pressureSize: boolean;
@@ -140,10 +135,7 @@ const isConvTool = (t: PixelTool): t is ConvTool => t === 'blur' || t === 'smudg
 
 interface ActiveStroke {
   stroke: Stroke;
-  /** the opt-in WebGPU engine running this stroke instead (设置 › 性能) */
-  gpu: GpuStrokeEngine | null;
-  /** the v2 wasm paint engine (paint-engine.ts) when the stroke routed
-   *  there (设置 › 实验性 v2 笔刷) */
+  /** the wasm paint engine (paint-engine.ts) — the editor's single brush route */
   v2?: V2StrokeEngine;
   layerId: string;
   store: RasterStore;
@@ -151,8 +143,7 @@ interface ActiveStroke {
   /** true when coordinates are layer-local (mapped on move) */
   local: boolean;
   scale: number;
-  /** every local point fed to the stroke, with pressure — the CPU-replay
-   *  source when the GPU engine breaks mid-stroke */
+  /** every local point fed to the stroke, with pressure */
   points: Array<{ x: number; y: number; p: number }>;
   tip: { diameter: number; hardness: number };
   params: { opacity: number; eraser: boolean; color: [number, number, number]; selection: Uint8Array | null; selectionWidth: number };
@@ -484,22 +475,6 @@ export class PaintTools {
       const params = { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask, selectionWidth: selW };
       const tip = { diameter, hardness: this.state.hardness };
       const pressure = e.pressure > 0 ? e.pressure : 1;
-      // the GPU engine takes plain brush/eraser strokes with no selection;
-      // everything else runs the CPU engine as always
-      const gpu = !isMask && !selMask && gpuPaintEnabled()
-        ? GpuStrokeEngine.tryCreate(store, { opacity: params.opacity, eraser: params.eraser, color }, diameter, tip.hardness)
-        : null;
-      if (gpu) {
-        gpu.onTiles = (tiles) => this.gpuTilesLanded(tiles);
-        this.stroke = { stroke: null as unknown as Stroke, gpu, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
-        this.strokeIsMask = isMask;
-        this.smoothX = null;
-        this.smoothY = null;
-        this.snapPrev = null;
-        this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
-        gpu.lineTo(local.x, local.y, pressure);
-        return true;
-      }
     // 快速蒙版 (T14): brush/eraser paint INTO the mask store (red, doc
     // space) — the legacy Stroke engine, one branch of its own
     if (this.state.quickMask && (t === 'brush' || t === 'eraser') && this.qmStore) {
@@ -521,14 +496,14 @@ export class PaintTools {
     const ex2 = this.state.v2Extras as { mixer?: { enabled?: boolean }; grainEnabled?: boolean } | undefined;
     // what the stroke is painted under (format v27): the layer's lock, and the
     // selection in its record form. A selection too large to carry encodes to
-    // null (src/paint/stroke-context.ts): such a stroke is the TS brush's.
-    // Mask strokes ride the engine too (format v28) as an opaque gray plane
-    // painted under the lock — only mixer and canvas grain on a mask stay on
-    // the legacy density brush.
+    // null (src/paint/stroke-context.ts): such a stroke falls back to the TS
+    // density brush. Mask strokes ride the engine too (format v28) as an
+    // opaque gray plane painted under the lock — only mixer and canvas grain
+    // on a mask fall back to the density brush.
     const lockAlpha = isMask ? false : this.lockAlphaOn(layerId);
     const maskUnsupported = isMask && t === 'brush' && (ex2?.mixer?.enabled === true || ex2?.grainEnabled === true);
     const selection = selMask && !maskUnsupported ? encodeSelection(selMask, selW, store.height) : null;
-    const engineRoute = this.state.v2Brush && !maskUnsupported && (!selMask || selection !== null);
+    const engineRoute = !maskUnsupported && (!selMask || selection !== null);
     const mixerOn = engineRoute && !isMask && t === 'brush' && ex2?.mixer?.enabled === true;
     const grainOn = engineRoute && !isMask && t === 'brush' && ex2?.grainEnabled === true;
     if (mixerOn || grainOn) {
@@ -538,9 +513,8 @@ export class PaintTools {
         return true;
       }
     }
-    // the eraser rides the same engine when v2 is on (brush.erase on pixels;
-    // a black brush on a mask): its strokes get a data form too — a correction
-    // is erasures as often as it is lines
+    // brush and eraser both run through the paint engine (brush.erase on
+    // pixels; a black brush on a mask)
     if (engineRoute && (t === 'brush' || t === 'eraser')) {
         const v2 = V2StrokeEngine.tryCreate(store, {
           size: Math.max(0.5, this.state.size / Math.max(local.scale, 1e-6)),
@@ -577,7 +551,7 @@ export class PaintTools {
         });
         if (v2) {
           v2.onTiles = (tiles) => this.v2TilesLanded(tiles);
-          this.stroke = { stroke: null as unknown as Stroke, gpu: null, v2, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
+          this.stroke = { stroke: null as unknown as Stroke, v2, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
           this.strokeIsMask = isMask;
           this.smoothX = null;
           this.smoothY = null;
@@ -587,10 +561,10 @@ export class PaintTools {
           return true;
         }
         // engine not loaded yet (or failed) — the legacy TS brush paints
-        // this stroke; the next one goes v2 once the boot load resolves
+        // this stroke; the next one goes through the engine once boot resolves
       }
       const stroke = new Stroke(store, params, tip);
-      this.stroke = { stroke, gpu: null, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
+      this.stroke = { stroke, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
       this.strokeIsMask = isMask;
       this.smoothX = null;
       this.smoothY = null;
@@ -772,13 +746,6 @@ export class PaintTools {
           }
           const pressure = ev.pressure > 0 ? ev.pressure : 1;
           this.stroke.points.push({ x: lx, y: ly, p: pressure });
-          if (this.stroke.gpu) {
-            this.stroke.gpu.lineTo(lx, ly, pressure);
-            // the GPU engine died on this segment (device loss, degenerate
-            // dispatch) — continue the stroke on the CPU, replaying so far
-            if (this.stroke.gpu.broken) this.cpuReplay(this.stroke);
-            continue;
-          }
           if (this.stroke.v2) {
             this.stroke.v2.lineTo(lx, ly, pressure);
             continue;
@@ -1047,7 +1014,7 @@ export class PaintTools {
   }
 
   private applyStale(keys: string[]): void {
-    if (!this.stroke || this.stroke.gpu) return;
+    if (!this.stroke) return;
     const sub = this.stroke.stroke.lastSegmentBounds ?? undefined;
     for (const key of keys) {
       const [tx, ty] = key.split(',').map(Number);
@@ -1057,35 +1024,11 @@ export class PaintTools {
     this.doc.strokeTilesUpdated(this.stroke.layerId, keys, this.stroke.display, this.strokeIsMask ? 'mask' : 'pixels');
   }
 
-  /** GPU readbacks landing: the display tiles arrive a beat after the
-   *  pointer update that rendered them. */
-  private gpuTilesLanded(tiles: Array<{ key: string; tile: Uint8ClampedArray }>): void {
-    if (!this.stroke?.gpu) return;
-    for (const { key, tile } of tiles) this.stroke.display.set(key, tile);
-    this.doc.strokeTilesUpdated(this.stroke.layerId, tiles.map((t2) => t2.key), this.stroke.display, 'pixels');
-  }
-
   /** v2 wasm strokes land through the same strokeTilesUpdated path. */
   private v2TilesLanded(tiles: Array<{ key: string; tile: Uint8ClampedArray }>): void {
     if (!this.stroke?.v2) return;
     for (const { key, tile } of tiles) this.stroke.display.set(key, tile);
     this.doc.strokeTilesUpdated(this.stroke.layerId, tiles.map((t2) => t2.key), this.stroke.display, this.strokeIsMask ? 'mask' : 'pixels');
-  }
-
-  /** Rebuilds a live stroke record on the CPU engine, replaying every recorded
-   *  point — the recovery path when the GPU engine breaks mid-stroke: the
-   *  artist's stroke must land, not vanish. */
-  private cpuReplay(rec: ActiveStroke): void {
-    if (!rec.gpu) return;
-    rec.gpu.onTiles = null;
-    const gpu = rec.gpu;
-    rec.gpu = null;
-    rec.stroke = new Stroke(rec.store, rec.params, rec.tip);
-    const saved = this.stroke;
-    this.stroke = rec;
-    for (const q of rec.points) this.applyStale(rec.stroke.lineTo(q.x, q.y, q.p));
-    this.stroke = saved;
-    gpu.destroy();
   }
 
   /** A committed stroke's replay record (v13 strokes-as-data) + the crash
@@ -1109,11 +1052,10 @@ export class PaintTools {
     return seq;
   }
 
-  /** The record of a stroke of the shared density brush — the default brush
-   *  and the eraser, whichever engine rendered it: the points as they were
+  /** The record of a fallback density-brush stroke: the points as they were
    *  fed (what the CPU replay runs from), the tip, the colour, and what makes
    *  it exact again. */
-  private densityRecord(active: ActiveStroke, rendered: 'cpu' | 'gpu', isMask: boolean): DensityStroke {
+  private densityRecord(active: ActiveStroke, isMask: boolean): DensityStroke {
     return {
       kind: 'density', tool: active.params.eraser ? 'eraser' : 'brush',
       points: active.points.map((q) => ({ x: q.x, y: q.y, pressure: q.p })),
@@ -1121,7 +1063,7 @@ export class PaintTools {
       color: [active.params.color[0], active.params.color[1], active.params.color[2]],
       target: isMask ? 'mask' : 'pixels', space: active.local ? 'layer' : 'doc',
       selection: active.params.selection !== null, lockAlpha: this.lockAlphaOn(active.layerId),
-      rendered, replay: rendered === 'gpu' ? 'approx' : 'exact',
+      rendered: 'cpu', replay: 'exact',
     };
   }
 
@@ -1130,11 +1072,8 @@ export class PaintTools {
     const active = this.stroke;
     const wasMask = this.strokeIsMask;
     this.stroke = null;
-    // the density brush committed this stroke (the GPU route rendered it, or
-    // the CPU did): its history entry carries the record, so undo and redo
-    // flip them together
-    const densityEntry = (tiles: { before: Map<string, Uint8ClampedArray>; after: Map<string, Uint8ClampedArray>; keys: string[] }, mask: boolean, rendered: 'cpu' | 'gpu'): void => {
-      this.doc.pushPaintHistory(active.layerId, label, tiles.before, tiles.after, tiles.keys, mask, [this.registerStrokeRecord(active.layerId, this.densityRecord(active, rendered, mask))]);
+    const densityEntry = (tiles: { before: Map<string, Uint8ClampedArray>; after: Map<string, Uint8ClampedArray>; keys: string[] }, mask: boolean): void => {
+      this.doc.pushPaintHistory(active.layerId, label, tiles.before, tiles.after, tiles.keys, mask, [this.registerStrokeRecord(active.layerId, this.densityRecord(active, mask))]);
     };
     if (active.v2) {
       const v2 = active.v2;
@@ -1168,43 +1107,12 @@ export class PaintTools {
       this.doc.pushPaintHistory(active.layerId, label, before, after, keys, wasMask, strokeSeq === undefined ? undefined : [strokeSeq]);
       return;
     }
-    if (active.gpu) {
-      const gpu = active.gpu;
-      gpu.onTiles = null;
-      void gpu.settle().then(() => {
-        const { before, after, keys } = gpu.commit();
-        this.doc.endStrokeVisual(active.layerId, 'pixels');
-        // the GPU route: the same record, named approximate (f32 where the CPU is f64)
-        if (keys.length > 0) {
-          densityEntry({ before, after, keys }, false, 'gpu');
-          return;
-        }
-        if (gpu.broken && active.points.length > 0) {
-          // the engine died before landing anything — replay on the CPU
-          this.cpuReplay(active);
-          const c = active.stroke.commit();
-          if (c.keys.length === 0) return;
-          this.gateStrokeTiles(active.layerId, c.before, c.after);
-          densityEntry(c, false, 'cpu');
-        }
-      }).catch(() => {
-        this.doc.endStrokeVisual(active.layerId, 'pixels');
-        if (active.points.length > 0) {
-          this.cpuReplay(active);
-          const c = active.stroke.commit();
-          if (c.keys.length === 0) return;
-          this.gateStrokeTiles(active.layerId, c.before, c.after);
-          densityEntry(c, false, 'cpu');
-        }
-      });
-      return;
-    }
     const { before, after, keys } = active.stroke.commit();
     this.doc.endStrokeVisual(active.layerId, wasMask ? 'mask' : 'pixels');
     if (keys.length === 0) return;
     this.gateStrokeTiles(active.layerId, before, after);
     if (!wasMask) this.pushRecent();
-    densityEntry({ before, after, keys }, wasMask, 'cpu');
+    densityEntry({ before, after, keys }, wasMask);
   }
 
   /** Last eyedropper sample — the overlay draws a color ring here (PS habit). */
@@ -1949,8 +1857,7 @@ export class PaintTools {
       this.doc.recompose();
     }
     if (this.stroke) {
-      if (this.stroke.gpu) this.stroke.gpu.destroy();
-      else this.stroke.stroke.cancel();
+      if (!this.stroke.v2) this.stroke.stroke.cancel();
       const wasMask = this.strokeIsMask;
       this.stroke = null;
       this.doc.endStrokeVisual(this.doc.activeLayerId ?? '', wasMask ? 'mask' : 'pixels');
@@ -1979,7 +1886,7 @@ export class PaintTools {
     const gray: [number, number, number] = [luma, luma, luma];
     const stroke = new Stroke(store, { opacity: 1, eraser: false, color: gray, selection: null }, { diameter, hardness: 0.8 });
     const display = new Map<string, Uint8ClampedArray>();
-    this.stroke = { stroke, gpu: null, layerId, store, display, local: false, scale: 1, points: [], tip: { diameter, hardness: 0.8 }, params: { opacity: 1, eraser: false, color: gray, selection: null, selectionWidth: 0 } };
+    this.stroke = { stroke, layerId, store, display, local: false, scale: 1, points: [], tip: { diameter, hardness: 0.8 }, params: { opacity: 1, eraser: false, color: gray, selection: null, selectionWidth: 0 } };
     this.strokeIsMask = true;
     let last: string[] = [];
     pts.forEach(([x, y], i) => {

@@ -64,7 +64,7 @@ function white(len = W * H * 4): Uint8ClampedArray {
 type Rec = SessionStrokeRecord;
 
 /** `sel`: the document-space selection (a `size`×`size` plane, 0..255) the strokes paint inside; `size`: the store's side (64 unless a test needs a plane of its own) */
-function harness(v2Brush = true, opts: { sel?: Uint8Array; size?: number } = {}): { paint: PaintTools; state: Record<string, unknown>; store: RasterStore; maskStore: RasterStore; layers: Array<{ id: string; lockAlpha?: boolean }>; history: string[]; entries: Array<{ label: string; mask: boolean; seqs?: number[] }>; doc: { onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void } } {
+function harness(opts: { sel?: Uint8Array; size?: number } = {}): { paint: PaintTools; state: Record<string, unknown>; store: RasterStore; maskStore: RasterStore; layers: Array<{ id: string; lockAlpha?: boolean }>; history: string[]; entries: Array<{ label: string; mask: boolean; seqs?: number[] }>; doc: { onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void } } {
   const S = opts.size ?? W;
   const store = new RasterStore(S, S);
   store.loadFrom(white(S * S * 4), S);
@@ -94,7 +94,7 @@ function harness(v2Brush = true, opts: { sel?: Uint8Array; size?: number } = {})
   };
   const state: Record<string, unknown> = {
     fg: [0, 0, 0], bg: [255, 255, 255], size: 16, hardness: 0.8, opacity: 1, flow: 1,
-    pressureSize: false, v2Brush, v2Extras: {},
+    pressureSize: false, v2Extras: {},
     strokeRecords: [] as Rec[],
     recentColors: [], smoothing: 0, smoothingMode: 'off', symmetryMode: 'off', perspectiveSnap: false, quickMask: false,
   };
@@ -235,7 +235,7 @@ await test('the eraser under lock-alpha leaves the alpha where it was (the refer
 
 await test('a stroke inside a selection is the engine\'s record, clipped by it, and carries the selection in its record form', () => {
   const sel = rectSel(W, 24, 40);
-  const h = harness(true, { sel });
+  const h = harness({ sel });
   h.store.loadFrom(new Uint8ClampedArray(W * H * 4), W);
   h.paint.setTool('brush');
   stroke(h, 10);
@@ -251,7 +251,7 @@ await test('a stroke inside a selection is the engine\'s record, clipped by it, 
 });
 
 await test('the mixer and the grain ride the engine under a lock and inside a selection too, and honour them', () => {
-  const h = harness(true, { sel: rectSel(W, 24, 40) });
+  const h = harness({ sel: rectSel(W, 24, 40) });
   h.store.loadFrom(whiteWithBand(), W);
   h.layers[0].lockAlpha = true;
   h.paint.setTool('brush');
@@ -268,7 +268,7 @@ await test('the mixer and the grain ride the engine under a lock and inside a se
 });
 
 await test('the records that carry a context — lock, selection, both, eraser, mixer, grain — replay to the store byte for byte', () => {
-  const h = harness(true, { sel: softSel(W, 24, 40) });
+  const h = harness({ sel: softSel(W, 24, 40) });
   const base = whiteWithBand();
   h.store.loadFrom(base.slice(), W);
   h.layers[0].lockAlpha = true;
@@ -310,7 +310,7 @@ await test('a selection too large to carry is the density brush\'s, and its reco
   const sel = new Uint8Array(S * S);
   for (let i = 0; i < sel.length; i++) sel[i] = ((i * 1103515245 + 12345) >>> 0) % 100 < 50 ? 255 : 0;
   assert(encodeSelection(sel, S, S) === null, 'the fixture: this selection is over the cap');
-  const h = harness(true, { sel, size: S });
+  const h = harness({ sel, size: S });
   h.paint.setTool('brush');
   stroke(h, 10);
   const rec = records(h)[0];
@@ -320,7 +320,7 @@ await test('a selection too large to carry is the density brush\'s, and its reco
 await test('with the engine not loaded, a locked stroke and a selected one land through the density brush, and their records say so', () => {
   injectV2Engine(null);
   try {
-    const h = harness(true, { sel: rectSel(W, 24, 40) });
+    const h = harness({ sel: rectSel(W, 24, 40) });
     h.layers[0].lockAlpha = true;
     h.paint.setTool('brush');
     stroke(h, 10);
@@ -335,7 +335,7 @@ await test('with the engine not loaded, a locked stroke and a selected one land 
 await test('with v2 on and the engine not loaded, the stroke lands through the density brush and its record says so', () => {
   injectV2Engine(null);
   try {
-    const h = harness(true);
+    const h = harness();
     h.paint.setTool('brush');
     stroke(h, 10);
     const rec = records(h)[0];
@@ -363,29 +363,34 @@ const same = (a: Uint8ClampedArray, b: Uint8ClampedArray, what: string): void =>
   assert(diff === 0, `${diff} bytes differ: ${what}`);
 };
 
-await test('the default brush and the eraser each leave one density record — the points as fed — and the records replay to the store byte for byte', () => {
-  const h = harness(false);
-  h.paint.setTool('brush');
-  stroke(h, 10);
-  h.paint.setTool('eraser');
-  stroke(h, 10, 0.9);
-  const recs = records(h);
-  assert(recs.length === 2, `two records, got ${recs.length}`);
-  const [brush, eraser] = recs as Array<Extract<Rec, { kind: 'density' }>>;
-  assert(brush?.kind === 'density' && brush.tool === 'brush' && brush.rendered === 'cpu' && brush.replay === 'exact' && brush.target === 'pixels' && brush.space === 'layer' && brush.selection === false && brush.lockAlpha === false, `the brush's record, got ${JSON.stringify(brush)}`);
-  assert(brush.size === 16 && brush.hardness === 0.8 && brush.opacity === 1 && brush.color.join() === '0,0,0' && brush.points.length === 13 && brush.points[0].x === 8 && brush.points[0].pressure === 0.6, `what it was fed, got ${JSON.stringify(brush)}`);
-  assert(eraser?.kind === 'density' && eraser.tool === 'eraser' && eraser.points.length === 13, `the eraser's record, got ${JSON.stringify(eraser)}`);
-  // over the same base, through the shared density brush: the same bytes
-  const store = new RasterStore(W, H);
-  store.loadFrom(white(), W);
-  for (const r of [brush, eraser]) replayDensity(store, r).commit();
-  same(exportOf(store), exportOf(h.store), 'the store the default brush painted, and the replay of its records');
-  assert(h.history.join() === '笔刷,橡皮', `one history entry each, got ${h.history}`);
-  assert(h.entries.every((e) => e.seqs?.length === 1), 'each history entry carries its record');
+await test('when the engine is absent, fallback brush and eraser strokes each leave one density record — the points as fed — and replay byte for byte', () => {
+  injectV2Engine(null);
+  try {
+    const h = harness();
+    h.paint.setTool('brush');
+    stroke(h, 10);
+    h.paint.setTool('eraser');
+    stroke(h, 10, 0.9);
+    const recs = records(h);
+    assert(recs.length === 2, `two records, got ${recs.length}`);
+    const [brush, eraser] = recs as Array<Extract<Rec, { kind: 'density' }>>;
+    assert(brush?.kind === 'density' && brush.tool === 'brush' && brush.rendered === 'cpu' && brush.replay === 'exact' && brush.target === 'pixels' && brush.space === 'layer' && brush.selection === false && brush.lockAlpha === false, `the brush's record, got ${JSON.stringify(brush)}`);
+    assert(brush.size === 16 && brush.hardness === 0.8 && brush.opacity === 1 && brush.color.join() === '0,0,0' && brush.points.length === 13 && brush.points[0].x === 8 && brush.points[0].pressure === 0.6, `what it was fed, got ${JSON.stringify(brush)}`);
+    assert(eraser?.kind === 'density' && eraser.tool === 'eraser' && eraser.points.length === 13, `the eraser's record, got ${JSON.stringify(eraser)}`);
+    // over the same base, through the shared density brush: the same bytes
+    const store = new RasterStore(W, H);
+    store.loadFrom(white(), W);
+    for (const r of [brush, eraser]) replayDensity(store, r).commit();
+    same(exportOf(store), exportOf(h.store), 'the store the fallback density brush painted, and the replay of its records');
+    assert(h.history.join() === '笔刷,橡皮', `one history entry each, got ${h.history}`);
+    assert(h.entries.every((e) => e.seqs?.length === 1), 'each history entry carries its record');
+  } finally {
+    injectV2Engine(engine);
+  }
 });
 
 await test('a blur drag leaves one conv record on its history entry', () => {
-  const h = harness(false);
+  const h = harness();
   h.paint.setTool('blur');
   stroke(h, 10);
   const blur = records(h)[0];
@@ -396,7 +401,7 @@ await test('a blur drag leaves one conv record on its history entry', () => {
 await test('dodge, burn and sponge drag like blur: a trail, one history entry, one record', () => {
   const labels = { dodge: '减淡', burn: '加深', sponge: '海绵' } as const;
   for (const tool of ['dodge', 'burn', 'sponge'] as const) {
-    const h = harness(false);
+    const h = harness();
     // dodge and burn move a mid-grey; the sponge moves saturation, which a grey has none of — a red base for it
     const base = tool === 'sponge' ? [200, 60, 60] : [128, 128, 128];
     const px = new Uint8ClampedArray(W * H * 4);
@@ -415,7 +420,7 @@ await test('dodge, burn and sponge drag like blur: a trail, one history entry, o
 });
 
 await test('undo flips a stroke\'s record with its history entry; redo brings it back', () => {
-  const h = harness(false);
+  const h = harness();
   // the editor marks records undone in doc.onStrokeFlip — the same wiring, in miniature
   h.doc.onStrokeFlip = (seqs, dir) => {
     for (const r of records(h)) if (seqs.includes(r.seq)) { if (dir === 'undo') r.undone = true; else delete r.undone; }
@@ -467,7 +472,7 @@ await test('a mask stroke (brush and eraser) rides the paint engine, paints opaq
 
 await test('a mask stroke inside a selection and a symmetric mask stroke ride the engine, and all mask records replay byte-for-byte on both wasm and native paint-strokes --mask', async () => {
   const sel = softSel(W, 20, 44);
-  const h = harness(true, { sel });
+  const h = harness({ sel });
   const base = white();
   h.maskStore.loadFrom(base.slice(), W);
   h.paint.paintTarget = 'mask';

@@ -21,7 +21,7 @@ import { loadSnapshots, restoreSnapshot, snapshotSection, takeSnapshot } from '.
 import { openHygieneDialog } from './hygiene.js';
 import { openRecipeDialog, type RecipeDeps } from './recipe.js';
 import { reopenable } from '../../src/recipe.js';
-import { initV2, symmetryAxes, setV2BrushEnabled, v2BrushEnabled } from './v2-brush.js';
+import { initV2, symmetryAxes } from './v2-brush.js';
 import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
 import { Selection } from './selection.js';
@@ -70,7 +70,6 @@ async function browserDeflate(u8: Uint8Array): Promise<Uint8Array> {
 import { openCameraRaw } from './camera-raw.js';
 import { openGeometryDialog, openCmykProofDialog, makeScrubbable } from './dialogs.js';
 import { showContextMenu, closeContextMenu, type MenuItem } from './context-menu.js';
-import { gpuPaintEnabled, setGpuPaintEnabled, warmGpu } from './gpu-stroke.js';
 import { detectUpright } from './upright.js';
 import { pngWithDpi } from '../../src/png-dpi.js';
 import { mlSubjectMask } from './ml-subject.js';
@@ -135,8 +134,6 @@ const paintState: PaintState = {
   quickMask: false,
   recentColors: [],
   importedPresets: [],
-  // v2 is the normal brush route; an explicit localStorage "0" opts out.
-  v2Brush: v2BrushEnabled(),
   flow: 0.5,
   pressureSize: false,
   v2Extras: {},
@@ -697,9 +694,9 @@ function setToolUI(tool: string): void {
     ($(id) as HTMLElement).hidden = !bucketShow;
   }
   ($('lbl-persp-snap') as HTMLElement).hidden = tool !== 'brush';
-  // v2 brush controls apply to both brush and eraser routes
+  // brush engine controls apply to both brush and eraser routes
   const v2Show = tool === 'brush' || tool === 'eraser';
-  for (const id of ['lbl-flow', 'lbl-pressure-size', 'lbl-v2-brush', 'opt-v2-settings'] as const) {
+  for (const id of ['lbl-flow', 'lbl-pressure-size', 'opt-v2-settings'] as const) {
     ($(id) as HTMLElement).hidden = !v2Show;
   }
   $('lbl-opacity-name').textContent = STRENGTH_TOOLS.has(tool) ? '强度' : '不透明度';
@@ -3897,13 +3894,11 @@ function openSettingsHub(): void {
   box.innerHTML = `<div class="dialog-head"><span>设置</span><span class="dialog-actions"><button data-act="ok">关闭</button></span></div>
     <div class="dialog-body">
       <label class="dlg-row"><span>快捷键</span><button data-act="keys">自定义…</button></label>
-      <label class="dlg-row"><span>性能</span><button data-act="perf">GPU 笔画加速等…</button></label>
       <label class="dlg-row"><span>命令面板</span><button data-act="pal">打开 (Ctrl+Shift+P)</button></label>
     </div>`;
   wrap.append(box);
   document.body.append(wrap);
   box.querySelector('[data-act="keys"]')!.addEventListener('click', () => { wrap.remove(); openKeymapDialog(); });
-  box.querySelector('[data-act="perf"]')!.addEventListener('click', () => { wrap.remove(); openPerformanceDialog(); });
   box.querySelector('[data-act="pal"]')!.addEventListener('click', () => { wrap.remove(); palette.open(); });
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => wrap.remove());
 }
@@ -5160,7 +5155,6 @@ function buildMenuBar(): void {
     { title: '设置', items: [
       ['历史记录…', () => openHistoryDialog(), undefined, hasDoc],
       ['快捷键…', () => openKeymapDialog(), 'settings'],
-      ['性能（GPU 加速）…', () => openPerformanceDialog(), undefined],
       ['命令面板', () => palette.open(), 'palette'],
     ] },
     { title: '帮助', items: [
@@ -5344,15 +5338,6 @@ function wireV2BrushOptions(): void {
   const ps = document.getElementById('opt-pressure-size') as HTMLInputElement | null;
   if (ps) {
     ps.addEventListener('change', () => { paintState.pressureSize = ps.checked; });
-  }
-  const v2 = document.getElementById('opt-v2-brush') as HTMLInputElement | null;
-  if (v2) {
-    v2.checked = v2BrushEnabled();
-    paintState.v2Brush = v2.checked;
-    v2.addEventListener('change', () => {
-      paintState.v2Brush = v2.checked;
-      setV2BrushEnabled(v2.checked);
-    });
   }
   const settingsBtn = document.getElementById('opt-v2-settings');
   settingsBtn?.addEventListener('click', () => {
@@ -5707,38 +5692,6 @@ function exportConvRecords(): void {
   showToast(`已导出 ${records.length} 条柔化记录`);
 }
 
-/** 设置 › 性能: the opt-in GPU brush acceleration. Off by default — the
- *  CPU engine is the baseline everywhere; this only speeds live strokes on
- *  machines with a working WebGPU stack. */
-function openPerformanceDialog(): void {
-  const wrap = document.createElement('div');
-  wrap.className = 'dialog-wrap';
-  const box = document.createElement('div');
-  box.className = 'dialog';
-  box.innerHTML = `<div class="dialog-head"><span>性能</span><span class="dialog-actions"><button data-act="ok">关闭</button></span></div>
-    <div class="dialog-body">
-      <label class="dlg-row"><span>GPU 笔画加速</span><input type="checkbox" id="perf-gpu"></label>
-      <p class="hint">实验性。开启后画笔/橡皮的实时笔画经 WebGPU 计算（默认关闭；无 GPU 或驱动异常时自动回退 CPU，笔画不受影响）。软边透明度与 CPU 路径可能有 ±1/255 的差异。</p>
-    </div>`;
-  wrap.append(box);
-  document.body.append(wrap);
-  const input = box.querySelector('#perf-gpu') as HTMLInputElement;
-  input.checked = gpuPaintEnabled();
-  input.addEventListener('change', () => {
-    setGpuPaintEnabled(input.checked);
-    if (input.checked) {
-      void warmGpu().then((g) => {
-        if (!g) {
-          input.checked = false;
-          setGpuPaintEnabled(false);
-          (box.querySelector('.hint') as HTMLElement).textContent = '未检测到可用的 WebGPU——保持 CPU 路径。';
-        }
-      });
-    }
-  });
-  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => wrap.remove());
-}
-
 function paletteCommands(): PaletteCommand[] {
   const actions = wireActionsCache!;
   return [
@@ -5823,7 +5776,6 @@ function paletteCommands(): PaletteCommand[] {
     { label: '审阅标记', run: () => openMarksPanel(reviewDeps()) },
     { label: '添加审阅标记', run: () => { armMark(); showToast('在画布上拖出一个区域，松手后写一句话（Esc 取消）', 4000); } },
     { label: '快捷键设置…', run: () => openKeymapDialog() },
-    { label: '性能设置…', run: () => openPerformanceDialog() },
     { label: '主体选择', run: actions.subjectSelect },
     { label: '移除主体（内容感知填充）', run: () => {
       // pixel ops need a paintable target — fall back to the topmost image
@@ -6164,9 +6116,6 @@ async function boot(): Promise<void> {
   wireDropImport();
 
   // Camera Raw measured tables (Photoshop-exact slider colors): fetch +
-  // warm the GPU engine at startup when the user opted in (设置 › 性能)
-  if (gpuPaintEnabled()) void warmGpu();
-
   // gunzip + reconstruct once at startup; a document already using them
   // recomposes when the tables land
   void (async () => {
