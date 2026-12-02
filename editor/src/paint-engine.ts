@@ -199,6 +199,7 @@ function wrap(e: WasmExports): PaintEngine {
           if (dead) return;
           dead = true;
           e.wasm_renderer_free(handle);
+          e.wasm_free(ptr, len);
         },
         get bytes(): Uint8Array {
           if (dead) throw new Error('live stroke: freed');

@@ -5232,3 +5232,23 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 **在运行中的编辑器里量到的**（`localhost:1421`，1280×720，`demo/sunset.compo`，特意在 `localStorage` 预置旧键 `compo-v2-brush=0` 与 `compo-gpu-paint=1`）：DOM 中无 `#opt-v2-brush`，设置菜单无 GPU 项，选项栏单行高 30px、最右 1106px（比 3.12 再省 85px），画笔拖动直接落 `engine` 记录。
 
 **在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，703 项 0 失败（3.16 为 704，减去已移除的 `v2-translate` 开关测试 1 项）。`manual:check`（111 中、111 英、113 skills）与 `manual:ui` 过。未改 Rust 源码；`gui/` 未重建。
+
+## 2026-12-02——消除 wasm 实时合成整图拷贝、修复 LiveStroke 内存泄漏并开启 wasm SIMD128
+
+**为什么动。** 在评估是否需要为绘画引擎重写一套 WebGPU 后端前，对 `compo_paint_wasm.wasm` 做了实测剖析：大图交互帧耗时的 90% 以上并不是笔刷光栅化，而是每次指针移动触发的整图拷贝（`composite_incremental` 克隆整张 `pre`、`wasm_renderer_composite` 克隆整张 `target` 与选区，再整图回拷宿主 `buf`，4000×3000 画布每移动一次搬运 144–192 MB），同时 `LiveStroke.free()` 漏放了 wasm 线性内存里的画布缓冲。
+
+**落了什么。**
+- **零拷贝增量实时合成**（`engine-rs/src/paint/render.rs`、`engine-rs/src/wasm_lib.rs`）：`StrokeRenderer::composite_incremental` 改用 `self.pre.take()` 再放回，不再克隆整张 `pre`；`RendererSlot` 持久化 `target: Option<Surface>` 并在 `wasm_renderer_adopt` 初始化一次；`wasm_renderer_composite` 拆分借用 `&mut renderer`/`&mut target`/`&ctx`（不再克隆整图与选区），只把脏矩形 `dmg` 逐行回拷到宿主 `buf`，wasm ABI 保持版本 2 不变。
+- **修复 `LiveStroke` 内存泄漏**（`editor/src/paint-engine.ts`、`editor/src/v2-brush.ts`、`editor/src/tools2d.ts`）：`LiveStroke.free()` 补上 `wasm_free(ptr, len)`；`V2StrokeEngine` 增加幂等 `free()` 同时释放主笔画与对称镜像；`tools2d.ts` 在 `finishStroke` 读完提交瓦片后（含空键早退）与取消笔画时调用 `v2.free()`。
+- **开启 wasm SIMD128**（新建 `.cargo/config.toml`）：对 `wasm32-unknown-unknown` 启用 `-C target-feature=+simd128`。
+- **新增回归测试**（`test/paint-engine.test.ts`，8→10）：增量多步实时合成在选区 + 锁定透明像素下与一次式 `session.stroke` 逐字节一致；连续 25 笔 1024×1024 实时笔画反复创建释放不泄漏线性内存。
+
+**主树实测前后对比（Node + 重建后的 `compo_paint_wasm.wasm`）。**
+- 4000×3000、size 40、spacing 0.02：15.36 ms（65 fps，`finish` 14.6 ms）→ **0.38 ms（2646 fps，`finish` 0.0 ms）**（约 40 倍）。
+- 4000×3000、size 250、spacing 0.15：16.29 ms（61 fps）→ **1.11 ms（898 fps）**（约 14.7 倍）。
+- 4000×3000、size 500、spacing 0.15：15.77 ms（63 fps）→ **1.93 ms（519 fps）**（约 8.2 倍）。
+- 1920×1080、size 800、hard 0.0、spacing 0.02 `push`：15.95 ms → **9.69 ms**（SIMD128 降 39%）；size 800、hard 0.0、spacing 0.15 总耗时 **7.87 ms**（>120 fps）。
+
+**分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/unit-b/unit-b.patch`（7 个文件含新建 `.cargo/config.toml`，+104/−15），在一次性工作树试跑并测完前后基准；`executor` 子代理（GLM-5.3-Flash）12 次工具调用、约 7.1 分钟完成，零偏差。
+
+**在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，705 项 0 失败（下掉旧 GPU 笔刷后为 703，加上 `paint-engine` 新增 2 项回归测试）。Rust 对拍闸门：ops PASS，refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 78/0；`cargo test` 123 加 172 加 0。在运行中的浏览器编辑器实测（`localhost:1421`，`demo/sunset.compo`）：新版 SIMD128 wasm 正常加载并落笔，控制台零 JS/wasm 报错。

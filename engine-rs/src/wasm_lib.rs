@@ -181,6 +181,10 @@ struct RendererSlot {
     w: i32,
     h: i32,
     ctx: paint::stroke_context::StrokeContext,
+    /// Persistent accumulating output surface seeded once in `wasm_renderer_adopt`
+    /// so every `wasm_renderer_composite` updates only dirty tiles in place and
+    /// copies only the damaged rect back to the host buffer (no full-canvas clone).
+    target: Option<Surface>,
 }
 
 static RENDERERS: StdOnceLock<StdMutex<std::collections::HashMap<i64, RendererSlot>>> = StdOnceLock::new();
@@ -202,7 +206,7 @@ pub extern "C" fn wasm_renderer_new(brush_json: i32, brush_len: i32, w: i32, h: 
     };
     let renderer = paint::StrokeRenderer::new(&brush, if color_channels > 0 { Some(color_channels as usize) } else { None }, 1.0);
     let id = RENDERER_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    renderers().insert(id, RendererSlot { renderer, w, h, ctx: paint::stroke_context::StrokeContext::default() });
+    renderers().insert(id, RendererSlot { renderer, w, h, ctx: paint::stroke_context::StrokeContext::default(), target: None });
     id
 }
 
@@ -235,8 +239,11 @@ pub extern "C" fn wasm_renderer_finish(handle: i64) -> i32 {
 pub extern "C" fn wasm_renderer_adopt(handle: i64, buf: i32) -> i32 {
     let mut slots = renderers();
     let Some(slot) = slots.get_mut(&handle) else { return 0 };
-    let px = unsafe { std::slice::from_raw_parts(buf as *const u8, (slot_w(&slot) as usize) * (slot_h(&slot) as usize) * 4) };
-    slot.renderer.adopt_pre(&Surface { w: slot_w(&slot), h: slot_h(&slot), buf: px.to_vec() });
+    let (w, h) = (slot.w, slot.h);
+    let px = unsafe { std::slice::from_raw_parts(buf as *const u8, (w as usize) * (h as usize) * 4) };
+    let surf = Surface { w, h, buf: px.to_vec() };
+    slot.renderer.adopt_pre(&surf);
+    slot.target = Some(surf);
     1
 }
 
@@ -259,9 +266,6 @@ pub extern "C" fn wasm_renderer_context(handle: i64, sel: i32, lock_alpha: i32) 
     1
 }
 
-fn slot_w(slot: &RendererSlot) -> i32 { slot.w }
-fn slot_h(slot: &RendererSlot) -> i32 { slot.h }
-
 /// Composite the changed tiles of the stroke into `buf` (straight RGBA8
 /// w·h·4), under the renderer's context. Returns the damaged rect packed like
 /// wasm_stroke_safe's, or -1.
@@ -269,12 +273,22 @@ fn slot_h(slot: &RendererSlot) -> i32 { slot.h }
 pub extern "C" fn wasm_renderer_composite(handle: i64, buf: i32) -> i64 {
     let mut slots = renderers();
     let Some(slot) = slots.get_mut(&handle) else { return -1 };
-    let px = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, (slot.w as usize) * (slot.h as usize) * 4) };
-    let mut surf = Surface { w: slot.w, h: slot.h, buf: px.to_vec() };
-    // the context is taken out before the renderer is borrowed
-    let ctx = slot.ctx.clone();
-    let dmg = slot.renderer.composite_incremental(&mut surf, ctx.selection.as_ref(), ctx.lock_alpha);
-    px.copy_from_slice(&surf.buf);
+    let RendererSlot { renderer, w, h, ctx, target } = slot;
+    let Some(surf) = target.as_mut() else { return -1 };
+    let dmg = renderer.composite_incremental(surf, ctx.selection.as_ref(), ctx.lock_alpha);
+    let x0 = dmg.x0.clamp(0, *w) as usize;
+    let y0 = dmg.y0.clamp(0, *h) as usize;
+    let x1 = dmg.x1.clamp(0, *w) as usize;
+    let y1 = dmg.y1.clamp(0, *h) as usize;
+    if x1 > x0 && y1 > y0 {
+        let stride = (*w as usize) * 4;
+        let row_bytes = (x1 - x0) * 4;
+        let px = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, (*h as usize) * stride) };
+        for y in y0..y1 {
+            let off = y * stride + x0 * 4;
+            px[off..off + row_bytes].copy_from_slice(&surf.buf[off..off + row_bytes]);
+        }
+    }
     ((dmg.x0.max(0) as i64) << 48) | ((dmg.y0.max(0) as i64) << 32) | ((dmg.x1.max(0) as i64) << 16) | (dmg.y1.max(0) as i64)
 }
 

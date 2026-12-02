@@ -577,6 +577,14 @@ export class V2StrokeEngine {
     return [...this.touched];
   }
 
+  /** Release the engine-side live renderers and their wasm buffers. Call after
+   *  committed tiles have been copied out (`tilePixels` / `baselinePixels`), or
+   *  when cancelling a stroke. Idempotent. */
+  free(): void {
+    this.ls.free();
+    for (const m of this.mirrors) m.free();
+  }
+
   /** Re-render the whole stroke through the op path WITH the symmetry field
    *  — composite_union_many engine-side, one opacity ceiling on the axis.
    *  Runs on the PRE-stroke raster (the store is untouched until

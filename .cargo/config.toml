@@ -1,0 +1,5 @@
+# Enable WebAssembly SIMD128 for the editor's paint engine wasm shell
+# (supported by Chromium/WebView2/Node since 2021; verified byte-identical to
+# native compo-rs across paint-engine and stroke-records suites).
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

@@ -1081,6 +1081,7 @@ export class PaintTools {
       const keys = v2.finish();
       const target = wasMask ? 'mask' : 'pixels';
       if (keys.length === 0) {
+        v2.free();
         this.doc.endStrokeVisual(active.layerId, target);
         return;
       }
@@ -1102,6 +1103,7 @@ export class PaintTools {
         active.store.tiles.set(key, tile.slice());
         targetLayer?.dirtyTiles.add(key);
       }
+      v2.free();
       this.doc.endStrokeVisual(active.layerId, target);
       if (!wasMask) this.pushRecent();
       this.doc.pushPaintHistory(active.layerId, label, before, after, keys, wasMask, strokeSeq === undefined ? undefined : [strokeSeq]);
@@ -1857,7 +1859,8 @@ export class PaintTools {
       this.doc.recompose();
     }
     if (this.stroke) {
-      if (!this.stroke.v2) this.stroke.stroke.cancel();
+      if (this.stroke.v2) this.stroke.v2.free();
+      else this.stroke.stroke.cancel();
       const wasMask = this.strokeIsMask;
       this.stroke = null;
       this.doc.endStrokeVisual(this.doc.activeLayerId ?? '', wasMask ? 'mask' : 'pixels');

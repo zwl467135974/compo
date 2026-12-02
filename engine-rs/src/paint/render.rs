@@ -1850,8 +1850,11 @@ impl StrokeRenderer {
     /// land; the pre-stroke snapshot stays fixed. Returns the damaged
     /// rectangle (empty when `adopt_pre` hasn't run yet).
     pub fn composite_incremental(&mut self, target: &mut Surface, selection: Option<&GraySelection>, lock_transparency: bool) -> Rect {
-        let Some(pre) = self.pre.clone() else { return Rect::EMPTY };
-        self.composite(&pre, target, selection, lock_transparency, false)
+        // take & restore `pre` instead of cloning the full-canvas buffer on every move
+        let Some(pre) = self.pre.take() else { return Rect::EMPTY };
+        let dmg = self.composite(&pre, target, selection, lock_transparency, false);
+        self.pre = Some(pre);
+        dmg
     }
 }
 

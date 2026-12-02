@@ -7828,3 +7828,60 @@ options bar fits on one 30-px row ending at 1106 px (85 px narrower than
 703 passed, 0 failed (704 at 3.16 minus the 1 removed toggle test
 in `v2-translate`). `manual:check` (111 zh-CN, 111 en, 113 skill files) and
 `manual:ui` ok. No Rust source changed; `gui/` was not rebuilt.
+
+## 2026-12-02 — zero-copy wasm live composite, LiveStroke memory-leak fix, and wasm SIMD128
+
+**Why.** Before deciding whether to write a new WebGPU backend for the v2
+paint engine, benchmarking `compo_paint_wasm.wasm` showed that over 90% of
+large-canvas interactive frame time was not brush rasterization — it was
+per-move full-canvas copies (`pre.clone()` in `composite_incremental`,
+`target.clone()` and `selection.clone()` in `wasm_renderer_composite`, plus
+full-buffer copy-back to host `buf`, moving 144–192 MB per pointer move on a
+4000×3000 canvas), alongside an unfreed wasm canvas buffer on every
+`LiveStroke`.
+
+**What landed.**
+- **Zero-copy incremental live composite** (`engine-rs/src/paint/render.rs`,
+  `engine-rs/src/wasm_lib.rs`): `StrokeRenderer::composite_incremental` takes
+  and restores `self.pre` instead of cloning the full pre-stroke buffer;
+  `RendererSlot` holds a persistent `target: Option<Surface>` initialized once
+  in `wasm_renderer_adopt`; `wasm_renderer_composite` split-borrows
+  `&mut renderer`, `&mut target`, and `&ctx` (no target or selection clone)
+  and copies only the damaged rectangle `dmg` row-by-row back to the host
+  `buf`, keeping the wasm ABI at version 2.
+- **`LiveStroke` memory-leak fix** (`editor/src/paint-engine.ts`,
+  `editor/src/v2-brush.ts`, `editor/src/tools2d.ts`): `LiveStroke.free()` now
+  calls `wasm_free(ptr, len)`; `V2StrokeEngine` exposes an idempotent `free()`
+  freeing both the primary stroke and symmetry mirrors; `tools2d.ts` calls
+  `v2.free()` after reading commit tiles in `finishStroke` (including the
+  empty-key early return) and on stroke cancel.
+- **Wasm SIMD128** (`.cargo/config.toml`): enables
+  `-C target-feature=+simd128` for `wasm32-unknown-unknown`.
+- **Regression tests** (`test/paint-engine.test.ts`, 8 → 10): multi-step
+  incremental live composite matches one-shot `session.stroke` byte-for-byte
+  under both a selection and `lockAlpha`, and 25 consecutive 1024×1024 live
+  strokes create and free without growing wasm linear memory.
+
+**Measured before / after (Node + rebuilt `compo_paint_wasm.wasm`).**
+- 4000×3000, size 40, spacing 0.02: 15.36 ms (65 fps, `finish` 14.6 ms) →
+  **0.38 ms (2646 fps, `finish` 0.0 ms)** (~40× faster).
+- 4000×3000, size 250, spacing 0.15: 16.29 ms (61 fps) → **1.11 ms (898 fps)**
+  (~14.7× faster).
+- 4000×3000, size 500, spacing 0.15: 15.77 ms (63 fps) → **1.93 ms (519 fps)**
+  (~8.2× faster).
+- 1920×1080, size 800, hard 0.0, spacing 0.02 `push`: 15.95 ms → **9.69 ms**
+  (−39% from SIMD128); size 800, hard 0.0, spacing 0.15 total: **7.87 ms**
+  (>120 fps).
+
+**Under the split.** Planned on GLM-5.4 as `scratch/unit-b/unit-b.patch` (7
+files incl. new `.cargo/config.toml`, +104/−15) and dry-run verified in a
+throwaway worktree; executed by the `executor` subagent (GLM-5.3-Flash) in
+12 tool uses (~7.1 min) with zero deviation.
+
+**Measured here.** Typecheck and the full test chain, as one command, once:
+705 passed, 0 failed (703 after dropping the legacy GPU brush + 2
+new tests in `paint-engine`). Rust parity gates: ops PASS, refine-mask 22/0,
+hygiene 20/0, field-strokes 121/0, validate 78/0; `cargo test` 123 + 172 + 0.
+Smoke-checked in the running browser editor (`localhost:1421`,
+`demo/sunset.compo`): rebuilt SIMD128 wasm loads cleanly and paints with zero
+JS/wasm errors.

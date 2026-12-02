@@ -169,6 +169,61 @@ await test('live stroke: push/composite/finish incrementally through the persist
   void d1;
 });
 
+await test('live stroke incremental multi-step composite is byte-identical to one-shot session under selection and lockAlpha', () => {
+  const brush = { size: 24, hardness: 0.6, opacity: 0.8, flow: 0.5, spacing: 0.05, color: [0.8, 0.2, 0.3, 1], seed: 11 };
+  const base = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    if (x >= 30 && x < 170) base.set([200, 180, 160, 255], i);
+  }
+  const sel = new Uint8Array(W * H);
+  for (let y = 20; y < 80; y++) for (let x = 40; x < 160; x++) sel[y * W + x] = 255;
+  const pts = Array.from({ length: 16 }, (_, i) => ({ x: 20 + i * 10, y: 50 + Math.sin(i * 0.5) * 15, pressure: 0.4 + 0.04 * i }));
+
+  const s = engine!.session(base.slice(), W, H);
+  s.stroke({ brush, points: pts, seed: 11 }, { selection: sel, lockAlpha: true });
+  const expected = s.bytes.slice();
+  s.free();
+
+  const ls = engine!.liveStroke(base.slice(), W, H, brush, 3);
+  ls.context(sel, true);
+  for (const p of pts) {
+    ls.push([p]);
+    ls.composite();
+  }
+  ls.finish();
+  const actual = ls.bytes.slice();
+  ls.free();
+
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) if (expected[i] !== actual[i]) diff++;
+  assert(diff === 0, `incremental live stroke matches one-shot session byte-for-byte (${diff} differing bytes)`);
+});
+
+await test('liveStroke.free() releases its wasm canvas buffer (repeated large strokes do not leak linear memory)', () => {
+  const S = 1024;
+  const buf = new Uint8Array(S * S * 4);
+  const brush = { size: 20, hardness: 1, spacing: 0.1, seed: 1 };
+  // warm up once to establish working-set high-water mark
+  const first = engine!.liveStroke(buf, S, S, brush, 3);
+  first.push([{ x: 100, y: 100, pressure: 1 }, { x: 200, y: 100, pressure: 1 }]);
+  first.finish();
+  const afterFirst = first.bytes.buffer.byteLength;
+  first.free();
+  // 25 strokes × 4 MB host buffer + 8 MB renderer buffers = 300 MB if leaked;
+  // with wasm_free + renderer drop, linear memory stays flat
+  let afterMany = afterFirst;
+  for (let i = 0; i < 25; i++) {
+    const ls = engine!.liveStroke(buf, S, S, brush, 3);
+    ls.push([{ x: 100, y: 100, pressure: 1 }, { x: 200, y: 100, pressure: 1 }]);
+    ls.finish();
+    afterMany = ls.bytes.buffer.byteLength;
+    ls.free();
+  }
+  const growthMB = (afterMany - afterFirst) / (1024 * 1024);
+  assert(growthMB < 24, `wasm memory did not grow linearly across 25 strokes (growth ${growthMB.toFixed(1)} MB)`);
+});
+
 rmSilent();
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
