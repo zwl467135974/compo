@@ -7646,3 +7646,39 @@ Measured in dry-run at 1024×720 and 800×600: `scrollWidth === clientWidth`
 `#options-bar` bottom (`114 px`). `manual:ui` ok. CSS + docs only: the TS and
 Rust trees are identical to `62cd478` (704 passed, 0 failed), so the full gate
 was not re-run. `gui/` was not rebuilt.
+
+## 2026-12-02 — the Rust mirror rasterizes the stroke library (3.13)
+
+**What was missing.** Through the TS engine `setStrokes` clears the layer PNG
+and replays every record in the list, and `addStrokes` replays the appended
+tail onto the existing PNG. Through the Rust mirror (`compo-rs apply` and the
+Rust MCP) both ops only stored the records in `manifest.json` and left the PNG
+untouched (measured 2026-12-01 on a 120×90 layer: TS 1847 B vs Rust untouched
+357 B).
+
+**What landed.** `engine-rs/src/apply.rs` extracts `normalize_brush_colors`
+(shared by `strokePath`, `setStrokes`, and `addStrokes` to normalize 8-bit and
+3-channel `[r, g, b]` brush colours to 0..1 straight RGBA) and
+`replay_strokes_onto` (calling `paint_v2::stroke_v2_execute` directly and
+writing through `hygiene::encode_png_kept` to keep snapshot copy-on-write):
+non-empty `setStrokes` clears to the existing PNG's dimensions and replays all
+records (empty `[]` leaves the PNG untouched); `addStrokes` replays only the
+appended tail onto the existing PNG; missing `imageFile` creates a blank
+canvas-sized `images/<id>.png`. `scripts/rust-ops-parity.mjs` drops the old
+divergence note in section 3b and adds five byte-identical PNG checks across
+both engines (locked `addStrokes`, selected `addStrokes`, `setStrokes`
+clear+replay, combined `setStrokes` + `addStrokes` with an 8-bit colour, and
+`setStrokes []` leaving the existing PNG untouched).
+
+**Under the split.** Planned on GLM-5.4 as `scratch/iter-3-13/3-13.patch`
+(2 files, +103/−36) and built/tested in a throwaway worktree (the dry run
+caught one fixture with a missing `imageFile` on an initial `kind: "image"`
+layer that the TS loader refuses on open, replaced with the `setStrokes []`
+case); executed by the `executor` subagent (GLM-5.3-Flash) in 13 requests
+(~6.5 minutes) with zero deviation.
+
+**Measured here.** Typecheck and the full test chain, as one command, once:
+704 passed, 0 failed. Rust parity gates: ops PASS (5 new
+byte-identical PNG checks), refine-mask 22/0, hygiene 20/0, field-strokes
+121/0, validate 67/0; `cargo test` 123 + 170 + 0. Iteration list updated
+(bilingual).

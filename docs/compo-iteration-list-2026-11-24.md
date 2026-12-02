@@ -404,8 +404,16 @@ manifest and says so in a comment. The core is the same crate's
 the two op arms. Done when both engines leave the same bytes for both ops and
 the fixture compares them.
 
-*2026-12-01 opened, on the owner's decision; found while planning part 2b
-(ROADMAP). Not started.*
+*2026-12-02 closed (ROADMAP).* `engine-rs/src/apply.rs` now materializes both
+ops through `paint_v2::stroke_v2_execute` and `hygiene::encode_png_kept`
+(`replay_strokes_onto`), normalizing 8-bit/3-channel brush colours via shared
+`normalize_brush_colors`: `setStrokes` clears to the layer PNG's dimensions and
+replays all records (empty `[]` leaves the PNG untouched), `addStrokes` replays
+the appended tail onto the existing PNG, and a missing `imageFile` creates a
+blank canvas-sized `images/<id>.png`. `scripts/rust-ops-parity.mjs` compares
+PNG bytes across both engines for locked, selected, cleared-replay, combined
+`setStrokes`+`addStrokes` (with 8-bit colour), and `setStrokes []` cases — all
+byte-identical.
 
 **3.14 The Rust validator looks at revisions and marks (agent, S).**
 `compo-rs validate` has no code for `revisions[]` or `marks[]`. The TS loader

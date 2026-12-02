@@ -5180,3 +5180,13 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 **分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-12/3-12.patch`（1 个文件，+11/−8），在一次性工作树里于 1280×720、1024×720、800×600 下实测；`executor` 子代理（GLM-5.3-Flash）5 次请求、39 秒完成，零偏差。
 
 **在运行中的编辑器里量到的**（主树开发服务器 `localhost:1421`，`demo/sunset.compo`，画笔工具）：1280×720 下 `scrollWidth = 1280`（零溢出）、高 30 像素（单行），全部 11 个画笔控件最右到 1191 像素（「压感尺寸」976..1037、「v2 绘画引擎」1046..1121、「v2 设置…」1130..1191），不滚动直接点击「v2 设置…」打开了「v2 笔刷设置」对话框。试跑时在 1024×720 与 800×600 下量得：`scrollWidth === clientWidth`（零溢出）、高 50 像素（两行），画布顶边紧贴选项栏底边（114 像素）。`manual:ui` 过。仅改样式与文档，TS 与 Rust 树与 `62cd478`（704 项 0 失败）相同，全量链没有为它重跑。`gui/` 没有重建。
+
+## 2026-12-02——Rust 镜像把笔画库重放进像素（3.13）
+
+**原先缺什么。** 经 TS 引擎，`setStrokes` 会清空图层 PNG 并重放清单里的全部记录，`addStrokes` 会把追加的尾部重放到现有 PNG 上；经 Rust 镜像（`compo-rs apply` 与 Rust MCP），两个 op 都只把记录写进 `manifest.json`、PNG 原样不动（2026-12-01 在 120×90 图层上量得 TS 1847 字节，Rust 仍是未动的 357 字节）。
+
+**落了什么。** `engine-rs/src/apply.rs` 抽出 `normalize_brush_colors`（给 `strokePath`、`setStrokes`、`addStrokes` 共用，把 8 位或三通道画笔色归一为 0..1 直 RGBA）与 `replay_strokes_onto`（直接调用 `paint_v2::stroke_v2_execute` 并经 `hygiene::encode_png_kept` 落盘，保留快照写时拷贝）：`setStrokes` 在列表非空时按图层现有 PNG 尺寸清空并重放全部记录（空列表 `[]` 不动原图）；`addStrokes` 仅重放追加尾部；缺 `imageFile` 时按画布尺寸新建 `images/<id>.png`。`scripts/rust-ops-parity.mjs` 3b 段去掉旧分歧注释，新增五项双引擎逐字节 PNG 对比（锁定 `addStrokes`、选区 `addStrokes`、`setStrokes` 清空重放、`setStrokes` + `addStrokes` 含 8 位色、以及 `setStrokes []` 不动原 PNG）。
+
+**分工之下。** 在 GLM-5.4 上规划成补丁 `scratch/iter-3-13/3-13.patch`（2 个文件，+103/−36），在一次性工作树编译试跑（试跑抓到一处夹具把缺 `imageFile` 的 `kind: "image"` 图层写进初始清单被 TS loader 拒收，改为测合法的 `setStrokes []`）；`executor` 子代理（GLM-5.3-Flash）13 次请求、约 6.5 分钟完成，零偏差。
+
+**在这里量到的。** 类型检查与全量测试链合成一条命令跑了一次，704 项 0 失败。Rust 对拍闸门：ops PASS（新增 5 项逐字节 PNG 对比），refine-mask 22/0，hygiene 20/0，field-strokes 121/0，validate 67/0；`cargo test` 123 加 170 加 0。双语迭代清单已关闭 3.13。

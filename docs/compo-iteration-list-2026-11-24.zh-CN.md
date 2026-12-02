@@ -283,7 +283,13 @@ op 都只存记录、PNG 原样不动，于是同一批操作因为引擎不同�
 只比清单，注释里写明了这一点。内核就是同一个 crate 的 `paint-strokes`，TS 引擎调的也是它；缺的是两个 op 分支
 里的那次调用。做完的标志：两个 op 在两个引擎上留下同样的字节，夹具也比它们。
 
-*2026-12-01 按 owner 的决定开项；规划画笔第二段后一半时发现（台账）。未动手。*
+*2026-12-02 关闭（台账）。* `engine-rs/src/apply.rs` 现通过 `replay_strokes_onto`
+（`paint_v2::stroke_v2_execute` + `hygiene::encode_png_kept`）与共用的
+`normalize_brush_colors` 为两个 op 落盘像素：`setStrokes` 在列表非空时清空到图层现有
+PNG 尺寸并重放全部记录（`[]` 不动原图），`addStrokes` 仅重放追加的尾部，缺 `imageFile`
+时按画布尺寸新建 `images/<id>.png`。`scripts/rust-ops-parity.mjs` 改为逐字节比较
+锁定、选区、清空重放、`setStrokes`+`addStrokes`（含 8 位色）和 `setStrokes []` 五组
+PNG，双引擎完全一致。
 
 **3.14 Rust 的校验器看 revisions 和 marks（agent，小）。** `compo-rs validate` 里没有一行代码碰 `revisions[]` 或
 `marks[]`。TS 的 loader（`src/loader.ts`；3.5、3.7 两项，格式 27）检查它们是否成形、修订里的笔画按种类检查——27

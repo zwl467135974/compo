@@ -16,6 +16,61 @@ fn find_idx(layers: &[serde_json::Value], id: &str) -> usize {
         .unwrap_or_else(|| fail(&format!("no layer \"{id}\"")))
 }
 
+/// Normalize 8-bit (0..255) or 3-channel `[r, g, b]` brush colours in a v2
+/// stroke op/record into the engine's straight RGBA 0..1 floats, matching TS
+/// `replayStrokes` / `forwardStrokeV2`.
+fn normalize_brush_colors(rec: &mut serde_json::Value) {
+    let Some(b) = rec.get_mut("brush").and_then(|v| v.as_object_mut()) else { return };
+    for key in ["color", "background"] {
+        let Some(c) = b.get(key).and_then(|v| v.as_array()).cloned() else { continue };
+        let n = |i: usize| c.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let v = if c.iter().any(|q| q.as_f64().map(|x| x > 1.0).unwrap_or(false)) {
+            let a = if c.len() > 3 { n(3) } else { 1.0 };
+            [n(0) / 255.0, n(1) / 255.0, n(2) / 255.0, if a > 1.0 { a / 255.0 } else { a }]
+        } else if c.len() == 3 {
+            [n(0), n(1), n(2), 1.0]
+        } else {
+            continue;
+        };
+        b.insert(key.to_string(), serde_json::json!(v));
+    }
+}
+
+/// Materialize a stroke-library slice onto the layer PNG (P1.4 / item 3.13):
+/// `clear_first = true` for `setStrokes` (clears to transparent at the layer's
+/// own dimensions and replays every record), `false` for `addStrokes` (replays
+/// the appended tail onto the existing raster). Creates a blank canvas-sized
+/// `images/<id>.png` when the layer has no `imageFile` yet.
+fn replay_strokes_onto(m: &mut serde_json::Value, root: &Path, id: &str, records: &[serde_json::Value], clear_first: bool) {
+    let cw = m["canvas"]["width"].as_u64().unwrap_or(0) as u32;
+    let ch = m["canvas"]["height"].as_u64().unwrap_or(0) as u32;
+    let li = find_idx(layers_mut(m), id);
+    let existing_rel = layers_mut(m)[li].get("imageFile").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let (rel, w, h, mut px) = if let Some(rf) = existing_rel {
+        let abs = root.join(&rf);
+        let bytes = fs::read(&abs).unwrap_or_else(|e| fail(&format!("replayStrokes: {rf}: {e}")));
+        let img = crate::decode_png(&bytes, &rf);
+        let (w, h) = (img.w as i32, img.h as i32);
+        let px = if clear_first { vec![0u8; (w as usize) * (h as usize) * 4] } else { img.px };
+        (rf, w, h, px)
+    } else {
+        let rf = format!("images/{id}.png");
+        let li2 = find_idx(layers_mut(m), id);
+        layers_mut(m)[li2].as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(rf.clone()));
+        (rf, cw as i32, ch as i32, vec![0u8; (cw as usize) * (ch as usize) * 4])
+    };
+    let ident = |p: (f64, f64)| -> (f64, f64) { p };
+    for (i, rec) in records.iter().enumerate() {
+        crate::paint_v2::stroke_v2_execute(&mut px, w, h, rec, &ident, 1.0, None, false)
+            .unwrap_or_else(|e| fail(&format!("replayStrokes: stroke {i}: {e}")));
+    }
+    let abs = root.join(&rel);
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+    }
+    crate::hygiene::encode_png_kept(root, &abs, w as u32, h as u32, &px);
+}
+
 /// Stage an external image into the project (R2 scope: .png verbatim —
 /// decoded re-encodes for jpg/webp land with the colour-management
 /// characterization; deep/GIF formats refuse loudly).
@@ -462,25 +517,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 // 0..255 8-bit channels and a 3-channel [r, g, b]. Normalized here as the
                 // TS forwarder normalizes them before it calls the native entry, so the two
                 // engines take one op the same way (the mirror used to refuse such a colour)
-                let op_norm = {
-                    let mut o = op.clone();
-                    if let Some(b) = o.get_mut("brush").and_then(|v| v.as_object_mut()) {
-                        for key in ["color", "background"] {
-                            let Some(c) = b.get(key).and_then(|v| v.as_array()).cloned() else { continue };
-                            let n = |i: usize| c.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0);
-                            let v = if c.iter().any(|q| q.as_f64().map(|x| x > 1.0).unwrap_or(false)) {
-                                let a = if c.len() > 3 { n(3) } else { 1.0 };
-                                [n(0) / 255.0, n(1) / 255.0, n(2) / 255.0, if a > 1.0 { a / 255.0 } else { a }]
-                            } else if c.len() == 3 {
-                                [n(0), n(1), n(2), 1.0]
-                            } else {
-                                continue;
-                            };
-                            b.insert(key.to_string(), serde_json::json!(v));
-                        }
-                    }
-                    o
-                };
+                let mut op_norm = op.clone();
+                normalize_brush_colors(&mut op_norm);
                 let sel: Option<crate::paint::surface::GraySelection> = sel_local.map(|sl| crate::paint::surface::GraySelection {
                     w: nw as i32,
                     h: nh as i32,
@@ -979,7 +1017,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 let mut arr = op.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("setStrokes: strokes must be an array or null"));
                 crate::hygiene::stamp_records(&mut arr);
                 if arr.len() > 10_000 { fail("setStrokes: at most 10_000 strokes per layer"); }
-                for (si, st) in arr.iter().enumerate() {
+                for (si, st) in arr.iter_mut().enumerate() {
+                    normalize_brush_colors(st);
                     let so = match st.as_object() {
                         Some(o) => o,
                         None => fail(&format!("setStrokes: strokes[{si}] must be an object")),
@@ -1008,9 +1047,13 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 // …and a record carrying what it was painted under takes the document to 27
                 let want = if arr.iter().any(crate::paint::stroke_context::carries_context) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
                 let li2 = find_idx(layers_mut(m), &id);
-                layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(arr));
+                layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(arr.clone()));
                 let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
                 if ver < want { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(want)); }
+                // P1.4 / 3.13: the PNG is the rasterization of the stroke list — re-materialize
+                if !arr.is_empty() {
+                    replay_strokes_onto(m, root, &id, &arr, true);
+                }
             }
         }
         "exportStrokes" => {
@@ -1029,9 +1072,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
         }
         "addStrokes" => {
             // 笔画库追加 (T22): the append-only half of the stroke library —
-            // same record validation as setStrokes, combined cap 10 000. Like
-            // setStrokes this stores DATA; the raster is the replay's product
-            // (strokePath ops re-render the layer).
+            // same record validation as setStrokes, combined cap 10 000, and
+            // incremental rasterization of the appended tail (P1.4 / 3.13).
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("addStrokes without id")).to_string();
             let li = find_idx(layers_mut(m), &id);
             let (lkind, llocked) = {
@@ -1046,7 +1088,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             if arr.is_empty() { fail("addStrokes: strokes must be a non-empty array"); }
             let existing = layers_mut(m)[li].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
             if existing.len() + arr.len() > 10_000 { fail("addStrokes: at most 10_000 strokes per layer"); }
-            for (si, st) in arr.iter().enumerate() {
+            for (si, st) in arr.iter_mut().enumerate() {
+                normalize_brush_colors(st);
                 let so = match st.as_object() {
                     Some(o) => o,
                     None => fail(&format!("addStrokes: strokes[{si}] must be an object")),
@@ -1075,10 +1118,12 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let want = if arr.iter().any(crate::paint::stroke_context::carries_context) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
             let li2 = find_idx(layers_mut(m), &id);
             let mut combined = layers_mut(m)[li].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-            combined.extend(arr);
+            combined.extend(arr.iter().cloned());
             layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(combined));
             let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
             if ver < want { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(want)); }
+            // P1.4 / 3.13: incremental materialization — only the appended tail replays
+            replay_strokes_onto(m, root, &id, &arr, false);
         }
 
         "setSwatches" => {

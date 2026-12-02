@@ -258,46 +258,68 @@ try {
     }
   }
 
-  // 3b. the stroke library (format v27): a record carrying what it was painted
-  //     under — the lock, the selection — takes the document to 27 through
-  //     setStrokes and addStrokes on both engines, a malformed one is refused
-  //     by both naming the field, and a plain one leaves the version alone
+  // 3b. the stroke library (format v27; rasterized identically on both engines — item 3.13):
+  //     a record carrying what it was painted under — the lock, the selection —
+  //     takes the document to 27 through setStrokes and addStrokes on both
+  //     engines, both engines leave the exact same layer PNG bytes, a malformed
+  //     record is refused by both naming the field, and a plain one leaves the
+  //     version alone
   {
     let n = 0;
+    const libPhoto = makePhoto(120, 90);
     const plain = { brush: { size: 20, hardness: 1, spacing: 0.02 }, points: [{ x: 10, y: 40 }, { x: 100, y: 40 }], seed: 5 };
+    const red8 = { brush: { size: 16, hardness: 1, spacing: 0.02, color: [220, 40, 90] }, points: [{ x: 15, y: 65 }, { x: 105, y: 65 }], seed: 7 };
     // a 120×90 plane, every pixel selected: the record form src/paint/stroke-context.ts gives
     const selected = { ...plain, selection: { w: 120, h: 90, enc: 'delta1', data: 'A/8AdwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' } };
     /** both engines on one batch over a fresh `version` document: what each wrote, or said */
     const both = (ops, version) => ['ts', 'rs'].map((engine) => {
       const dir = join(T, `lib-${engine}-${n++}`);
       makeProject(dir);
-      writeFileSync(join(dir, 'images', 'lib.png'), makePhoto(120, 90));
+      writeFileSync(join(dir, 'images', 'lib.png'), libPhoto);
       writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version, canvas: { width: 400, height: 300 }, layers: [{ id: 'lib', kind: 'image', imageFile: 'images/lib.png', madeBy: 'agent' }] }) + '\n');
       writeFileSync(join(dir, 'ops.json'), JSON.stringify(ops));
       const r = engine === 'ts'
         ? spawnSync(process.execPath, [join(repo, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/cli.ts', 'apply', dir, join(dir, 'ops.json')], { cwd: repo, encoding: 'utf8' })
         : spawnSync(RUST, ['apply', dir, join(dir, 'ops.json')], { encoding: 'utf8' });
       const m = r.status === 0 ? JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) : null;
-      return { status: r.status, text: `${r.stdout}${r.stderr}`, version: m?.version, strokes: m?.layers[0].strokes };
+      const png = existsSync(join(dir, 'images', 'lib.png')) ? readFileSync(join(dir, 'images', 'lib.png')) : null;
+      return { status: r.status, text: `${r.stdout}${r.stderr}`, version: m?.version, strokes: m?.layers[0].strokes, imageFile: m?.layers[0].imageFile, png };
     });
     const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
-    const shape = (r) => `exit ${r.status}, version ${r.version}, strokes ${JSON.stringify(r.strokes)}`;
-    // what is compared is the manifest; the layer's raster is not — the TS engine replays
-    // the records onto it (P1.4) and the Rust mirror stores them alone, a divergence
-    // older than this case and its own item
+    const shape = (r) => `exit ${r.status}, version ${r.version}, png ${r.png?.length ?? 'none'}B, strokes ${JSON.stringify(r.strokes)}`;
     {
       const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [{ ...plain, lockAlpha: true }] }], 13);
       check(t.status === 0 && r.status === 0 && t.version === 27 && r.version === 27 && t.strokes?.[0]?.lockAlpha === true && r.strokes?.[0]?.lockAlpha === true,
         'addStrokes: a locked record takes a v13 document to 27 on both engines', `${shape(t)}\n      rust: ${shape(r)}`);
+      check(Boolean(t.png && r.png && t.png.equals(r.png) && !t.png.equals(libPhoto)),
+        'addStrokes: locked record replays to byte-identical PNG across the engines', `ts ${t.png?.length}B, rust ${r.png?.length}B, base ${libPhoto.length}B`);
     }
     {
       const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [selected] }], 13);
       check(t.status === 0 && r.status === 0 && t.version === 27 && r.version === 27 && JSON.stringify(t.strokes?.[0]?.selection) === JSON.stringify(selected.selection) && JSON.stringify(r.strokes?.[0]?.selection) === JSON.stringify(selected.selection),
         'addStrokes: a selected record likewise, the selection carried whole', `${shape(t)}\n      rust: ${shape(r)}`);
+      check(Boolean(t.png && r.png && t.png.equals(r.png) && !t.png.equals(libPhoto)),
+        'addStrokes: selected record replays to byte-identical PNG across the engines', `ts ${t.png?.length}B, rust ${r.png?.length}B, base ${libPhoto.length}B`);
     }
     {
       const [t, r] = both([{ op: 'setStrokes', id: 'lib', strokes: [plain] }], 13);
       check(t.status === 0 && r.status === 0 && t.version === 13 && r.version === 13, 'setStrokes: a plain record leaves the version alone on both engines', `${shape(t)}\n      rust: ${shape(r)}`);
+      check(Boolean(t.png && r.png && t.png.equals(r.png) && !t.png.equals(libPhoto)),
+        'setStrokes: clears and replays to byte-identical PNG across the engines', `ts ${t.png?.length}B, rust ${r.png?.length}B, base ${libPhoto.length}B`);
+    }
+    {
+      const [t, r] = both([
+        { op: 'setStrokes', id: 'lib', strokes: [plain] },
+        { op: 'addStrokes', id: 'lib', strokes: [red8] },
+      ], 13);
+      check(t.status === 0 && r.status === 0 && t.strokes?.length === 2 && r.strokes?.length === 2 && Boolean(t.png && r.png && t.png.equals(r.png)),
+        'setStrokes + addStrokes (incl. 8-bit colour): byte-identical PNG across the engines', `${shape(t)}\n      rust: ${shape(r)}`);
+    }
+    {
+      // empty strokes list stores [] and leaves the existing PNG untouched on both engines
+      const [t, r] = both([{ op: 'setStrokes', id: 'lib', strokes: [] }], 13);
+      check(t.status === 0 && r.status === 0 && Array.isArray(t.strokes) && t.strokes.length === 0 && Array.isArray(r.strokes) && r.strokes.length === 0 && Boolean(t.png?.equals(libPhoto) && r.png?.equals(libPhoto)),
+        'setStrokes []: stores empty list and leaves the existing PNG untouched on both engines', `${shape(t)}\n      rust: ${shape(r)}`);
     }
     for (const [bad, pattern, note] of [
       [{ ...plain, lockAlpha: false }, /lockAlpha must be true/, 'a record whose lockAlpha is false'],
