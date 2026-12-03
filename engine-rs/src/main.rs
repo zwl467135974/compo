@@ -84,6 +84,8 @@ struct Layer {
     #[serde(default)]
     adjustment: Option<serde_json::Value>,
     #[serde(default)]
+    solid: Option<serde_json::Value>,
+    #[serde(default)]
     effects: Option<serde_json::Value>,
     #[serde(default)]
     transform: Option<Transform>,
@@ -92,6 +94,32 @@ struct Layer {
     /// format: `visible` (default true); compose.ts skips `visible === false`
     #[serde(default)]
     visible: Option<bool>,
+}
+
+pub(crate) fn has_pixels(layer: &Layer) -> bool {
+    layer.kind == "image" || layer.kind == "solid"
+}
+
+pub(crate) fn solid_rgb_f64(layer: &Layer) -> [f64; 3] {
+    let arr = layer
+        .solid
+        .as_ref()
+        .and_then(|s| s.get("color"))
+        .and_then(|c| c.as_array());
+    match arr {
+        Some(a) if a.len() == 3 => [
+            a[0].as_f64().unwrap_or(0.0),
+            a[1].as_f64().unwrap_or(0.0),
+            a[2].as_f64().unwrap_or(0.0),
+        ],
+        _ => [0.0, 0.0, 0.0],
+    }
+}
+
+pub(crate) fn solid_rgb(layer: &Layer) -> [u8; 3] {
+    let c = solid_rgb_f64(layer);
+    let byte = |v: f64| ((v + 0.5).floor()).clamp(0.0, 255.0) as u8;
+    [byte(c[0]), byte(c[1]), byte(c[2])]
 }
 
 #[derive(Deserialize, Clone)]
@@ -340,6 +368,7 @@ mod refine_mask;
 mod hygiene;
 mod js_trig;
 mod field_strokes;
+mod tone_bands;
 mod validate;
 pub mod puppet_mesh;
 pub mod puppet_solve;
@@ -1245,7 +1274,7 @@ fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
                 }
                 continue;
             }
-            if layer.kind != "image" {
+            if !has_pixels(layer) {
                 continue;
             }
             let flattened = if layer.clip_to.is_some() && tree::clips_fold_shape(layer, ctx) {

@@ -453,9 +453,64 @@ fn cr_tap(t: f64) -> f64 {
     }
 }
 
+fn flatten_solid_deep(layer: &Layer, ctx: &DeepCtx) -> Option<Vec<f32>> {
+    let (w, h) = (ctx.w, ctx.h);
+    let colour = crate::solid_rgb_f64(layer);
+    let t = layer.transform.as_ref();
+    let lw = t.and_then(|t| t.width).unwrap_or(w as f64);
+    let lh = t.and_then(|t| t.height).unwrap_or(h as f64);
+    let cx = t.map(|t| t.x).unwrap_or(0.0) + lw / 2.0;
+    let cy = t.map(|t| t.y).unwrap_or(0.0) + lh / 2.0;
+    let rot = (t.map(|t| t.rotation).unwrap_or(0.0)) * std::f64::consts::PI / 180.0;
+    let (cos, sin) = ((-rot).cos(), (-rot).sin());
+    let fx = if t.map(|t| t.flip_x).unwrap_or(false) { -1.0 } else { 1.0 };
+    let fy = if t.map(|t| t.flip_y).unwrap_or(false) { -1.0 } else { 1.0 };
+    let corners = [(-lw / 2.0, -lh / 2.0), (lw / 2.0, -lh / 2.0), (lw / 2.0, lh / 2.0), (-lw / 2.0, lh / 2.0)];
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let (rc, rs) = (rot.cos(), rot.sin());
+    for (ux, uy) in corners {
+        let (dx, dy) = (ux * rc - uy * rs, ux * rs + uy * rc);
+        let (px, py) = (cx + dx, cy + dy);
+        min_x = min_x.min(px);
+        max_x = max_x.max(px);
+        min_y = min_y.min(py);
+        max_y = max_y.max(py);
+    }
+    let mut plane = vec![0f32; w * h * 4];
+    let x_start = min_x.floor().max(0.0) as i64;
+    let x_end = max_x.ceil().min(w as f64 - 1.0) as i64;
+    let y_start = min_y.floor().max(0.0) as i64;
+    let y_end = max_y.ceil().min(h as f64 - 1.0) as i64;
+    if x_end < x_start || y_end < y_start {
+        return Some(plane);
+    }
+    let r = (colour[0] / 255.0) as f32;
+    let g = (colour[1] / 255.0) as f32;
+    let b = (colour[2] / 255.0) as f32;
+    for y in y_start..=y_end {
+        for x in x_start..=x_end {
+            let (dx, dy) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
+            let lx = (dx * cos - dy * sin) * fx / lw + 0.5;
+            let ly = (dx * sin + dy * cos) * fy / lh + 0.5;
+            if lx < 0.0 || ly < 0.0 || lx > 1.0 || ly > 1.0 {
+                continue;
+            }
+            let p = (y as usize * w + x as usize) * 4;
+            plane[p] = r;
+            plane[p + 1] = g;
+            plane[p + 2] = b;
+            plane[p + 3] = 1.0;
+        }
+    }
+    Some(plane)
+}
+
 /// Renders a layer's straight-alpha float pixels into a document-size
 /// premultiplied plane (None when the layer has no pixels).
 fn flatten_layer_deep(layer: &Layer, ctx: &DeepCtx) -> Option<Vec<f32>> {
+    if layer.kind == "solid" {
+        return flatten_solid_deep(layer, ctx);
+    }
     let asset = layer_asset(layer, ctx)?;
     let (w, h) = (ctx.w, ctx.h);
     let t = layer.transform.as_ref();
@@ -1146,7 +1201,7 @@ impl<'a> Walk<'a> {
             if let Some(clip_id) = &layer.clip_to {
                 let src: Option<&'a Layer> = self.by_id.get(clip_id.as_str()).copied();
                 if let Some(src) = src {
-                    if src.kind == "image" {
+                    if crate::has_pixels(src) {
                         let src_opacity = src.opacity;
                         if let Some(src_plane) = self.flatten_with_deps_deep(src, depth + 1) {
                             for i in (3..base.len()).step_by(4) {
@@ -1163,7 +1218,7 @@ impl<'a> Walk<'a> {
             if let Some(ms) = &layer.mask_source_id {
                 let src: Option<&'a Layer> = self.by_id.get(ms.as_str()).copied();
                 if let Some(src) = src {
-                    if src.kind == "image" && src.id != layer.id {
+                    if crate::has_pixels(src) && src.id != layer.id {
                         if let Some(src_plane) = self.flatten_with_deps_deep(src, depth + 1) {
                             // premultiplied luma of the source gates alpha (white = reveal)
                             for p in (0..base.len()).step_by(4) {

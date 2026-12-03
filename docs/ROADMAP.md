@@ -7907,7 +7907,7 @@ re-sweep the ledger to see what is closed versus still open.
    - Pure photo-to-painted-portrait replication is complete (`PASS 8/8`, unified paint engine `bake: "native"`, CLI/MCP ~40 s + editor `图层 › 手绘肖像…`). Lash/liner weight stays at the current draft-5 defaults; lips/brows/hairline pixel-detail stages and a 2× hi-res card are intentionally not pursued (creative secondary-creation rather than a compo product gap).
 3. **Rust engine mirror gaps (intentionally behind TS per 2026-11-28 "TS first, Rust mirrors" rule).**
    - Five portrait ops (`portraitTone`, `portraitGlaze`, `portraitFeatures`, `portraitInk`, `portraitDetail`): now unblocked for Rust mirroring since the face line is closed.
-   - Solid fill layer `kind: "solid"`: accepted by Rust validator, not yet mirrored in Rust `apply` / compositor.
+   - Solid fill layer `kind: "solid"`: *(Closed 2026-12-03, see below — 8-bit, 16-bit deep, PSD export, `addLayer`, and `toneBands` all mirrored at 0-delta.)*
    - Fine-grained field validation in `engine-rs/src/validate.rs`: tracks format v28 and checks `revisions`, `marks`, selection context, and mask strokes, while internal fields of v14–v26 additions (27 newer adjustment kinds, `conv`, `faceFit`, paths, puppet-warp metadata) are allowed by name only with TS `src/loader.ts` remaining authoritative.
 4. **Editor & review polish tails (non-blocking, pick as needed).**
    - Brush / mask edge cases: mixer brush and canvas grain on masks still fall back to the legacy density brush; selection planes > 262,144 bytes encoded fall back silently to density brush without UI notice (a compressed `enc` such as zlib would remove that ceiling); flow, pressure-size, and advanced brush settings are still session-only (not persisted).
@@ -7936,4 +7936,18 @@ Per the owner's call ("pure replication/study is already OK; further work is ope
 - **Under the split.** Planned on GLM-5.4 as `scratch/close-face-line/close-face.patch` (3 files, +29/−11 plus refreshed review PNG); executed by the `executor` subagent (GLM-5.3-Flash) in 5 tool uses (~1.9 min) with zero deviation.
 - **Verified.** `test/painted-portrait.test.ts` (20 passed, 0 failed), `test/portrait-detail.test.ts` (13/13 passed), `scripts/task-accept-portrait-painted001.ts` (`VERDICT PASS 8/8`), `manual:check` ok (111 zh-CN, 111 en, 113 skills). No engine or editor code changed.
 - **Remaining project work is now 3 buckets:** Rust engine mirror gaps (the 5 portrait ops are now unblocked if desired, plus `kind: "solid"` and fine-grained validator fields), editor & review polish tails, and long-tail PSD/Photoshop parity.
+
+## 2026-12-03 — Rust mirror: solid fill layers (`kind: "solid"`) & `toneBands`
+
+First unit of closing the Rust engine mirror gaps:
+
+- **What landed.**
+  - `engine-rs/src/main.rs`: added `Layer.solid`, `has_pixels` / `solid_rgb_f64` / `solid_rgb`, `mod tone_bands;`, and enabled PSD export for `kind: "solid"` layers.
+  - `engine-rs/src/tree.rs`: full 8-bit compositing support for `kind: "solid"` (integer placement & affine rotation/flip paths, soft/unlinked masks, clip base & live-mask source, adjustment clipping).
+  - `engine-rs/src/deep.rs`: ported `flatten_solid_deep` (matching `src/deepcompose.ts`) and updated `clip_to` / `mask_source_id` to `has_pixels`.
+  - `engine-rs/src/apply.rs`: `addLayer` now accepts `kind: "solid"` (validating `solid.color` in `0..255`, stripping `imageFile`, bumping `version` to `≥ 25`) and dispatches `"toneBands"`.
+  - `engine-rs/src/tone_bands.rs` (new): exact Rust port of `src/paint/tone-bands.ts` and `toneBands` (`luma_field`, `auto_levels`, `tone_curve`, `prune_stops`, `ramp_mask`, `gray_plane`, solo layer render, mask/alpha weight view, CoW mask writes and recipes) plus 2 unit tests.
+  - `scripts/rust-ops-parity.mjs`: added section 3e (7 checks: `addLayer solid` v25 bump, 8-bit render 0-delta with soft mask/transform/multiply/clip, 16-bit deep render 0-delta with rotation/multiply/clip, invalid color refusal, and `toneBands` curves/masks/0-delta render).
+- **Under the split.** Planned on GLM-5.4 as `scratch/rust-mirror-m1/m1.patch` (6 files incl. new `tone_bands.rs`, +1071/−28) and dry-run verified in a throwaway worktree; executed by the `executor` subagent (GLM-5.3-Flash) in 10 tool uses (~4.7 min) with zero deviation.
+- **Measured here.** Typecheck + full test suite (one command, once): **705 passed, 0 failed**. Rust 5-way parity: `ops` PASS (incl. 7 new checks and 3× 0-delta renders), `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate` 78/0. `cargo test`: **123 + 174 + 0** (+2 new unit tests).
 

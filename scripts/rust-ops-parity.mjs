@@ -455,6 +455,178 @@ try {
     allowedAlike(readM, [{ op: 'removeLayer', id: 'l', force: true }], 'read correction lets force: true carry removeLayer on both engines');
   }
 
+  // 3e. solid fill layers (v25) + toneBands — addLayer, render (8-bit + clipped
+  // + transformed + masked + multiply), invalid color refusal, and toneBands
+  // (auto bands + explicit levels + masked region) must match byte for byte.
+  {
+    const { inflateSync } = await import('node:zlib');
+    const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
+    const mkRampPng = (w, h) => {
+      const cv = createCanvas(w, h);
+      const cx = cv.getContext('2d');
+      const id = cx.createImageData(w, h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const t = x / (w - 1);
+          const p = (y * w + x) * 4;
+          id.data[p] = Math.round(25 + t * 205);
+          id.data[p + 1] = Math.round(18 + t * 175);
+          id.data[p + 2] = Math.round(35 + t * 140);
+          id.data[p + 3] = 255;
+        }
+      }
+      cx.putImageData(id, 0, 0);
+      return cv.toBuffer('image/png');
+    };
+    const mkEllipseMaskPng = (w, h) => {
+      const cv = createCanvas(w, h);
+      const cx = cv.getContext('2d');
+      cx.fillStyle = '#000'; cx.fillRect(0, 0, w, h);
+      cx.fillStyle = '#fff'; cx.beginPath(); cx.ellipse(w / 2, h / 2, w * 0.38, h * 0.36, 0, 0, Math.PI * 2); cx.fill();
+      return cv.toBuffer('image/png');
+    };
+    const rampBuf = mkRampPng(96, 64);
+    const maskBuf = mkEllipseMaskPng(96, 64);
+    const setupSolidPair = (tag, ver = 13) => {
+      const ta = join(T, `solid-ts-${tag}`), tb = join(T, `solid-rs-${tag}`);
+      for (const dir of [ta, tb]) {
+        mkdirSync(join(dir, 'images'), { recursive: true });
+        writeFileSync(join(dir, 'images', 'photo.png'), rampBuf);
+        writeFileSync(join(dir, 'images', 'region.mask.png'), maskBuf);
+        writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+          format: 'compo-project', version: ver, canvas: { width: 96, height: 64 },
+          layers: [{ id: 'photo', name: 'photo', kind: 'image', imageFile: 'images/photo.png', mask: { file: 'images/region.mask.png', enabled: true }, madeBy: 'agent' }],
+        }, null, 2));
+      }
+      return [ta, tb];
+    };
+
+    // (a) addLayer solid (full canvas + soft-masked + transformed + multiply + clipped) & render 0-delta
+    {
+      const [ta, tb] = setupSolidPair('add');
+      const opsFile = join(T, 'solid-add.json');
+      writeFileSync(opsFile, JSON.stringify([
+        { op: 'addLayer', layer: { id: 'bg', name: 'bg', kind: 'solid', solid: { color: [240, 232, 220] }, mask: { file: 'images/region.mask.png', enabled: true } }, above: 'photo' },
+        { op: 'addLayer', layer: { id: 'patch', name: 'patch', kind: 'solid', solid: { color: [180, 90, 60] }, transform: { x: 12, y: 8, width: 60, height: 40 }, opacity: 0.75, blendMode: 'multiply' }, above: 'bg' },
+        { op: 'addLayer', layer: { id: 'clipped', name: 'clipped', kind: 'solid', solid: { color: [40, 140, 210] }, clipTo: 'patch', opacity: 0.5 }, above: 'patch' },
+        { op: 'setMask', id: 'patch', fill: [{ shape: 'rect', x: 18, y: 12, width: 44, height: 28, color: '#c0c0c0' }] },
+      ]));
+      tsCli(['apply', ta, opsFile]);
+      rustCli(['apply', tb, opsFile]);
+      const ma = JSON.parse(readFileSync(join(ta, 'manifest.json'), 'utf8'));
+      const mb = JSON.parse(readFileSync(join(tb, 'manifest.json'), 'utf8'));
+      check(ma.version === 25 && mb.version === 25, 'solid: addLayer bumps version to 25 on both engines', `ts=${ma.version} rs=${mb.version}`);
+      tsCli(['render', ta, '-o', join(T, 'solid-add-ts.png')]);
+      rustCli(['render', tb, '-o', join(T, 'solid-add-rs.png')]);
+      const okPx = comparePixels(join(T, 'solid-add-ts.png'), join(T, 'solid-add-rs.png'), 0);
+      check(okPx, 'solid: 8-bit render (soft-masked + transformed + multiply + clipped) 0-delta', 'pixel diff');
+    }
+
+    // (a2) deep 16-bit render with transformed/rotated + clipped solid layer -> 0-delta
+    {
+      const { deflateSync } = await import('node:zlib');
+      const crc32 = (buf) => {
+        let c = 0xffffffff;
+        for (let i = 0; i < buf.length; i++) {
+          c ^= buf[i];
+          for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+        }
+        return (c ^ 0xffffffff) >>> 0;
+      };
+      const chunk = (type, data) => {
+        const b = Buffer.alloc(12 + data.length);
+        b.writeUInt32BE(data.length, 0);
+        b.write(type, 4, 4, 'ascii');
+        data.copy(b, 8);
+        b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length);
+        return b;
+      };
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(64, 0); ihdr.writeUInt32BE(64, 4);
+      ihdr[8] = 16; ihdr[9] = 6; // 16-bit RGBA
+      const raw = Buffer.alloc(64 * (1 + 64 * 8));
+      for (let y = 0; y < 64; y++) {
+        const row = y * (1 + 64 * 8);
+        raw[row] = 0;
+        for (let x = 0; x < 64; x++) {
+          const o = row + 1 + x * 8;
+          raw.writeUInt16BE(Math.round((x / 63) * 65535), o);
+          raw.writeUInt16BE(Math.round((y / 63) * 65535), o + 2);
+          raw.writeUInt16BE(32768, o + 4);
+          raw.writeUInt16BE(65535, o + 6);
+        }
+      }
+      const raw16 = Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        chunk('IHDR', ihdr),
+        chunk('IDAT', deflateSync(raw)),
+        chunk('IEND', Buffer.alloc(0)),
+      ]);
+      const da = join(T, 'solid-deep-ts'), db = join(T, 'solid-deep-rs');
+      for (const dir of [da, db]) {
+        mkdirSync(join(dir, 'images'), { recursive: true });
+        writeFileSync(join(dir, 'images', 'base.png'), raw16);
+        writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+          format: 'compo-project', version: 25, canvas: { width: 64, height: 64 },
+          layers: [
+            { id: 'base', name: 'base', kind: 'image', imageFile: 'images/base.png', depth: 16, madeBy: 'agent' },
+            { id: 's1', name: 's1', kind: 'solid', solid: { color: [200, 120, 80] }, transform: { x: 8, y: 10, width: 40, height: 30, rotation: 22 }, opacity: 0.6, blendMode: 'multiply' },
+            { id: 's2', name: 's2', kind: 'solid', solid: { color: [60, 180, 220] }, clipTo: 's1', opacity: 0.5 },
+          ],
+        }, null, 2));
+      }
+      tsCli(['render', da, '-o', join(T, 'solid-deep-ts.png')]);
+      rustCli(['render', db, '-o', join(T, 'solid-deep-rs.png')]);
+      const okDeep = comparePixels(join(T, 'solid-deep-ts.png'), join(T, 'solid-deep-rs.png'), 0);
+      check(okDeep, 'solid: deep 16-bit render (rotated + multiply + clipped) 0-delta', 'deep pixel diff');
+    }
+
+    // (b) invalid solid.color refused alike
+    {
+      const [ta, tb] = setupSolidPair('bad');
+      const opsFile = join(T, 'solid-bad.json');
+      writeFileSync(opsFile, JSON.stringify([{ op: 'addLayer', layer: { id: 'bad', kind: 'solid', solid: { color: [300, 0, 0] } } }]));
+      const rt = spawnSync(process.execPath, [join(repo, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/cli.ts', 'apply', ta, opsFile], { cwd: repo, encoding: 'utf8' });
+      const rr = spawnSync(RUST, ['apply', tb, opsFile], { encoding: 'utf8' });
+      check(rt.status !== 0 && rr.status !== 0 && /solid\.color/.test(rt.stderr + rt.stdout) && /solid\.color/.test(rr.stderr + rr.stdout),
+        'solid: invalid color refused alike on both engines', `ts=${rt.status} rs=${rr.status}`);
+    }
+
+    // (c) toneBands: auto bands + masked region + explicit levels — curves, masks & render 0-delta
+    {
+      const [ta, tb] = setupSolidPair('tb');
+      const opsFile = join(T, 'tone-bands.json');
+      writeFileSync(opsFile, JSON.stringify([
+        { op: 'toneBands', source: 'photo', id: 'auto', bands: 4, blur: 3, mask: { layer: 'photo', channel: 'mask' } },
+        { op: 'toneBands', source: 'photo', id: 'manual', levels: [40, 110, 180], blur: 2, above: 'auto' },
+      ]));
+      tsCli(['apply', ta, opsFile]);
+      rustCli(['apply', tb, opsFile]);
+      const ma = JSON.parse(readFileSync(join(ta, 'manifest.json'), 'utf8'));
+      const mb = JSON.parse(readFileSync(join(tb, 'manifest.json'), 'utf8'));
+      const stripAt = (m) => m.layers.map((l) => ({
+        id: l.id, name: l.name, kind: l.kind, solid: l.solid, clipTo: l.clipTo, mask: l.mask,
+        recipe: l.recipe ? { ...l.recipe, at: 0 } : undefined,
+      }));
+      const sa = JSON.stringify(stripAt(ma)), sb = JSON.stringify(stripAt(mb));
+      check(sa === sb, 'toneBands: layers, solid colours, and measured curves identical on both engines',
+        sa === sb ? '' : `ts=${sa.slice(0, 260)}\n      rs=${sb.slice(0, 260)}`);
+      // every generated mask file must decode to identical pixels
+      let maskOk = true;
+      for (const l of ma.layers) {
+        if (!l.mask?.file || l.id === 'photo') continue;
+        const pa = decodePngRaw(readFileSync(join(ta, l.mask.file)), inflateSync);
+        const pb = decodePngRaw(readFileSync(join(tb, l.mask.file)), inflateSync);
+        if (pa.w !== pb.w || pa.h !== pb.h || !pa.px.equals(pb.px)) { maskOk = false; break; }
+      }
+      check(maskOk, 'toneBands: every generated mask PNG matches byte-for-byte in pixels', 'mask mismatch');
+      tsCli(['render', ta, '-o', join(T, 'tb-ts.png')]);
+      rustCli(['render', tb, '-o', join(T, 'tb-rs.png')]);
+      const okRender = comparePixels(join(T, 'tb-ts.png'), join(T, 'tb-rs.png'), 0);
+      check(okRender, 'toneBands: rendered solid stack 0-delta across both engines', 'render diff');
+    }
+  }
+
   // 4. render parity
   tsCli(['render', a, '-o', join(T, 'ts.png')]);
   rustCli(['render', b, '-o', join(T, 'rs.png')]);

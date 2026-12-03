@@ -229,9 +229,29 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 _ => uuid_v4(),
             };
             layer.as_object_mut().unwrap().insert("id".into(), serde_json::Value::String(id.clone()));
-            let lkind = layer.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-            if lkind != "image" && lkind != "adjustment" {
-                fail("addLayer: layer.kind must be \"image\" or \"adjustment\"");
+            let lkind = layer.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if lkind != "image" && lkind != "adjustment" && lkind != "solid" {
+                fail("addLayer: layer.kind must be \"image\", \"adjustment\" or \"solid\"");
+            }
+            if lkind == "solid" {
+                let ok_color = layer
+                    .get("solid")
+                    .and_then(|s| s.get("color"))
+                    .and_then(|c| c.as_array())
+                    .map(|a| {
+                        a.len() == 3
+                            && a.iter()
+                                .all(|v| v.as_f64().is_some_and(|x| x.is_finite() && (0.0..=255.0).contains(&x)))
+                    })
+                    .unwrap_or(false);
+                if !ok_color {
+                    fail("addLayer: a solid layer needs solid.color: [r, g, b] in 0..255");
+                }
+                layer.as_object_mut().unwrap().remove("imageFile");
+                let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                if ver < 25 {
+                    m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(25));
+                }
             }
             if layers_mut(m).iter().any(|l| l.get("id").and_then(|v| v.as_str()) == Some(&id)) {
                 fail(&format!("addLayer: duplicate id \"{id}\""));
@@ -1932,6 +1952,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 crate::hygiene::write_kept(root, &root.join(&file), &bytes);
             }
         }
+        "toneBands" => crate::tone_bands::op_tone_bands(m, root, op),
         "fieldStrokes" => crate::field_strokes::op_field_strokes(m, root, op),
         other => fail(&format!("unknown op: {other:?} — the op surface ports increment by increment (R2)")),
     }

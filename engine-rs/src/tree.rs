@@ -25,7 +25,7 @@ pub struct TreeCtx<'a> {
 /// (compose.ts's clip semantics). psd-import flags every PSD clip child
 /// `clipFold`, so the shape is also what a re-imported PSD folds.
 pub fn clips_fold_shape(layer: &Layer, ctx: &TreeCtx) -> bool {
-    if layer.kind != "image" || layer.visible == Some(false) {
+    if !crate::has_pixels(layer) || layer.visible == Some(false) {
         return false;
     }
     if layer.effects.is_some() || layer.mask.is_some() || layer.mask_source_id.is_some() {
@@ -35,7 +35,7 @@ pub fn clips_fold_shape(layer: &Layer, ctx: &TreeCtx) -> bool {
         return false;
     }
     let Some(base) = layer.clip_to.as_deref().and_then(|id| ctx.by_id(id)) else { return false };
-    base.kind == "image" && base.visible != Some(false) && base.clip_to.is_none()
+    crate::has_pixels(base) && base.visible != Some(false) && base.clip_to.is_none()
 }
 
 /// Whether this PSD clip child renders folded into its base instead of as a
@@ -211,7 +211,7 @@ fn flatten_unit_inner(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> 
     // skipping the gate there painted the layer ungated (compose.ts `gated`).
     if let Some(clip_id) = &layer.clip_to {
         if let Some(src) = ctx.by_id(clip_id) {
-            if src.kind == "image" {
+            if crate::has_pixels(src) {
                 match flatten_unit(src, ctx, chain) {
                     Some(su) => {
                         let plane = coverage_plane(&su, &unit, CoverageKind::Alpha, src.opacity);
@@ -229,7 +229,7 @@ fn flatten_unit_inner(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> 
     // this layer's alpha
     if let Some(ms) = &layer.mask_source_id {
         if let Some(src) = ctx.by_id(ms) {
-            if src.kind == "image" && src.id != layer.id {
+            if crate::has_pixels(src) && src.id != layer.id {
                 match flatten_unit(src, ctx, chain) {
                     Some(su) => {
                         let full = unit_full(&su);
@@ -325,15 +325,44 @@ fn multiply_alpha_coverage(body: &mut [u8], plane: &[f64]) {
 
 /// The layer's own pixels: transform + raster mask, no clip/fill yet.
 fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin: f64) -> Option<Unit> {
-    if layer.kind != "image" || layer.image_file.is_none() {
+    let is_solid = layer.kind == "solid";
+    if !is_solid && (layer.kind != "image" || layer.image_file.is_none()) {
         return None;
     }
-    let rel = layer.image_file.as_deref().unwrap();
-    let img = crate::decode_image_cached(&safe_join(ctx.dir, rel), rel);
+    let solid_px = if is_solid {
+        let [r, g, b] = crate::solid_rgb(layer);
+        Some(crate::Rgba { w: 1, h: 1, px: vec![r, g, b, 255] })
+    } else {
+        None
+    };
+    let loaded_img = if !is_solid {
+        let rel = layer.image_file.as_deref().unwrap();
+        Some(crate::decode_image_cached(&safe_join(ctx.dir, rel), rel))
+    } else {
+        None
+    };
     if let Some(t) = &layer.transform {
         if t.rotation != 0.0 || t.flip_x || t.flip_y {
+            let eff_t = if is_solid {
+                crate::Transform {
+                    x: t.x,
+                    y: t.y,
+                    width: Some(t.width.unwrap_or(ctx.w as f64)),
+                    height: Some(t.height.unwrap_or(ctx.h as f64)),
+                    rotation: t.rotation,
+                    flip_x: t.flip_x,
+                    flip_y: t.flip_y,
+                }
+            } else {
+                t.clone()
+            };
+            let src_ref: &crate::Rgba = match (&solid_px, &loaded_img) {
+                (Some(s), _) => s,
+                (_, Some(arc)) => arc.as_ref(),
+                _ => return None,
+            };
             // the general affine draw: layer and its mask through one CTM
-            let (rx0, ry0, rw, rh, mut surf) = affine_surface(&img, t, ctx.w as u32, ctx.h as u32)?;
+            let (rx0, ry0, rw, rh, mut surf) = affine_surface(src_ref, &eff_t, ctx.w as u32, ctx.h as u32)?;
             if let Some(mk) = layer.mask.as_ref() {
                 if mk.get("enabled") == Some(&serde_json::Value::Bool(true)) {
                     let unlinked = mk.get("maskLinked") == Some(&serde_json::Value::Bool(false)) && mk.get("maskPlacement").is_some();
@@ -359,7 +388,7 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin:
                     } else {
                         let mf = mk.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {}: mask without file", layer.id)));
                         let msrc = crate::decode_png_cached(&safe_join(ctx.dir, mf), mf);
-                        if let Some((mx0, my0, mw, mh, mstore)) = affine_surface(&msrc, t, ctx.w as u32, ctx.h as u32) {
+                        if let Some((mx0, my0, mw, mh, mstore)) = affine_surface(&msrc, &eff_t, ctx.w as u32, ctx.h as u32) {
                         for y in 0..rh {
                             for x in 0..rw {
                                 let (gx, gy) = (rx0 + x as i64 - mx0, ry0 + y as i64 - my0);
@@ -435,19 +464,35 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin:
         }
     };
     // mutated below (the store pass / resample) — clone out of the shared cache
-    let mut img = (*img).clone();
-    match &layer.transform {
-        Some(t) if t.width.is_some() || t.height.is_some() => {
-            let dw = t.width.unwrap_or(img.w as f64);
-            let dh = t.height.unwrap_or(img.h as f64);
-            if dw != img.w as f64 || dh != img.h as f64 {
-                img = resample_high(&img, dw.round() as u32, dh.round() as u32);
-            } else {
-                premultiply_store(&mut img.px);
-            }
+    let mut img = if is_solid {
+        let [r, g, b] = crate::solid_rgb(layer);
+        let dw = layer.transform.as_ref().and_then(|t| t.width).unwrap_or(ctx.w as f64).round().max(1.0) as u32;
+        let dh = layer.transform.as_ref().and_then(|t| t.height).unwrap_or(ctx.h as f64).round().max(1.0) as u32;
+        let n_px = (dw as usize) * (dh as usize);
+        let mut px = vec![0u8; n_px * 4];
+        for p in px.chunks_exact_mut(4) {
+            p[0] = r;
+            p[1] = g;
+            p[2] = b;
+            p[3] = 255;
         }
-        _ => premultiply_store(&mut img.px),
-    }
+        crate::Rgba { w: dw, h: dh, px }
+    } else {
+        let mut img = (*loaded_img.unwrap()).clone();
+        match &layer.transform {
+            Some(t) if t.width.is_some() || t.height.is_some() => {
+                let dw = t.width.unwrap_or(img.w as f64);
+                let dh = t.height.unwrap_or(img.h as f64);
+                if dw != img.w as f64 || dh != img.h as f64 {
+                    img = resample_high(&img, dw.round() as u32, dh.round() as u32);
+                } else {
+                    premultiply_store(&mut img.px);
+                }
+            }
+            _ => premultiply_store(&mut img.px),
+        }
+        img
+    };
     // raster mask: the luma plane scales alpha over the image extent. An
     // UNLINKED mask keeps its own document placement (compose.ts draws it at
     // maskPlacement into the layer's rect canvas — it does not follow the
@@ -684,7 +729,7 @@ pub fn render_subtree(
             continue;
         }
         match layer.kind.as_str() {
-            "image" => {
+            "image" | "solid" => {
                 // a folded clip child already rides in its base's source
                 if folds_into_base(layer, ctx) {
                     continue;
@@ -709,7 +754,7 @@ pub fn render_subtree(
                 let mut clip: Option<Vec<u8>> = None;
                 if let Some(clip_id) = &layer.clip_to {
                     if let Some(src) = ctx.by_id(clip_id) {
-                        if src.kind == "image" {
+                        if crate::has_pixels(src) {
                             if let Some(su) = flatten_unit(src, ctx, chain) {
                                 let mut plane = vec![0u8; n];
                                 for yy in 0..su.bh {

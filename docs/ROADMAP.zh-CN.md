@@ -5273,7 +5273,7 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
    - 纯照片复刻/临摹在两面均已完结（`PASS 8/8`、统一绘画引擎 `bake: "native"`、CLI/MCP 约 40 秒 + 编辑器「图层 › 手绘肖像…」）。睫毛与睑线轻重定格在当前第 5 稿缺省值；嘴唇/眉毛/发际线像素级细部与 2 倍高清卡属开放式高清二创而非 compo 引擎缺口，不再继续追加。
 3. **双引擎镜像缺口（按 11-28「TS 先做，Rust 后续镜像」约定有意后置）。**
    - 肖像 5 个 op（`portraitTone` / `portraitGlaze` / `portraitFeatures` / `portraitInk` / `portraitDetail`）：随着人脸线收官，现已解封，可按需镜像进 Rust。
-   - 纯色层 `kind: "solid"`：Rust 校验器已放行，但 Rust `apply` 与合成侧尚未镜像。
+   - 纯色层 `kind: "solid"`：*（已于 2026-12-03 关闭，见下文——8 位、16 位深色、PSD 导出、`addLayer` 与 `toneBands` 全部 0-delta 镜像。）*
    - `engine-rs/src/validate.rs` 细粒度字段校验：已跟到 v28 并覆盖 `revisions`、`marks`、选区上下文与蒙版笔画，但 v14–v26 其余新增字段（27 种新调整层的内部参数、`conv`、`faceFit`、路径、操控变形元数据）目前仅按名字放行，细检仍以 TS `src/loader.ts` 为权威。
 4. **编辑器交互与审阅体验的已知小尾巴（非阻塞，按需收口）。**
    - 画笔与蒙版边缘路径：蒙版上的混色笔与画布纹理尚未走绘画引擎（仍回退旧密度笔刷）；编码超过 262,144 字节的超大软选区会静默退回旧密度笔刷且界面无提示（新增压缩 `enc` 如 zlib 可去掉上限）；流量、压感尺寸和笔刷高级设置仍为会话级（未持久化）。
@@ -5302,4 +5302,18 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 - **分工之下。** GLM-5.4 做成补丁 `scratch/close-face-line/close-face.patch`（3 个文件，+29/−11 及新版对照图 PNG）；`executor` 子代理（GLM-5.3-Flash）5 次工具调用、约 1.9 分钟零偏离落地。
 - **验收。** `test/painted-portrait.test.ts`（20 passed, 0 failed）、`test/portrait-detail.test.ts`（13/13 passed）、`scripts/task-accept-portrait-painted001.ts`（`VERDICT PASS 8/8`）、`manual:check` 绿（111 中、111 英、113 skills）。未改引擎与编辑器源码。
 - **全项目当前剩余遗留收缩为 3 块：** 双引擎镜像缺口（肖像 5 个 op 现已解封可按需镜像，外加 `kind: "solid"` 与 Rust 校验器细粒度字段）、编辑器交互与审阅细节小尾巴、以及 PSD/Photoshop 深度对齐长尾项。
+
+## 2026-12-03——Rust 镜像第 1 单：纯色层 `kind: "solid"` 与 `toneBands`
+
+收口 Rust 引擎镜像缺口的第一单：
+
+- **落了什么。**
+  - `engine-rs/src/main.rs`：`Layer` 增加 `solid` 字段、`has_pixels` / `solid_rgb_f64` / `solid_rgb`、`mod tone_bands;`，PSD 导出放行 `solid` 图层。
+  - `engine-rs/src/tree.rs`：8 位合成器完整支持 `kind: "solid"`（普通整数放置与仿射旋转/翻转路径、软蒙版与未链接蒙版、剪贴基底层与 live mask 来源、调整层剪贴）。
+  - `engine-rs/src/deep.rs`：移植 `flatten_solid_deep`（与 `src/deepcompose.ts` 逐行对齐）并将 `clip_to` / `mask_source_id` 切到 `has_pixels`。
+  - `engine-rs/src/apply.rs`：`addLayer` 接受 `kind: "solid"`（校验 `solid.color` 范围 `0..255`、清理 `imageFile`、升到 v25）并接入 `"toneBands"`。
+  - `engine-rs/src/tone_bands.rs`（新建）：完整移植 `src/paint/tone-bands.ts` 与 `toneBands`（`luma_field`、`auto_levels`、`tone_curve`、`prune_stops`、`ramp_mask`、`gray_plane`、单层 solo 渲染、蒙版/alpha 权重视图、写时复制落盘与配方）及 2 项单元测试。
+  - `scripts/rust-ops-parity.mjs`：新增 3e 段 7 项双引擎对拍（`addLayer solid` 升 v25、8 位软蒙版/变换/正片叠底/剪贴 0-delta、16 位深色旋转/正片叠底/剪贴 0-delta、非法颜色双引擎同拒、`toneBands` 曲线/蒙版/最终渲染 0-delta）。
+- **分工之下。** GLM-5.4 做成补丁 `scratch/rust-mirror-m1/m1.patch`（6 个文件含新建 `tone_bands.rs`，+1071/−28）并在一次性工作树编译试跑全绿；`executor` 子代理（GLM-5.3-Flash）10 次工具调用、约 4.7 分钟零偏离落地。
+- **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**705 项 0 失败**。Rust 五项对拍全绿：`ops` PASS（新增 7 项含 3 处 0-delta 渲染）、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 78/0；`cargo test` **123 + 174 + 0**（新增 2 项单元测试）。
 
