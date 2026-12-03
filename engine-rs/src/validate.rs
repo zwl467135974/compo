@@ -10,12 +10,15 @@ pub const CANVAS_SIDE: f64 = 30000.0;
 /// The newest format this validator knows — the TS validator's ceiling
 /// (`FORMAT_VERSION` in src/types.ts): a bump is one edit there and one here.
 const FORMAT_VERSION: u64 = 28;
-const MAX_LAYERS: usize = 500;
+const MAX_LAYERS: usize = 10_000;
 const MAX_CURVE_POINTS: usize = 32;
 const ANIM_MAX_FRAMES: usize = 1024;
 const ANIM_DELAY_MIN: f64 = 20.0;
 const ANIM_DELAY_MAX: f64 = 655_350.0;
-const IMAGE_EXTS: [&str; 7] = [".png", ".jpg", ".jpeg", ".webp", ".svg", ".exr", ".hdr"];
+const MAX_CONV_RECORDS: usize = 2000;
+const MAX_CONV_POINTS: usize = 2000;
+const MAX_FACE_PARSE_RLE: usize = 200_000;
+const IMAGE_EXTS: [&str; 8] = [".png", ".jpg", ".jpeg", ".webp", ".svg", ".exr", ".hdr", ".dpx"];
 pub const BLEND_MODES: [&str; 26] = [
     "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
     "linear-dodge", "linear-burn", "soft-light", "hard-light", "vivid-light", "linear-light",
@@ -25,6 +28,20 @@ pub const BLEND_MODES: [&str; 26] = [
 
 fn finite(v: &Value) -> bool {
     v.as_f64().map(|f| f.is_finite()).unwrap_or(false)
+}
+
+fn num_in(v: Option<&Value>, lo: f64, hi: f64) -> bool {
+    v.and_then(|x| x.as_f64()).is_some_and(|f| f.is_finite() && (lo..=hi).contains(&f))
+}
+
+fn int_in(v: Option<&Value>, lo: f64, hi: f64) -> bool {
+    v.and_then(|x| x.as_f64())
+        .is_some_and(|f| f.is_finite() && f.fract() == 0.0 && (lo..=hi).contains(&f))
+}
+
+fn rgb_ok(v: Option<&Value>) -> bool {
+    v.and_then(|x| x.as_array())
+        .is_some_and(|a| a.len() == 3 && a.iter().all(|c| num_in(Some(c), 0.0, 255.0)))
 }
 
 fn check_safe_file(root: &Path, rel: &Value, label: &str, issues: &mut Vec<String>) -> bool {
@@ -86,6 +103,37 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
         }
     }
     let doc_version = m.get("version").and_then(|v| version_of(v)).map(|f| f as i64).unwrap_or(0);
+    // spot channels (additive): names + jailed gray-asset files
+    if let Some(sc_val) = m.get("spotChannels") {
+        match sc_val.as_array() {
+            None => issues.push("spotChannels must be an array of { name, file }".into()),
+            Some(arr) => {
+                for (i, sc) in arr.iter().enumerate() {
+                    let sl = format!("spotChannels[{i}]");
+                    let o = sc.as_object();
+                    let name_ok = o.and_then(|m| m.get("name")).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
+                    if !name_ok {
+                        issues.push(format!("{sl}: name must be a non-empty string"));
+                    }
+                    let file_val = o.and_then(|m| m.get("file"));
+                    let file_ok = file_val
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| s.starts_with("images/") && !s.contains(".."));
+                    if !file_ok {
+                        let shown = file_val.and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_else(|| {
+                            file_val.map(|v| v.to_string()).unwrap_or_else(|| "undefined".into())
+                        });
+                        issues.push(format!("{sl}: file must be a project-relative images/ path ({shown})"));
+                    }
+                    if let Some(c) = o.and_then(|m| m.get("color")) {
+                        if !rgb_ok(Some(c)) {
+                            issues.push(format!("{sl}: color must be [r,g,b] in 0..255"));
+                        }
+                    }
+                }
+            }
+        }
+    }
     validate_review(root, m, doc_version, issues);
     let canvas = m.get("canvas");
     let (cw, ch) = match canvas {
@@ -198,6 +246,27 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
             issues.push(format!("{label}: duplicate id \"{id}\""));
         }
         seen.push(id);
+        if let Some(rc) = layer.get("recipe") {
+            let rco = rc.as_object();
+            let op_ok = rco.and_then(|o| o.get("op")).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
+            let params_ok = rco.and_then(|o| o.get("params")).is_some_and(|v| v.is_object());
+            if !op_ok || !params_ok {
+                issues.push(format!("{label}: recipe must be {{ op, params }} — what made the layer"));
+            }
+            if let Some(seed) = rco.and_then(|o| o.get("seed")) {
+                if !finite(seed) {
+                    issues.push(format!("{label}: recipe.seed must be a number"));
+                }
+            }
+            if let Some(inp) = rco.and_then(|o| o.get("input")) {
+                let io = inp.as_object();
+                let f_ok = io.and_then(|o| o.get("file")).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
+                let s_ok = io.and_then(|o| o.get("stamp")).and_then(|v| v.as_str()).is_some();
+                if !f_ok || !s_ok {
+                    issues.push(format!("{label}: recipe.input must be {{ file, stamp }} — what the op read"));
+                }
+            }
+        }
         let kind = layer.get("kind").and_then(|v| v.as_str());
         match kind {
             Some("adjustment") => {
@@ -239,12 +308,18 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                 if check_safe_file(root, &f, &format!("{label} ({id}) imageFile"), issues) {
                     let file = f.as_str().unwrap().to_lowercase();
                     let ext = file.rsplit('.').next().map(|e| format!(".{e}")).unwrap_or_default();
-                    if ext == ".exr" || ext == ".hdr" {
+                    if ext == ".exr" || ext == ".hdr" || ext == ".dpx" {
                         if version < 5 {
                             issues.push(format!("{label}: EXR/HDR layer images require version 5 ({file})"));
                         }
                     } else if !IMAGE_EXTS.contains(&ext.as_str()) {
-                        issues.push(format!("{label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr ({file})"));
+                        issues.push(format!("{label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr/.dpx ({file})"));
+                    } else if let Some(ss) = layer.get("smartSource") {
+                        let ok_ss = ss.as_str().is_some_and(|s| s.starts_with("images/") && !s.contains(".."));
+                        if !ok_ss {
+                            let shown = ss.as_str().map(|s| s.to_string()).unwrap_or_else(|| ss.to_string());
+                            issues.push(format!("{label}: smartSource must be a project-relative images/ path ({shown})"));
+                        }
                     } else if ext == ".png" && version < 5 {
                         // 16-bit PNG = deep layer — a v4 reader would drop it
                         if let Ok(mut head) = std::fs::File::open(root.join(&file)) {
@@ -368,6 +443,190 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
         }
         if layer.get("locked").map(|v| !v.is_boolean()).unwrap_or(false) {
             issues.push(format!("{label}: locked must be boolean"));
+        }
+        if let Some(mb) = layer.get("madeBy") {
+            if !matches!(mb.as_str(), Some("owner") | Some("agent")) {
+                issues.push(format!("{label}: madeBy must be \"owner\" or \"agent\""));
+            }
+        }
+        if let Some(tb) = layer.get("touchedBy") {
+            let ok = tb
+                .as_array()
+                .is_some_and(|a| a.iter().all(|w| matches!(w.as_str(), Some("owner") | Some("agent"))));
+            if !ok {
+                issues.push(format!("{label}: touchedBy is an array of \"owner\" / \"agent\""));
+            }
+        }
+        if let Some(ff) = layer.get("faceFit") {
+            if version < 14 {
+                issues.push(format!("{label}: faceFit requires version 14"));
+            } else {
+                let ffo = ff.as_object();
+                if !ffo.and_then(|o| o.get("rows")).is_some_and(|v| v.is_object()) {
+                    issues.push(format!("{label}.faceFit: rows required"));
+                }
+                if !ffo.and_then(|o| o.get("mult")).and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty()) {
+                    issues.push(format!("{label}.faceFit: mult grid required"));
+                }
+                if !ffo.and_then(|o| o.get("frgb")).is_some_and(|v| v.is_array())
+                    || !ffo.and_then(|o| o.get("fcov")).is_some_and(|v| v.is_array())
+                {
+                    issues.push(format!("{label}.faceFit: field required"));
+                }
+                for tbl in [
+                    "outline", "outlineL", "outlineR", "curtainInnerL", "curtainInnerR",
+                    "hairHalf", "hairHalfL", "hairHalfR",
+                ] {
+                    if let Some(a) = ffo.and_then(|o| o.get(tbl)) {
+                        let ok = a.as_array().is_some_and(|arr| {
+                            (6..=40).contains(&arr.len())
+                                && arr.iter().all(|p| {
+                                    p.as_array().is_some_and(|pair| {
+                                        pair.len() == 2 && pair[0].is_number() && pair[1].is_number()
+                                    })
+                                })
+                        });
+                        if !ok {
+                            issues.push(format!("{label}.faceFit.{tbl}: must be 6..40 [t, half] pairs"));
+                        }
+                    }
+                }
+                if let Some(hl) = ffo.and_then(|o| o.get("hairlineCols")) {
+                    let ok = hl.as_array().is_some_and(|arr| {
+                        (8..=400).contains(&arr.len()) && arr.iter().all(|v| num_in(Some(v), -0.3, 1.3))
+                    });
+                    if !ok {
+                        issues.push(format!("{label}.faceFit.hairlineCols: must be 8..400 faceH ratios in -0.3..1.3"));
+                    }
+                }
+                if let Some(eb) = ffo.and_then(|o| o.get("earBand")).filter(|v| !v.is_null()) {
+                    let ok = eb.as_object().is_some_and(|o| {
+                        o.get("top").is_some_and(|v| v.is_number()) && o.get("bot").is_some_and(|v| v.is_number())
+                    });
+                    if !ok {
+                        issues.push(format!("{label}.faceFit.earBand: must be {{ top, bot }} or null"));
+                    }
+                }
+                if let Some(ebs) = ffo.and_then(|o| o.get("earBands")).filter(|v| !v.is_null()) {
+                    match ebs.as_object() {
+                        Some(o) if o.contains_key("left") && o.contains_key("right") => {
+                            for k in ["left", "right"] {
+                                let Some(b) = o.get(k).filter(|v| !v.is_null()) else { continue };
+                                let ok = b.as_object().is_some_and(|bb| {
+                                    bb.get("top").is_some_and(|v| v.is_number())
+                                        && bb.get("bot").is_some_and(|v| v.is_number())
+                                        && bb.get("earring").map(|v| v.is_boolean()).unwrap_or(true)
+                                        && bb.get("poke").map(|v| v.is_number()).unwrap_or(true)
+                                        && bb.get("contour").map(|c| {
+                                            c.as_array().is_some_and(|arr| {
+                                                (4..=120).contains(&arr.len())
+                                                    && arr.iter().all(|p| {
+                                                        p.as_array().is_some_and(|tri| {
+                                                            tri.len() == 3
+                                                                && tri.iter().all(finite)
+                                                                && num_in(Some(&tri[0]), 0.0, 1.0)
+                                                        })
+                                                    })
+                                            })
+                                        }).unwrap_or(true)
+                                });
+                                if !ok {
+                                    issues.push(format!("{label}.faceFit.earBands.{k}: must be {{ top, bot, earring?, poke?, contour? }} or null"));
+                                }
+                            }
+                        }
+                        _ => issues.push(format!("{label}.faceFit.earBands: must be {{ left, right }} (each a band or null)")),
+                    }
+                }
+            }
+        }
+        if let Some(fp) = layer.get("faceParse") {
+            if version < 20 {
+                issues.push(format!("{label}: faceParse requires version 20"));
+            } else {
+                let fpo = fp.as_object();
+                let w_val = fpo.and_then(|o| o.get("W")).and_then(|v| v.as_f64()).filter(|x| x.is_finite() && x.fract() == 0.0 && *x >= 1.0);
+                let h_val = fpo.and_then(|o| o.get("H")).and_then(|v| v.as_f64()).filter(|x| x.is_finite() && x.fract() == 0.0 && *x >= 1.0);
+                match (w_val, h_val) {
+                    (Some(fw), Some(fh)) => {
+                        let rle = fpo.and_then(|o| o.get("rle")).and_then(|v| v.as_array());
+                        let rle_ok = rle.is_some_and(|arr| {
+                            !arr.is_empty()
+                                && arr.len() % 2 == 0
+                                && arr.len() <= MAX_FACE_PARSE_RLE
+                                && arr.iter().all(|v| v.as_f64().is_some_and(|x| x.is_finite() && x.fract() == 0.0 && x >= 0.0))
+                        });
+                        if !rle_ok {
+                            issues.push(format!("{label}: faceParse.rle must be 1..{MAX_FACE_PARSE_RLE} [count, class] pairs"));
+                        } else {
+                            let arr = rle.unwrap();
+                            let mut total: u64 = 0;
+                            let mut bad_class = false;
+                            for pair in arr.chunks_exact(2) {
+                                total += pair[0].as_f64().unwrap() as u64;
+                                if pair[1].as_f64().unwrap() > 18.0 {
+                                    bad_class = true;
+                                }
+                            }
+                            let expected = (fw as u64).saturating_mul(fh as u64);
+                            if total != expected {
+                                issues.push(format!("{label}: faceParse.rle counts must sum to W*H ({total} ≠ {expected})"));
+                            }
+                            if bad_class {
+                                issues.push(format!("{label}: faceParse class labels must be 0..18"));
+                            }
+                        }
+                    }
+                    _ => issues.push(format!("{label}: faceParse.W/H must be positive integers")),
+                }
+            }
+        }
+        if let Some(conv) = layer.get("conv") {
+            if version < 16 {
+                issues.push(format!("{label}: conv records require version 16"));
+            } else if let Some(arr) = conv.as_array() {
+                if arr.len() > MAX_CONV_RECORDS {
+                    issues.push(format!("{label}: conv exceeds {MAX_CONV_RECORDS} records"));
+                }
+                for (ci, cr) in arr.iter().enumerate() {
+                    let cl = format!("{label}.conv[{ci}]");
+                    let Some(co) = cr.as_object() else {
+                        issues.push(format!("{cl}: must be an object"));
+                        continue;
+                    };
+                    if !co.get("tool").and_then(|v| v.as_str()).is_some_and(|t| CONV_TOOLS.contains(&t)) {
+                        issues.push(format!("{cl}.tool: must be one of blur|smudge|warp|dodge|burn|sponge"));
+                    }
+                    match co.get("points").and_then(|v| v.as_array()) {
+                        Some(pts) if !pts.is_empty() && pts.len() <= MAX_CONV_POINTS => {
+                            for pt in pts {
+                                let po = pt.as_object();
+                                if !po.and_then(|o| o.get("x")).is_some_and(finite)
+                                    || !po.and_then(|o| o.get("y")).is_some_and(finite)
+                                {
+                                    issues.push(format!("{cl}.points: every point needs finite x/y"));
+                                    break;
+                                }
+                                if let Some(p) = po.and_then(|o| o.get("pressure")) {
+                                    if !num_in(Some(p), 0.0, 1.0) {
+                                        issues.push(format!("{cl}.points: pressure must be 0..1"));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        _ => issues.push(format!("{cl}.points: must be 1..{MAX_CONV_POINTS} points")),
+                    }
+                    if !num_in(co.get("size"), 1.0, 1000.0) {
+                        issues.push(format!("{cl}.size: must be 1..1000 px"));
+                    }
+                    if !num_in(co.get("strength"), 0.0, 1.0) {
+                        issues.push(format!("{cl}.strength: must be 0..1"));
+                    }
+                }
+            } else {
+                issues.push(format!("{label}: conv must be an array of records"));
+            }
         }
         if let Some(strokes) = layer.get("strokes") {
             if version < 13 {
@@ -786,13 +1045,445 @@ fn validate_adjustment(adj: Option<&Value>, label: &str, issues: &mut Vec<String
                 issues.push(format!("{label}: selective-color needs ranges"));
             }
         }
-        // kinds the TS validator checks field by field; this one takes them by
-        // name — a document that carries one is not refused here for carrying it
-        "gaussian-blur" | "progressive-blur" | "camera-raw" | "motion-blur" | "vignette" | "bloom" | "dither"
-        | "scanlines" | "tonal-contrast" | "rgb-split" | "lens-effects" | "sharpen" | "denoise" | "denoise-nlm"
-        | "field-blur" | "tilt-shift" | "iris-blur" | "radial-blur" | "halftone" | "lens-correction"
-        | "chromatic-aberration" | "defringe" | "lens-vignette" | "calibration" | "grain" | "add-noise" => {}
+        "gaussian-blur" => {
+            if !num_in(a.get("radius"), 0.1, 250.0) {
+                issues.push(format!("{label}: gaussian-blur.radius must be in [0.1, 250]"));
+            }
+        }
+        "progressive-blur" => {
+            for k in ["from", "to"] {
+                if !num_in(a.get(k), 0.0, 250.0) {
+                    issues.push(format!("{label}: progressive-blur.{k} must be in [0, 250]"));
+                }
+            }
+            for k in ["startX", "startY", "endX", "endY"] {
+                if let Some(v) = a.get(k) {
+                    if !finite(v) {
+                        issues.push(format!("{label}: progressive-blur.{k} must be a finite number (document px)"));
+                    }
+                }
+            }
+            for k in ["radial", "inverted"] {
+                if let Some(v) = a.get(k) {
+                    if !v.is_boolean() {
+                        issues.push(format!("{label}: progressive-blur.{k} must be boolean"));
+                    }
+                }
+            }
+        }
+        "camera-raw" => {
+            let pct = |issues: &mut Vec<String>, v: Option<&Value>, what: &str| {
+                if let Some(val) = v {
+                    if !num_in(Some(val), -100.0, 100.0) {
+                        issues.push(format!("{label}: camera-raw.{what} must be in [-100, 100]"));
+                    }
+                }
+            };
+            if let Some(e) = a.get("exposure") {
+                if !num_in(Some(e), -5.0, 5.0) {
+                    issues.push(format!("{label}: camera-raw.exposure must be in [-5, 5]"));
+                }
+            }
+            for k in ["contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "saturation", "vibrance"] {
+                pct(issues, a.get(k), k);
+            }
+            if let Some(cal) = a.get("calibration").and_then(|v| v.as_object()) {
+                for k in ["redHue", "redSaturation", "greenHue", "greenSaturation", "blueHue", "blueSaturation"] {
+                    pct(issues, cal.get(k), &format!("calibration.{k}"));
+                }
+            }
+            if let Some(mixer) = a.get("mixer").and_then(|v| v.as_object()) {
+                for k in ["hue", "saturation", "luminance"] {
+                    if let Some(list) = mixer.get(k) {
+                        let ok = list.as_array().is_some_and(|arr| {
+                            arr.len() == 8 && arr.iter().all(|v| num_in(Some(v), -100.0, 100.0))
+                        });
+                        if !ok {
+                            issues.push(format!("{label}: camera-raw.mixer.{k} must be 8 numbers in [-100, 100]"));
+                        }
+                    }
+                }
+            }
+            if let Some(param) = a.get("parametric").and_then(|v| v.as_object()) {
+                for k in ["shadows", "darks", "lights", "highlights"] {
+                    pct(issues, param.get(k), &format!("parametric.{k}"));
+                }
+            }
+            if let Some(grading) = a.get("grading").and_then(|v| v.as_object()) {
+                for k in ["shadows", "midtones", "highlights", "global"] {
+                    if let Some(wheel) = grading.get(k).and_then(|v| v.as_object()) {
+                        if let Some(h) = wheel.get("hue") {
+                            if !num_in(Some(h), 0.0, 360.0) {
+                                issues.push(format!("{label}: camera-raw.grading.{k}.hue must be in [0, 360]"));
+                            }
+                        }
+                        if let Some(s) = wheel.get("saturation") {
+                            if !num_in(Some(s), 0.0, 100.0) {
+                                issues.push(format!("{label}: camera-raw.grading.{k}.saturation must be in [0, 100]"));
+                            }
+                        }
+                        pct(issues, wheel.get("luminance"), &format!("grading.{k}.luminance"));
+                    }
+                }
+                if let Some(bl) = grading.get("blending") {
+                    if !num_in(Some(bl), 0.0, 100.0) {
+                        issues.push(format!("{label}: camera-raw.grading.blending must be in [0, 100]"));
+                    }
+                }
+                pct(issues, grading.get("balance"), "grading.balance");
+            }
+        }
+        "motion-blur" => {
+            if !num_in(a.get("angle"), -90.0, 90.0) {
+                issues.push(format!("{label}: motion-blur.angle must be in [-90, 90]"));
+            }
+            if !num_in(a.get("distance"), 1.0, 2000.0) {
+                issues.push(format!("{label}: motion-blur.distance must be in [1, 2000]"));
+            }
+        }
+        "vignette" => {
+            for k in ["amount", "feather"] {
+                if !num_in(a.get(k), 0.0, 1.0) {
+                    issues.push(format!("{label}: vignette.{k} must be in [0, 1]"));
+                }
+            }
+        }
+        "bloom" => {
+            if !num_in(a.get("size"), 1.0, 100.0) {
+                issues.push(format!("{label}: bloom.size must be in [1, 100]"));
+            }
+            if !num_in(a.get("threshold"), 0.0, 255.0) {
+                issues.push(format!("{label}: bloom.threshold must be in [0, 255]"));
+            }
+            if !num_in(a.get("intensity"), 0.0, 1.0) {
+                issues.push(format!("{label}: bloom.intensity must be in [0, 1]"));
+            }
+        }
+        "dither" => {
+            if !matches!(a.get("matrix").and_then(|v| v.as_str()), Some("bayer2" | "bayer4" | "bayer8")) {
+                issues.push(format!("{label}: dither.matrix must be bayer2|bayer4|bayer8"));
+            }
+            if !num_in(a.get("strength"), 0.0, 1.0) {
+                issues.push(format!("{label}: dither.strength must be in [0, 1]"));
+            }
+        }
+        "scanlines" => {
+            if !int_in(a.get("spacing"), 1.0, 16.0) {
+                issues.push(format!("{label}: scanlines.spacing must be an integer in [1, 16]"));
+            }
+            if !int_in(a.get("thickness"), 1.0, 16.0) {
+                issues.push(format!("{label}: scanlines.thickness must be an integer in [1, 16]"));
+            }
+            if !num_in(a.get("opacity"), 0.0, 1.0) {
+                issues.push(format!("{label}: scanlines.opacity must be in [0, 1]"));
+            }
+        }
+        "tonal-contrast" => {
+            for k in ["highlight", "mid", "shadow"] {
+                if !num_in(a.get(k), -100.0, 100.0) {
+                    issues.push(format!("{label}: tonal-contrast.{k} must be in [-100, 100]"));
+                }
+            }
+        }
+        "rgb-split" => {
+            if !num_in(a.get("amount"), 0.0, 200.0) {
+                issues.push(format!("{label}: rgb-split.amount must be in [0, 200]"));
+            }
+            if let Some(r) = a.get("radial") {
+                if !r.is_boolean() {
+                    issues.push(format!("{label}: rgb-split.radial must be a boolean"));
+                }
+            }
+            if !num_in(a.get("blur"), 0.0, 100.0) {
+                issues.push(format!("{label}: rgb-split.blur must be in [0, 100]"));
+            }
+        }
+        "lens-effects" => {
+            const EFFECTS: [&str; 6] = ["anamorphic", "starburst", "mist", "prism", "bokeh", "volumetric"];
+            const SHAPES: [&str; 4] = ["round", "hexagon", "oval", "cats-eye"];
+            if !a.get("effect").and_then(|v| v.as_str()).is_some_and(|e| EFFECTS.contains(&e)) {
+                issues.push(format!("{label}: lens-effects.effect must be one of {}", EFFECTS.join("/")));
+            }
+            let range = |issues: &mut Vec<String>, k: &str, lo: f64, hi: f64| {
+                if !num_in(a.get(k), lo, hi) {
+                    issues.push(format!("{label}: lens-effects.{k} must be in [{lo}, {hi}]"));
+                }
+            };
+            range(issues, "threshold", 50.0, 100.0);
+            range(issues, "flareAmount", 0.0, 100.0);
+            range(issues, "flareLength", 1.0, 100.0);
+            range(issues, "flareBlue", 0.0, 100.0);
+            range(issues, "starAmount", 0.0, 100.0);
+            range(issues, "starLength", 2.0, 40.0);
+            if !a.get("starPoints").and_then(|v| v.as_f64()).is_some_and(|p| matches!(p as i64, 4 | 6 | 8 | 12 | 14) && p.fract() == 0.0) {
+                issues.push(format!("{label}: lens-effects.starPoints must be 4/6/8/12/14"));
+            }
+            range(issues, "starAngle", -180.0, 180.0);
+            range(issues, "mistStrength", 0.0, 100.0);
+            range(issues, "mistSize", 0.0, 100.0);
+            range(issues, "prismAmount", 0.0, 100.0);
+            if !int_in(a.get("prismCopies"), 1.0, 8.0) {
+                issues.push(format!("{label}: lens-effects.prismCopies must be an integer in [1, 8]"));
+            }
+            range(issues, "prismOffset", 0.0, 50.0);
+            range(issues, "prismAngle", -180.0, 180.0);
+            if let Some(bw) = a.get("prismBothWays") {
+                if !bw.is_boolean() {
+                    issues.push(format!("{label}: lens-effects.prismBothWays must be a boolean"));
+                }
+            }
+            range(issues, "prismBlur", 0.0, 100.0);
+            range(issues, "prismFringe", 0.0, 100.0);
+            range(issues, "bokehRadius", 0.5, 6.0);
+            range(issues, "bokehBrightness", 0.0, 100.0);
+            range(issues, "bokehRing", 0.0, 100.0);
+            if !a.get("bokehShape").and_then(|v| v.as_str()).is_some_and(|s| SHAPES.contains(&s)) {
+                issues.push(format!("{label}: lens-effects.bokehShape must be one of {}", SHAPES.join("/")));
+            }
+            if a.get("volumetricAmount").is_some() { range(issues, "volumetricAmount", 0.0, 100.0); }
+            if a.get("volumetricDecay").is_some() { range(issues, "volumetricDecay", 0.0, 100.0); }
+            if a.get("volumetricLength").is_some() { range(issues, "volumetricLength", 1.0, 100.0); }
+            for k in ["volumetricX", "volumetricY"] {
+                if let Some(v) = a.get(k) {
+                    if !num_in(Some(v), -1.0, 1.0) {
+                        issues.push(format!("{label}: lens-effects.{k} must be -1 (auto) or in [0, 1]"));
+                    }
+                }
+            }
+        }
+        "sharpen" => {
+            if !num_in(a.get("amount"), 0.0, 100.0) {
+                issues.push(format!("{label}: sharpen.amount must be in [0, 100]"));
+            }
+            if !num_in(a.get("radius"), 1.0, 10.0) {
+                issues.push(format!("{label}: sharpen.radius must be in [1, 10]"));
+            }
+        }
+        "denoise" => {
+            if !num_in(a.get("strength"), 0.0, 100.0) {
+                issues.push(format!("{label}: denoise.strength must be in [0, 100]"));
+            }
+        }
+        "denoise-nlm" => {
+            if !num_in(a.get("strength"), 0.0, 100.0) {
+                issues.push(format!("{label}: denoise-nlm.strength must be in [0, 100]"));
+            }
+            for k in ["preserveDetails", "colorNoise"] {
+                if let Some(v) = a.get(k) {
+                    if !num_in(Some(v), 0.0, 100.0) {
+                        issues.push(format!("{label}: denoise-nlm.{k} must be in [0, 100]"));
+                    }
+                }
+            }
+        }
+        "wave" => {
+            if let Some(g) = a.get("generators") {
+                if !int_in(Some(g), 1.0, 64.0) {
+                    issues.push(format!("{label}: wave.generators must be an integer in [1, 64]"));
+                }
+            }
+            for (k, lo, hi) in [("wavelength", 1.0, 999.0), ("amplitude", 0.0, 999.0)] {
+                let ok = a.get(k).and_then(|v| v.as_array()).is_some_and(|pair| {
+                    pair.len() == 2 && pair.iter().all(|v| num_in(Some(v), lo, hi))
+                });
+                if !ok {
+                    issues.push(format!("{label}: wave.{k} must be [min, max] numbers in [{lo}, {hi}] (min <= max not required — max(min−max, 0) clamps the ramp)"));
+                }
+            }
+            if let Some(s) = a.get("shape") {
+                if !matches!(s.as_str(), Some("sine" | "triangle" | "square")) {
+                    issues.push(format!("{label}: wave.shape must be sine | triangle | square"));
+                }
+            }
+            if let Some(u) = a.get("undefinedAreas") {
+                if !matches!(u.as_str(), Some("clamp" | "wrap" | "transparent")) {
+                    issues.push(format!("{label}: wave.undefinedAreas must be clamp | wrap | transparent"));
+                }
+            }
+            if let Some(s) = a.get("seed") {
+                if !s.as_f64().is_some_and(|x| x.is_finite() && x.fract() == 0.0 && x >= 0.0) {
+                    issues.push(format!("{label}: wave.seed must be a non-negative integer"));
+                }
+            }
+        }
+        "field-blur" => {
+            match a.get("pins").and_then(|v| v.as_array()) {
+                Some(pins) if !pins.is_empty() && pins.len() <= 32 => {
+                    for (i, pin) in pins.iter().enumerate() {
+                        let po = pin.as_object();
+                        if !po.and_then(|o| o.get("x")).is_some_and(finite)
+                            || !po.and_then(|o| o.get("y")).is_some_and(finite)
+                        {
+                            issues.push(format!("{label}: field-blur.pins[{i}] needs numeric x/y"));
+                        }
+                        if !num_in(po.and_then(|o| o.get("blur")), 0.0, 250.0) {
+                            issues.push(format!("{label}: field-blur.pins[{i}].blur must be in [0, 250]"));
+                        }
+                    }
+                    check_bokeh(a.get("bokeh"), label, issues);
+                }
+                _ => issues.push(format!("{label}: field-blur.pins must hold 1..32 pins")),
+            }
+        }
+        "tilt-shift" => {
+            if !num_in(a.get("blur"), 0.0, 250.0) {
+                issues.push(format!("{label}: tilt-shift.blur must be in [0, 250]"));
+            }
+            if let Some(ang) = a.get("angle") {
+                if !num_in(Some(ang), -180.0, 180.0) {
+                    issues.push(format!("{label}: tilt-shift.angle must be in [-180, 180]"));
+                }
+            }
+            for k in ["center", "band", "falloff"] {
+                if let Some(v) = a.get(k) {
+                    if !num_in(Some(v), 0.0, 1.0) {
+                        issues.push(format!("{label}: tilt-shift.{k} must be in [0, 1]"));
+                    }
+                }
+            }
+            check_bokeh(a.get("bokeh"), label, issues);
+        }
+        "iris-blur" => {
+            for k in ["cx", "cy", "rx", "ry", "blur"] {
+                if !a.get(k).and_then(|v| v.as_f64()).is_some_and(|x| x.is_finite() && x >= 0.0) {
+                    issues.push(format!("{label}: iris-blur.{k} must be a number ≥ 0"));
+                }
+            }
+            if let Some(ang) = a.get("angle") {
+                if !num_in(Some(ang), -180.0, 180.0) {
+                    issues.push(format!("{label}: iris-blur.angle must be in [-180, 180]"));
+                }
+            }
+            if let Some(f) = a.get("feather") {
+                if !num_in(Some(f), 0.0, 1.0) {
+                    issues.push(format!("{label}: iris-blur.feather must be in [0, 1]"));
+                }
+            }
+            check_bokeh(a.get("bokeh"), label, issues);
+        }
+        "radial-blur" => {
+            let mode = a.get("mode").and_then(|v| v.as_str());
+            if !matches!(mode, Some("spin" | "zoom")) {
+                issues.push(format!("{label}: radial-blur.mode must be \"spin\" or \"zoom\""));
+            }
+            let max = if mode == Some("zoom") { 200.0 } else { 360.0 };
+            if !num_in(a.get("amount"), 0.0, max) {
+                issues.push(format!("{label}: radial-blur.amount must be in [0, {max}]"));
+            }
+            for k in ["centerX", "centerY"] {
+                if let Some(v) = a.get(k) {
+                    if !finite(v) {
+                        issues.push(format!("{label}: radial-blur.{k} must be a number"));
+                    }
+                }
+            }
+        }
+        "halftone" => {
+            if !int_in(a.get("size"), 1.0, 128.0) {
+                issues.push(format!("{label}: halftone.size must be an integer in [1, 128]"));
+            }
+            if !matches!(a.get("shape").and_then(|v| v.as_str()), Some("circle" | "dot" | "line")) {
+                issues.push(format!("{label}: halftone.shape must be circle/dot/line"));
+            }
+            if let Some(c) = a.get("contrast") {
+                if !num_in(Some(c), -100.0, 100.0) {
+                    issues.push(format!("{label}: halftone.contrast must be in [-100, 100]"));
+                }
+            }
+            for k in ["color", "background"] {
+                if let Some(v) = a.get(k) {
+                    if !rgb_ok(Some(v)) {
+                        issues.push(format!("{label}: halftone.{k} must be [r,g,b] in [0, 255]"));
+                    }
+                }
+            }
+        }
+        "lens-correction" => {
+            if !num_in(a.get("distortion"), -100.0, 100.0) {
+                issues.push(format!("{label}: lens-correction.distortion must be in [-100, 100]"));
+            }
+        }
+        "chromatic-aberration" => {
+            if !num_in(a.get("amount"), 0.0, 100.0) {
+                issues.push(format!("{label}: chromatic-aberration.amount must be in [0, 100]"));
+            }
+        }
+        "defringe" => {
+            for k in ["purpleAmount", "greenAmount"] {
+                if !num_in(a.get(k), 0.0, 100.0) {
+                    issues.push(format!("{label}: defringe.{k} must be in [0, 100]"));
+                }
+            }
+            for k in ["purpleHueLow", "purpleHueHigh", "greenHueLow", "greenHueHigh"] {
+                if !num_in(a.get(k), 0.0, 360.0) {
+                    issues.push(format!("{label}: defringe.{k} must be in [0, 360]"));
+                }
+            }
+        }
+        "lens-vignette" => {
+            if !num_in(a.get("amount"), -100.0, 100.0) {
+                issues.push(format!("{label}: lens-vignette.amount must be in [-100, 100]"));
+            }
+            if !num_in(a.get("midpoint"), 0.0, 100.0) {
+                issues.push(format!("{label}: lens-vignette.midpoint must be in [0, 100]"));
+            }
+        }
+        "calibration" => {
+            for k in ["shadowTint", "redHue", "redSaturation", "greenHue", "greenSaturation", "blueHue", "blueSaturation"] {
+                if !num_in(a.get(k), -100.0, 100.0) {
+                    issues.push(format!("{label}: calibration.{k} must be in [-100, 100]"));
+                }
+            }
+        }
+        "grain" => {
+            if !num_in(a.get("amount"), 0.0, 400.0) {
+                issues.push(format!("{label}: grain.amount must be in [0, 400]"));
+            }
+            if !int_in(a.get("size"), 1.0, 10.0) {
+                issues.push(format!("{label}: grain.size must be an integer in [1, 10]"));
+            }
+            if let Some(s) = a.get("seed") {
+                if !s.as_f64().is_some_and(|x| x.is_finite() && x.fract() == 0.0) {
+                    issues.push(format!("{label}: grain.seed must be an integer"));
+                }
+            }
+        }
+        "add-noise" => {
+            if !num_in(a.get("amount"), 0.1, 400.0) {
+                issues.push(format!("{label}: add-noise.amount must be in [0.1, 400]"));
+            }
+            for k in ["gaussian", "monochromatic"] {
+                if let Some(v) = a.get(k) {
+                    if !v.is_boolean() {
+                        issues.push(format!("{label}: add-noise.{k} must be boolean"));
+                    }
+                }
+            }
+            if let Some(s) = a.get("seed") {
+                if !s.as_f64().is_some_and(|x| x.is_finite() && x.fract() == 0.0) {
+                    issues.push(format!("{label}: add-noise.seed must be an integer"));
+                }
+            }
+        }
         other => issues.push(format!("{label}: unknown adjustment type \"{other}\"")),
+    }
+}
+
+fn check_bokeh(bokeh: Option<&Value>, label: &str, issues: &mut Vec<String>) {
+    let Some(v) = bokeh else { return };
+    if v.is_null() {
+        return;
+    }
+    let Some(b) = v.as_object() else {
+        issues.push(format!("{label}: bokeh must be an object"));
+        return;
+    };
+    for k in ["brightness", "saturation", "threshold"] {
+        if let Some(val) = b.get(k) {
+            if !num_in(Some(val), 0.0, 1.0) {
+                issues.push(format!("{label}: bokeh.{k} must be in [0, 1]"));
+            }
+        }
     }
 }
 
@@ -1208,5 +1899,43 @@ mod tests {
         let dup_mark = serde_json::json!({ "id": "r-1", "rect": [0, 0, 5, 5], "text": "dup", "by": "agent", "at": 1000 });
         assert!(run(serde_json::json!({ "marks": [dup_mark], "revisions": [good_rev] }), 26).iter().any(|i| i.contains("is duplicated")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fine_grained_adjustments_and_layer_fields_match_ts_loader() {
+        // adjustments: out-of-range fields caught, valid accepted
+        let bad_gb = serde_json::json!({ "id": "a", "kind": "adjustment", "adjustment": { "type": "gaussian-blur", "radius": 0.0 } });
+        assert!(issues_of(serde_json::json!(26), serde_json::json!([bad_gb])).iter().any(|i| i.contains("gaussian-blur.radius")));
+        let ok_gb = serde_json::json!({ "id": "a", "kind": "adjustment", "adjustment": { "type": "gaussian-blur", "radius": 4.5 } });
+        assert_eq!(issues_of(serde_json::json!(26), serde_json::json!([ok_gb])), Vec::<String>::new());
+
+        let bad_wave = serde_json::json!({ "id": "a", "kind": "adjustment", "adjustment": { "type": "wave", "wavelength": [0, 10], "amplitude": [1, 5] } });
+        assert!(issues_of(serde_json::json!(26), serde_json::json!([bad_wave])).iter().any(|i| i.contains("wave.wavelength")));
+        let ok_wave = serde_json::json!({ "id": "a", "kind": "adjustment", "adjustment": { "type": "wave", "wavelength": [10, 20], "amplitude": [2, 8], "shape": "sine" } });
+        assert_eq!(issues_of(serde_json::json!(26), serde_json::json!([ok_wave])), Vec::<String>::new());
+
+        // recipe, madeBy, touchedBy, faceParse, conv
+        let mut l = image();
+        l.as_object_mut().unwrap().insert("recipe".into(), serde_json::json!({ "op": "warp", "params": {}, "input": { "file": 7 } }));
+        assert!(issues_of(serde_json::json!(26), serde_json::json!([l])).iter().any(|i| i.contains("recipe.input")));
+
+        let mut l2 = image();
+        l2.as_object_mut().unwrap().insert("madeBy".into(), serde_json::json!("alien"));
+        l2.as_object_mut().unwrap().insert("touchedBy".into(), serde_json::json!(["owner", "bot"]));
+        let iss2 = issues_of(serde_json::json!(26), serde_json::json!([l2]));
+        assert!(iss2.iter().any(|i| i.contains("madeBy")));
+        assert!(iss2.iter().any(|i| i.contains("touchedBy")));
+
+        let mut l3 = image();
+        l3.as_object_mut().unwrap().insert("faceParse".into(), serde_json::json!({ "W": 4, "H": 4, "rle": [10, 1] }));
+        assert!(issues_of(serde_json::json!(20), serde_json::json!([l3])).iter().any(|i| i.contains("sum to W*H")));
+        let mut l3ok = image();
+        l3ok.as_object_mut().unwrap().insert("faceParse".into(), serde_json::json!({ "W": 4, "H": 4, "rle": [16, 1] }));
+        assert_eq!(issues_of(serde_json::json!(20), serde_json::json!([l3ok])), Vec::<String>::new());
+
+        let mut l4 = image();
+        l4.as_object_mut().unwrap().insert("conv".into(), serde_json::json!([{ "tool": "blur", "points": [{ "x": 1, "y": 1 }], "size": 20, "strength": 0.5 }]));
+        assert!(issues_of(serde_json::json!(15), serde_json::json!([l4])).iter().any(|i| i.contains("version 16")));
+        assert_eq!(issues_of(serde_json::json!(16), serde_json::json!([l4])), Vec::<String>::new());
     }
 }

@@ -7908,7 +7908,7 @@ re-sweep the ledger to see what is closed versus still open.
 3. **Rust engine mirror gaps (intentionally behind TS per 2026-11-28 "TS first, Rust mirrors" rule).**
    - Five portrait ops (`portraitTone`, `portraitGlaze`, `portraitFeatures`, `portraitInk`, `portraitDetail`): now unblocked for Rust mirroring since the face line is closed.
    - Solid fill layer `kind: "solid"`: *(Closed 2026-12-03, see below — 8-bit, 16-bit deep, PSD export, `addLayer`, and `toneBands` all mirrored at 0-delta.)*
-   - Fine-grained field validation in `engine-rs/src/validate.rs`: tracks format v28 and checks `revisions`, `marks`, selection context, and mask strokes, while internal fields of v14–v26 additions (27 newer adjustment kinds, `conv`, `faceFit`, paths, puppet-warp metadata) are allowed by name only with TS `src/loader.ts` remaining authoritative.
+   - Fine-grained field validation in `engine-rs/src/validate.rs`: *(Closed 2026-12-03, see below — all 27 remaining adjustment kinds incl. `wave` + `bokeh`, `spotChannels`, `recipe`/`recipe.input`, `.dpx`/`smartSource`, `madeBy`/`touchedBy`, `faceFit`, `faceParse`, `conv`, and `MAX_LAYERS = 10_000` ported; validate parity 78 → 98.)*
 4. **Editor & review polish tails (non-blocking, pick as needed).**
    - Brush / mask edge cases: mixer brush and canvas grain on masks still fall back to the legacy density brush; selection planes > 262,144 bytes encoded fall back silently to density brush without UI notice (a compressed `enc` such as zlib would remove that ceiling); flow, pressure-size, and advanced brush settings are still session-only (not persisted).
    - Convolution brushes (blur/smudge/liquify/dodge/burn/sponge) lag on large multi-layer documents (e.g. 1424×1796 × 54 layers) because each pointer move re-composites all layers.
@@ -7950,4 +7950,14 @@ First unit of closing the Rust engine mirror gaps:
   - `scripts/rust-ops-parity.mjs`: added section 3e (7 checks: `addLayer solid` v25 bump, 8-bit render 0-delta with soft mask/transform/multiply/clip, 16-bit deep render 0-delta with rotation/multiply/clip, invalid color refusal, and `toneBands` curves/masks/0-delta render).
 - **Under the split.** Planned on GLM-5.4 as `scratch/rust-mirror-m1/m1.patch` (6 files incl. new `tone_bands.rs`, +1071/−28) and dry-run verified in a throwaway worktree; executed by the `executor` subagent (GLM-5.3-Flash) in 10 tool uses (~4.7 min) with zero deviation.
 - **Measured here.** Typecheck + full test suite (one command, once): **705 passed, 0 failed**. Rust 5-way parity: `ops` PASS (incl. 7 new checks and 3× 0-delta renders), `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate` 78/0. `cargo test`: **123 + 174 + 0** (+2 new unit tests).
+
+## 2026-12-03 — Rust mirror: fine-grained validator parity (`engine-rs/src/validate.rs`)
+
+Second unit of closing the Rust engine mirror gaps:
+
+- **What landed.**
+  - `engine-rs/src/validate.rs`: ported every remaining field-by-field rule from `src/loader.ts` — all 27 adjustment kinds previously allowed by name only (or missing `wave`) plus `check_bokeh`, top-level `spotChannels`, layer-level `recipe` & `recipe.input`, `.dpx` extension & `smartSource`, provenance `madeBy` / `touchedBy`, v14/v15/v19 `faceFit`, v20 `faceParse` (RLE sum + class range `0..18`), v16 `conv` records, and `MAX_LAYERS = 10_000`, plus unit test `fine_grained_adjustments_and_layer_fields_match_ts_loader`.
+  - `scripts/rust-validate-parity.mjs`: upgraded `input-bad` from TS-only to both engines and added 20 positive/negative parity cases covering adjustments (incl. `wave` & `bokeh`), `spotChannels`, `madeBy`/`touchedBy`, `smartSource`, `faceFit`, `faceParse`, and `conv` (78 → 98).
+- **Under the split.** Planned on GLM-5.4 as `scratch/rust-mirror-m2/m2.patch` (2 files, +764/−16) and dry-run verified in a throwaway worktree; executed by the `executor` subagent (GLM-5.3-Flash) in 12 tool uses (~4.8 min) with zero deviation.
+- **Measured here.** Typecheck + full test suite (one command, once): **705 passed, 0 failed**. Rust 5-way parity: `ops` PASS, `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate` **98/0** (+20). `cargo test`: **123 + 175 + 0** (+1 new unit test).
 

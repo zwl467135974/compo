@@ -109,12 +109,8 @@ refuse(make('sel-dims', { version: 27, layers: [{ ...image, strokes: [{ ...plain
 agree(make('v25-solid', { version: 25, layers: [image, solid] }), 'a solid layer (v25)');
 agree(make('v26-input', { version: 26, layers: [{ ...image, recipe: { op: 'warp', by: 'agent', at: 1, params: { id: 'pic' }, input: { file: 'images/gone.png', stamp: '12:345.6', transform: { x: 1, y: 2 } } } }] }), 'a recipe with an input the project no longer holds (it is a record, not a file to check)');
 agree(make('v26-tail', { version: 26, layers: [{ ...image, recipe: { op: 'cleanMatte', by: 'owner', at: 1, params: {}, input: { file: 'images/a.png', stamp: '12:345' } } }, { ...solid, recipe: { op: 'toneBands', part: 'tone 2', by: 'owner', at: 1, params: {}, seed: 7 } }] }), 'recipes by both hands, with and without an input');
-// what a recipe's input has to look like (v26): the TS validator's rule
-{
-  const dir = make('input-bad', { version: 26, layers: [{ ...image, recipe: { op: 'warp', params: {}, input: { file: 7 } } }] });
-  const t = ts(dir);
-  say(t.status !== 0 && /recipe\.input must be \{ file, stamp \}/.test(`${t.stdout}${t.stderr}`), 'a recipe input without its file and stamp: refused by the TS', `ts exit ${t.status}: ${last(t)}`);
-}
+// what a recipe's input has to look like (v26): both validators enforce the same rule
+refuse(make('input-bad', { version: 26, layers: [{ ...image, recipe: { op: 'warp', params: {}, input: { file: 7 } } }] }), 'a recipe input without its file and stamp', /recipe\.input must be \{ file, stamp \}/);
 // the solid layer's own rules
 refuse(make('solid-bare', { version: 26, layers: [{ id: 'flat', kind: 'solid' }] }), 'a solid layer without its colour', /solid/);
 refuse(make('solid-colour', { version: 26, layers: [{ id: 'flat', kind: 'solid', solid: { color: [1, 2, 300] } }] }), 'a solid layer with a colour past 255', /solid/);
@@ -154,6 +150,29 @@ agree(make('rev-mask-v28', { version: 28, layers: [image], revisions: [{ ...good
 refuse(make('rev-missing-ov', { version: 26, layers: [image], revisions: [{ ...goodRev, overlay: 'images/missing.png' }] }, revFiles), 'a revision whose overlay file is missing', /missing\.png/);
 refuse(make('mark-bad-rect', { version: 26, layers: [image], marks: [{ ...goodMark, rect: [0, 0, -4, 8] }] }, revFiles), 'a mark with a negative rect width', /rect must be/);
 refuse(make('review-dup-id', { version: 26, layers: [image], marks: [{ ...goodMark, id: 'r-1' }], revisions: [goodRev] }, revFiles), 'duplicate id shared by a mark and a revision', /is duplicated/);
+
+// fine-grained field parity (M2): adjustments (incl. wave + bokeh), spotChannels,
+// recipe, madeBy/touchedBy, smartSource, faceFit, faceParse, conv
+refuse(make('adj-gb-bad', { version: 26, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'gaussian-blur', radius: 0 } }] }), 'gaussian-blur with radius 0', /gaussian-blur\.radius/);
+agree(make('adj-gb-ok', { version: 26, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'gaussian-blur', radius: 5 } }] }), 'gaussian-blur with valid radius');
+refuse(make('adj-cr-bad', { version: 26, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'camera-raw', exposure: 9, mixer: { hue: [1, 2] } } }] }), 'camera-raw with out-of-range exposure and short mixer', /camera-raw\.exposure/);
+refuse(make('adj-ts-bokeh', { version: 26, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'tilt-shift', blur: 8, bokeh: { brightness: 2 } } }] }), 'tilt-shift with out-of-range bokeh', /bokeh\.brightness/);
+refuse(make('adj-wave-bad', { version: 26, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'wave', wavelength: [0, 10], amplitude: [1, 5] } }] }), 'wave with wavelength below 1', /wave\.wavelength/);
+agree(make('adj-wave-ok', { version: 26, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'wave', wavelength: [8, 24], amplitude: [2, 10], shape: 'triangle', undefinedAreas: 'wrap' } }] }), 'well-formed wave adjustment');
+refuse(make('adj-grain-bad', { version: 26, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'grain', amount: 50, size: 1.5 } }] }), 'grain with non-integer size', /grain\.size/);
+refuse(make('adj-nlm-bad', { version: 26, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'denoise-nlm', strength: 150 } }] }), 'denoise-nlm with strength past 100', /denoise-nlm\.strength/);
+refuse(make('spot-bad', { version: 26, layers: [image], spotChannels: [{ name: '', file: '../escape.png' }] }), 'spotChannels with empty name and escaped path', /spotChannels\[0\]/);
+agree(make('spot-ok', { version: 26, layers: [image], spotChannels: [{ name: 'PANTONE 185', file: 'images/a.png', color: [220, 20, 40] }] }), 'well-formed spotChannels');
+refuse(make('prov-bad', { version: 26, layers: [{ ...image, madeBy: 'bot', touchedBy: ['owner', 'x'] }] }), 'layer with invalid madeBy and touchedBy', /madeBy|touchedBy/);
+refuse(make('smart-bad', { version: 26, layers: [{ ...image, smartSource: '../raw.psd' }] }), 'layer with escaped smartSource', /smartSource/);
+refuse(make('facefit-v13', { version: 13, layers: [{ ...image, faceFit: { rows: {}, mult: [1], frgb: [], fcov: [] } }] }), 'faceFit at v13 refused', /faceFit requires version 14/);
+agree(make('facefit-v14', { version: 14, layers: [{ ...image, faceFit: { rows: {}, mult: [1], frgb: [], fcov: [] } }] }), 'faceFit at v14 accepted');
+refuse(make('faceparse-sum', { version: 20, layers: [{ ...image, faceParse: { W: 4, H: 4, rle: [12, 1] } }] }), 'faceParse rle not summing to W*H', /sum to W\*H/);
+refuse(make('faceparse-cls', { version: 20, layers: [{ ...image, faceParse: { W: 4, H: 4, rle: [16, 25] } }] }), 'faceParse class label past 18', /class labels must be 0\.\.18/);
+agree(make('faceparse-ok', { version: 20, layers: [{ ...image, faceParse: { W: 4, H: 4, rle: [16, 1] } }] }), 'well-formed faceParse at v20');
+refuse(make('conv-v15', { version: 15, layers: [{ ...image, conv: [{ tool: 'blur', points: [{ x: 1, y: 1 }], size: 10, strength: 0.5 }] }] }), 'conv records at v15 refused', /conv records require version 16/);
+refuse(make('conv-bad-tool', { version: 16, layers: [{ ...image, conv: [{ tool: 'paint', points: [{ x: 1, y: 1 }], size: 10, strength: 0.5 }] }] }), 'conv record with unknown tool', /conv\[0\]\.tool/);
+agree(make('conv-ok', { version: 16, layers: [{ ...image, conv: [{ tool: 'smudge', points: [{ x: 1, y: 1, pressure: 0.8 }], size: 16, strength: 0.6 }] }] }), 'well-formed conv record at v16');
 
 rmSync(TMP, { recursive: true, force: true });
 console.log(`validate parity: ${passed} passed, ${failed} failed`);

@@ -5274,7 +5274,7 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 3. **双引擎镜像缺口（按 11-28「TS 先做，Rust 后续镜像」约定有意后置）。**
    - 肖像 5 个 op（`portraitTone` / `portraitGlaze` / `portraitFeatures` / `portraitInk` / `portraitDetail`）：随着人脸线收官，现已解封，可按需镜像进 Rust。
    - 纯色层 `kind: "solid"`：*（已于 2026-12-03 关闭，见下文——8 位、16 位深色、PSD 导出、`addLayer` 与 `toneBands` 全部 0-delta 镜像。）*
-   - `engine-rs/src/validate.rs` 细粒度字段校验：已跟到 v28 并覆盖 `revisions`、`marks`、选区上下文与蒙版笔画，但 v14–v26 其余新增字段（27 种新调整层的内部参数、`conv`、`faceFit`、路径、操控变形元数据）目前仅按名字放行，细检仍以 TS `src/loader.ts` 为权威。
+   - `engine-rs/src/validate.rs` 细粒度字段校验：*（已于 2026-12-03 关闭，见下文——27 种调整层含 `wave` 与 `bokeh`、`spotChannels`、`recipe`/`recipe.input`、`.dpx`/`smartSource`、`madeBy`/`touchedBy`、`faceFit`、`faceParse`、`conv` 与 `MAX_LAYERS = 10_000` 全量对齐，校验对拍 78 → 98。）*
 4. **编辑器交互与审阅体验的已知小尾巴（非阻塞，按需收口）。**
    - 画笔与蒙版边缘路径：蒙版上的混色笔与画布纹理尚未走绘画引擎（仍回退旧密度笔刷）；编码超过 262,144 字节的超大软选区会静默退回旧密度笔刷且界面无提示（新增压缩 `enc` 如 zlib 可去掉上限）；流量、压感尺寸和笔刷高级设置仍为会话级（未持久化）。
    - 卷积类笔刷（模糊/涂抹/液化/减淡/加深/海绵）在大画布多层文档（如 1424×1796 × 54 层）上拖动偏慢（每次移动重合成全部图层）。
@@ -5316,4 +5316,14 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
   - `scripts/rust-ops-parity.mjs`：新增 3e 段 7 项双引擎对拍（`addLayer solid` 升 v25、8 位软蒙版/变换/正片叠底/剪贴 0-delta、16 位深色旋转/正片叠底/剪贴 0-delta、非法颜色双引擎同拒、`toneBands` 曲线/蒙版/最终渲染 0-delta）。
 - **分工之下。** GLM-5.4 做成补丁 `scratch/rust-mirror-m1/m1.patch`（6 个文件含新建 `tone_bands.rs`，+1071/−28）并在一次性工作树编译试跑全绿；`executor` 子代理（GLM-5.3-Flash）10 次工具调用、约 4.7 分钟零偏离落地。
 - **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**705 项 0 失败**。Rust 五项对拍全绿：`ops` PASS（新增 7 项含 3 处 0-delta 渲染）、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 78/0；`cargo test` **123 + 174 + 0**（新增 2 项单元测试）。
+
+## 2026-12-03——Rust 镜像第 2 单：Rust 校验器细粒度字段全对齐
+
+收口 Rust 引擎镜像缺口的第二单：
+
+- **落了什么。**
+  - `engine-rs/src/validate.rs`：按 `src/loader.ts` 补齐所有此前仅按名字放行或未校验的细粒度规则——27 种调整层（原空分支里的 26 种外加漏掉的 `wave`）与 `check_bokeh`、顶层 `spotChannels`、图层级 `recipe` 与 `recipe.input`、`.dpx` 扩展名与 `smartSource`、来源 `madeBy`/`touchedBy`、v14/15/19 `faceFit`、v20 `faceParse`（RLE 求和与类别范围 `0..18`）、v16 `conv` 记录以及 `MAX_LAYERS = 10_000`，并新增单元测试 `fine_grained_adjustments_and_layer_fields_match_ts_loader`。
+  - `scripts/rust-validate-parity.mjs`：将原先仅测 TS 的 `input-bad` 升级为双引擎同拒，并新增 20 项覆盖调整层（含 `wave` 与 `bokeh`）、`spotChannels`、`madeBy`/`touchedBy`、`smartSource`、`faceFit`、`faceParse`、`conv` 的正反例对拍（78 → 98）。
+- **分工之下。** GLM-5.4 做成补丁 `scratch/rust-mirror-m2/m2.patch`（2 个文件，+764/−16）并在一次性工作树编译试跑全绿；`executor` 子代理（GLM-5.3-Flash）12 次工具调用、约 4.8 分钟零偏离落地。
+- **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**705 项 0 失败**。Rust 五项对拍全绿：`ops` PASS、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` **98/0**（+20）；`cargo test` **123 + 175 + 0**（新增 1 项单元测试）。
 
