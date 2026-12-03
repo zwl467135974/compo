@@ -496,3 +496,21 @@ body.layers-collapsed #paths-panel { display: none; }
 .help-content hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .help-content a { color: var(--accent); }
 .help-empty { padding: 14px; color: var(--text-dim); }
+
+/* Settings Hub & AI / MCP Connect */
+.settings-dialog { width: min(560px, 92vw); }
+.settings-tabs { display: flex; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid var(--line); }
+.settings-tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--text-dim); padding: 6px 12px; cursor: pointer; font: inherit; }
+.settings-tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.settings-pane[hidden] { display: none; }
+.settings-sep { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.mcp-path { font-family: Consolas, monospace; font-size: 11px; color: var(--text-dim); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-inline-actions { display: flex; gap: 6px; }
+.mcp-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.mcp-cards.dimmed { opacity: 0.48; }
+.mcp-card { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.mcp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mcp-card-actions { display: flex; gap: 6px; margin-top: 2px; }
+.mcp-badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; background: var(--bg); color: var(--text-dim); border: 1px solid var(--line); }
+.mcp-badge.on { color: #7ee787; border-color: #2ea043; }
+.mcp-status { min-height: 16px; margin-top: 6px; }

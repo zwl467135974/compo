@@ -4,7 +4,8 @@
  * and the raw composite for tests.
  */
 import './style.css';
-import { detectBackend, withOverwriteGuard, type ImportedFile } from './backend.js';
+import { detectBackend, withOverwriteGuard, type ImportedFile, type McpClientId, type McpHostInfo } from './backend.js';
+import { buildMcpSnippets, DEFAULT_BRUSH_PREFS, loadBrushPrefs, loadNewDocPrefs, resetEditorPrefs, saveBrushPrefs, saveNewDocPrefs } from './prefs.js';
 import { DocumentModel } from './document.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
@@ -149,6 +150,54 @@ const paintState: PaintState = {
   wandSampleAll: false,
   penOp: 'new',
 };
+
+function saveBrushPrefsNow(): void {
+  saveBrushPrefs(localStorage, {
+    size: paintState.size,
+    hardness: paintState.hardness,
+    opacity: paintState.opacity,
+    flow: paintState.flow,
+    pressureSize: paintState.pressureSize,
+    smoothing: paintState.smoothing,
+    smoothingMode: paintState.smoothingMode,
+    v2Extras: (paintState.v2Extras ?? {}) as Record<string, unknown>,
+  });
+}
+
+function syncBrushControlsFromState(): void {
+  const setVal = (id: string, val: string, labelId?: string, labelText?: string): void => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    if (el) el.value = val;
+    if (labelId && labelText !== undefined) {
+      const lbl = document.getElementById(labelId);
+      if (lbl) lbl.textContent = labelText;
+    }
+  };
+  setVal('opt-size', String(paintState.size), 'opt-size-v', String(paintState.size));
+  const hd = Math.round(paintState.hardness * 100);
+  setVal('opt-hardness', String(hd), 'opt-hardness-v', `${hd}%`);
+  const op = Math.round(paintState.opacity * 100);
+  setVal('opt-opacity', String(op), 'opt-opacity-v', `${op}%`);
+  const fl = Math.round(paintState.flow * 100);
+  setVal('opt-flow', String(fl), 'opt-flow-v', `${fl}%`);
+  const ps = document.getElementById('opt-pressure-size') as HTMLInputElement | null;
+  if (ps) ps.checked = paintState.pressureSize;
+  const sm = Math.round(paintState.smoothing * 100);
+  setVal('opt-smoothing', String(sm), 'opt-smoothing-v', `${sm}%`);
+  setVal('opt-smoothing-mode', paintState.smoothingMode);
+}
+
+{
+  const savedBrush = loadBrushPrefs(localStorage);
+  paintState.size = savedBrush.size;
+  paintState.hardness = savedBrush.hardness;
+  paintState.opacity = savedBrush.opacity;
+  paintState.flow = savedBrush.flow;
+  paintState.pressureSize = savedBrush.pressureSize;
+  paintState.smoothing = savedBrush.smoothing;
+  paintState.smoothingMode = savedBrush.smoothingMode;
+  paintState.v2Extras = savedBrush.v2Extras;
+}
 
 const doc = new DocumentModel(backend, () => renderChrome());
 
@@ -3885,22 +3934,219 @@ function syncSelmodeButtons(): void {
   });
 }
 
-/** 设置 (Ctrl+K, PS's preferences slot): the hub for the editor's settings. */
-function openSettingsHub(): void {
+/** 设置 (Ctrl+K, PS's preferences slot): 常规偏好与 AI / MCP 一键接入中心。 */
+function openSettingsHub(initialTab: 'general' | 'mcp' = 'general'): void {
   const wrap = document.createElement('div');
   wrap.className = 'dialog-wrap';
   const box = document.createElement('div');
-  box.className = 'dialog';
+  box.className = 'dialog settings-dialog';
+  const nd = loadNewDocPrefs(localStorage);
   box.innerHTML = `<div class="dialog-head"><span>设置</span><span class="dialog-actions"><button data-act="ok">关闭</button></span></div>
-    <div class="dialog-body">
+    <div class="settings-tabs">
+      <button type="button" class="settings-tab${initialTab === 'general' ? ' active' : ''}" data-tab="general">常规</button>
+      <button type="button" class="settings-tab${initialTab === 'mcp' ? ' active' : ''}" data-tab="mcp">AI / MCP 接入</button>
+    </div>
+    <div class="dialog-body settings-pane" data-pane="general"${initialTab === 'general' ? '' : ' hidden'}>
       <label class="dlg-row"><span>快捷键</span><button data-act="keys">自定义…</button></label>
       <label class="dlg-row"><span>命令面板</span><button data-act="pal">打开 (Ctrl+Shift+P)</button></label>
+      <hr class="settings-sep">
+      <div class="dlg-row"><span>上次新建画幅</span><span class="hint" id="set-nd-summary">${nd.width} × ${nd.height} ${nd.unit} @ ${nd.dpi} DPI</span></div>
+      <div class="dlg-row"><span>笔刷设置记忆</span><span class="hint" id="set-br-summary">尺寸 ${paintState.size} · 流量 ${Math.round(paintState.flow * 100)}% · 压感尺寸 ${paintState.pressureSize ? '开' : '关'}</span></div>
+      <div class="dlg-row"><span>恢复默认偏好</span><button data-act="reset-prefs">重置新建与笔刷记忆</button></div>
+    </div>
+    <div class="dialog-body settings-pane" data-pane="mcp"${initialTab === 'mcp' ? '' : ' hidden'}>
+      <label class="dlg-row"><span>允许外部 AI 通过 MCP 控制 compo</span><input type="checkbox" id="mcp-allow" checked></label>
+      <p class="hint" id="mcp-engine-hint">正在检测本机 MCP 引擎与 AI 客户端…</p>
+      <div class="dlg-row">
+        <span>Agent 共享目录</span>
+        <span class="mcp-path" id="mcp-agent-dir">—</span>
+      </div>
+      <div class="dlg-row">
+        <span></span>
+        <span class="mcp-inline-actions">
+          <button type="button" data-act="pick-agent-dir">更改目录…</button>
+          <button type="button" data-act="reset-agent-dir">恢复默认</button>
+        </span>
+      </div>
+      <div class="mcp-cards" id="mcp-cards"></div>
+      <p class="hint mcp-status" id="mcp-status"></p>
     </div>`;
   wrap.append(box);
   document.body.append(wrap);
+
+  const tabs = box.querySelectorAll<HTMLButtonElement>('.settings-tab');
+  const panes = box.querySelectorAll<HTMLElement>('.settings-pane');
+  const switchTab = (name: 'general' | 'mcp'): void => {
+    tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+    panes.forEach((p) => { p.hidden = p.dataset.pane !== name; });
+  };
+  tabs.forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab === 'mcp' ? 'mcp' : 'general')));
+
   box.querySelector('[data-act="keys"]')!.addEventListener('click', () => { wrap.remove(); openKeymapDialog(); });
   box.querySelector('[data-act="pal"]')!.addEventListener('click', () => { wrap.remove(); palette.open(); });
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => wrap.remove());
+  box.querySelector('[data-act="reset-prefs"]')!.addEventListener('click', () => {
+    resetEditorPrefs(localStorage);
+    paintState.size = DEFAULT_BRUSH_PREFS.size;
+    paintState.hardness = DEFAULT_BRUSH_PREFS.hardness;
+    paintState.opacity = DEFAULT_BRUSH_PREFS.opacity;
+    paintState.flow = DEFAULT_BRUSH_PREFS.flow;
+    paintState.pressureSize = DEFAULT_BRUSH_PREFS.pressureSize;
+    paintState.smoothing = DEFAULT_BRUSH_PREFS.smoothing;
+    paintState.smoothingMode = DEFAULT_BRUSH_PREFS.smoothingMode;
+    paintState.v2Extras = {};
+    syncBrushControlsFromState();
+    const ndSum = box.querySelector('#set-nd-summary');
+    if (ndSum) ndSum.textContent = '1920 × 1080 px @ 72 DPI（已恢复默认）';
+    const brSum = box.querySelector('#set-br-summary');
+    if (brSum) brSum.textContent = `尺寸 ${paintState.size} · 流量 ${Math.round(paintState.flow * 100)}% · 压感尺寸 关（已恢复默认）`;
+  });
+
+  const allowEl = box.querySelector('#mcp-allow') as HTMLInputElement;
+  const engineHint = box.querySelector('#mcp-engine-hint') as HTMLElement;
+  const agentDirEl = box.querySelector('#mcp-agent-dir') as HTMLElement;
+  const cardsEl = box.querySelector('#mcp-cards') as HTMLElement;
+  const statusEl = box.querySelector('#mcp-status') as HTMLElement;
+
+  const setStatus = (msg: string): void => { statusEl.textContent = msg; };
+  const copyText = async (text: string, label: string): Promise<void> => {
+    try {
+      const clip = (navigator as unknown as { clipboard?: { writeText(v: string): Promise<void> } }).clipboard;
+      if (!clip) throw new Error('clipboard unavailable');
+      await clip.writeText(text);
+      setStatus(`已复制 ${label} 配置到剪贴板。`);
+    } catch {
+      setStatus(`请手动复制：${text}`);
+    }
+  };
+
+  let hostInfo: McpHostInfo | null = null;
+  const renderMcp = (info: McpHostInfo): void => {
+    hostInfo = info;
+    allowEl.checked = info.enabled;
+    agentDirEl.textContent = info.agentDir;
+    agentDirEl.title = info.agentDir;
+    engineHint.textContent = info.isNative
+      ? `原生引擎（零运行时依赖）：${info.binaryPath}`
+      : `开发模式 MCP 入口：${info.binaryPath}`;
+    cardsEl.classList.toggle('dimmed', !info.enabled);
+    const snippets = buildMcpSnippets({ binaryPath: info.binaryPath, isNative: info.isNative });
+    const clientRows: Array<{
+      id: McpClientId | 'claudeCode';
+      title: string;
+      desc: string;
+      copyLabel: string;
+      copyPayload: string;
+    }> = [
+      {
+        id: 'claudeCode',
+        title: 'Claude Code',
+        desc: '复制终端命令粘贴执行即可注册 compo MCP。',
+        copyLabel: 'Claude Code 命令',
+        copyPayload: snippets.claudeCodeCmd,
+      },
+      {
+        id: 'codex',
+        title: 'Codex / ChatGPT',
+        desc: `写入 ${info.clients.codex.configPath}（首次改写自动保留 .compo.bak 备份）。`,
+        copyLabel: 'Codex TOML',
+        copyPayload: snippets.codexToml,
+      },
+      {
+        id: 'claudeDesktop',
+        title: 'Claude Desktop',
+        desc: `写入 ${info.clients.claudeDesktop.configPath}（首次改写自动备份）。`,
+        copyLabel: 'Claude Desktop JSON',
+        copyPayload: snippets.jsonConfig,
+      },
+      {
+        id: 'cursor',
+        title: 'Cursor / ZCode / 通用 MCP',
+        desc: `一键写入 Cursor（${info.clients.cursor.configPath}），或复制标准 JSON 给 ZCode 等客户端。`,
+        copyLabel: 'MCP JSON',
+        copyPayload: snippets.jsonConfig,
+      },
+    ];
+    cardsEl.innerHTML = '';
+    for (const row of clientRows) {
+      const card = document.createElement('div');
+      card.className = 'mcp-card';
+      const st = row.id === 'claudeCode' ? null : info.clients[row.id];
+      const badge = st
+        ? `<span class="mcp-badge${st.connected ? ' on' : ''}">${st.connected ? '已连接' : st.detected ? '未连接' : '未检测到'}</span>`
+        : '<span class="mcp-badge">命令行</span>';
+      const connectBtn = st
+        ? `<button type="button" data-connect="${row.id}" ${info.enabled ? '' : 'disabled'}>${st.connected ? '断开连接' : '一键连接'}</button>`
+        : '';
+      card.innerHTML = `<div class="mcp-card-head"><strong>${row.title}</strong>${badge}</div>
+        <div class="hint">${row.desc}</div>
+        <div class="mcp-card-actions">${connectBtn}<button type="button" data-copy="1">复制配置</button></div>`;
+      card.querySelector('[data-copy="1"]')!.addEventListener('click', () => void copyText(row.copyPayload, row.copyLabel));
+      const cBtn = card.querySelector<HTMLButtonElement>('[data-connect]');
+      if (cBtn && st && row.id !== 'claudeCode') {
+        const cid = row.id;
+        cBtn.addEventListener('click', () => void (async () => {
+          if (!backend.connectMcpClient || !backend.mcpInfo) return;
+          cBtn.disabled = true;
+          try {
+            const res = await backend.connectMcpClient(cid, !st.connected);
+            setStatus(res.message);
+            renderMcp(await backend.mcpInfo());
+          } catch (e) {
+            setStatus(`操作失败：${e instanceof Error ? e.message : String(e)}`);
+            cBtn.disabled = false;
+          }
+        })());
+      }
+      cardsEl.append(card);
+    }
+  };
+
+  allowEl.addEventListener('change', () => void (async () => {
+    if (!backend.setMcpSettings) return;
+    try {
+      const next = await backend.setMcpSettings({ enabled: allowEl.checked });
+      renderMcp(next);
+      setStatus(next.enabled ? '已开启外部 AI MCP 控制。' : '已关闭外部 AI MCP 控制（运行中的 MCP 会话也将立即被拒收）。');
+    } catch (e) {
+      setStatus(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  })());
+
+  box.querySelector('[data-act="pick-agent-dir"]')!.addEventListener('click', () => void (async () => {
+    if (!backend.setMcpSettings) return;
+    let chosen: string | null = backend.pickAgentDir ? await backend.pickAgentDir() : null;
+    if (!chosen) {
+      chosen = await promptText('Agent 共享工作目录路径', hostInfo?.agentDir ?? '');
+    }
+    if (!chosen || !chosen.trim()) return;
+    try {
+      const next = await backend.setMcpSettings({ agentDir: chosen.trim() });
+      renderMcp(next);
+      setStatus(`Agent 共享目录已设为：${next.agentDir}`);
+    } catch (e) {
+      setStatus(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  })());
+
+  box.querySelector('[data-act="reset-agent-dir"]')!.addEventListener('click', () => void (async () => {
+    if (!backend.setMcpSettings) return;
+    try {
+      const next = await backend.setMcpSettings({ agentDir: '' });
+      renderMcp(next);
+      setStatus(`已恢复默认 Agent 共享目录：${next.agentDir}`);
+    } catch (e) {
+      setStatus(`恢复失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  })());
+
+  if (backend.mcpInfo) {
+    void backend.mcpInfo().then(renderMcp).catch((e) => {
+      engineHint.textContent = `无法读取本机 MCP 配置：${e instanceof Error ? e.message : String(e)}`;
+    });
+  } else {
+    engineHint.textContent = '当前环境未挂载 MCP 宿主接口。';
+  }
 }
 
 /** 文件 › 新建 (Ctrl+N): blank document at a chosen folder (Tauri) or a
@@ -3912,6 +4158,7 @@ function openNewDocDialog(): void {
   box.className = 'dialog';
   // PS-shaped new-doc fields (audit ✗6): preset, width/height with units,
   // resolution (drives cm/inch→px), orientation, background contents
+  const savedNd = loadNewDocPrefs(localStorage);
   box.innerHTML = `<div class="dialog-head"><span>新建文档</span><span class="dialog-actions"><button data-act="ok">创建</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
       <label class="dlg-row"><span>预设</span><select id="nd-preset">
@@ -3923,12 +4170,12 @@ function openNewDocDialog(): void {
         <option value="2480,3508">A4 竖版 @300dpi</option>
         <option value="custom" selected>自定义</option>
       </select></label>
-      <label class="dlg-row"><span>宽度</span><input id="nd-w" type="number" min="1" max="30000" value="1920" style="width:90px">
-        <select id="nd-unit"><option value="px">像素</option><option value="cm">厘米</option><option value="in">英寸</option></select></label>
-      <label class="dlg-row"><span>高度</span><input id="nd-h" type="number" min="1" max="30000" value="1080" style="width:90px"></label>
-      <label class="dlg-row"><span>分辨率</span><input id="nd-dpi" type="number" min="18" max="2400" value="72" style="width:70px"> DPI<span class="hint" style="margin-left:8px">厘米/英寸按此换算</span></label>
-      <label class="dlg-row"><span>方向</span><select id="nd-orient"><option value="h">横向</option><option value="v">纵向</option></select></label>
-      <label class="dlg-row"><span>背景</span><select id="nd-bg"><option value="transparent">透明</option><option value="white">白色</option><option value="black">黑色</option><option value="fg">前景色</option></select></label>
+      <label class="dlg-row"><span>宽度</span><input id="nd-w" type="number" min="1" max="30000" value="${savedNd.width}" style="width:90px">
+        <select id="nd-unit"><option value="px"${savedNd.unit === 'px' ? ' selected' : ''}>像素</option><option value="cm"${savedNd.unit === 'cm' ? ' selected' : ''}>厘米</option><option value="in"${savedNd.unit === 'in' ? ' selected' : ''}>英寸</option></select></label>
+      <label class="dlg-row"><span>高度</span><input id="nd-h" type="number" min="1" max="30000" value="${savedNd.height}" style="width:90px"></label>
+      <label class="dlg-row"><span>分辨率</span><input id="nd-dpi" type="number" min="18" max="2400" value="${savedNd.dpi}" style="width:70px"> DPI<span class="hint" style="margin-left:8px">厘米/英寸按此换算</span></label>
+      <label class="dlg-row"><span>方向</span><select id="nd-orient"><option value="h"${savedNd.orient === 'h' ? ' selected' : ''}>横向</option><option value="v"${savedNd.orient === 'v' ? ' selected' : ''}>纵向</option></select></label>
+      <label class="dlg-row"><span>背景</span><select id="nd-bg"><option value="transparent"${savedNd.bg === 'transparent' ? ' selected' : ''}>透明</option><option value="white"${savedNd.bg === 'white' ? ' selected' : ''}>白色</option><option value="black"${savedNd.bg === 'black' ? ' selected' : ''}>黑色</option><option value="fg"${savedNd.bg === 'fg' ? ' selected' : ''}>前景色</option></select></label>
       <p class="hint">浏览器开发模式将创建到仓库 scratch/ 目录。</p>
     </div>`;
   wrap.append(box);
@@ -3938,7 +4185,7 @@ function openNewDocDialog(): void {
   const unitSel = box.querySelector('#nd-unit') as HTMLSelectElement;
   const presetSel = box.querySelector('#nd-preset') as HTMLSelectElement;
   // switching units converts the current value, not reinterprets it
-  let lastUnit = 'px';
+  let lastUnit: string = savedNd.unit;
   unitSel.addEventListener('change', () => {
     const dpi = Math.max(18, Number((box.querySelector('#nd-dpi') as HTMLInputElement).value) || 72);
     const conv = (v: number, from: string, to: string): number => {
@@ -3969,7 +4216,16 @@ function openNewDocDialog(): void {
     let W = toPx(Number(wIn.value) || 1920);
     let H = toPx(Number(hIn.value) || 1080);
     if ((box.querySelector('#nd-orient') as HTMLSelectElement).value === 'v' && W > H) [W, H] = [H, W];
-    const bgSel = (box.querySelector('#nd-bg') as HTMLSelectElement).value;
+    const bgSel = (box.querySelector('#nd-bg') as HTMLSelectElement).value as 'transparent' | 'white' | 'black' | 'fg';
+    const orientVal = (box.querySelector('#nd-orient') as HTMLSelectElement).value as 'h' | 'v';
+    saveNewDocPrefs(localStorage, {
+      width: Number(wIn.value) || 1920,
+      height: Number(hIn.value) || 1080,
+      unit: unitSel.value as 'px' | 'cm' | 'in',
+      dpi,
+      orient: orientVal,
+      bg: bgSel,
+    });
     const manifest = { format: 'compo-project', version: 5, canvas: { width: W, height: H }, layers: [] as unknown[] };
     let dst: string | null = await backend.pickSaveDir();
     if (!dst) dst = `scratch/untitled-${Date.now()}`;
@@ -5153,8 +5409,11 @@ function buildMenuBar(): void {
       ['CMYK 软打样…', () => openCmykProofDialog(doc, backend, () => renderChrome()), undefined, hasDoc],
     ] },
     { title: '设置', items: [
+      ['首选项 / 设置…', () => openSettingsHub('general'), 'settings'],
+      ['AI / MCP 接入…', () => openSettingsHub('mcp'), undefined],
+      ['sep', undefined],
       ['历史记录…', () => openHistoryDialog(), undefined, hasDoc],
-      ['快捷键…', () => openKeymapDialog(), 'settings'],
+      ['快捷键…', () => openKeymapDialog(), undefined],
       ['命令面板', () => palette.open(), 'palette'],
     ] },
     { title: '帮助', items: [
@@ -5280,11 +5539,11 @@ function wireCanvasContextMenu(): void {
  *  value to type an exact number. */
 function wireScrubbableOptions(): void {
   const specs: Array<[string, string, number, number, number, (v: number) => void]> = [
-    ['opt-size', 'opt-size-v', 1, 1, 800, (v) => { paintState.size = v; }],
-    ['opt-hardness', 'opt-hardness-v', 1, 0, 100, (v) => { paintState.hardness = v / 100; }],
-    ['opt-opacity', 'opt-opacity-v', 1, 1, 100, (v) => { paintState.opacity = v / 100; }],
-    ['opt-smoothing', 'opt-smoothing-v', 1, 0, 100, (v) => { paintState.smoothing = v / 100; }],
-    ['opt-flow', 'opt-flow-v', 1, 1, 100, (v) => { paintState.flow = v / 100; }],
+    ['opt-size', 'opt-size-v', 1, 1, 800, (v) => { paintState.size = v; saveBrushPrefsNow(); }],
+    ['opt-hardness', 'opt-hardness-v', 1, 0, 100, (v) => { paintState.hardness = v / 100; saveBrushPrefsNow(); }],
+    ['opt-opacity', 'opt-opacity-v', 1, 1, 100, (v) => { paintState.opacity = v / 100; saveBrushPrefsNow(); }],
+    ['opt-smoothing', 'opt-smoothing-v', 1, 0, 100, (v) => { paintState.smoothing = v / 100; saveBrushPrefsNow(); }],
+    ['opt-flow', 'opt-flow-v', 1, 1, 100, (v) => { paintState.flow = v / 100; saveBrushPrefsNow(); }],
   ];
   for (const [inputId, valueId, step, min, max, apply] of specs) {
     const input = document.getElementById(inputId) as HTMLInputElement | null;
@@ -5327,17 +5586,22 @@ function currentV2Extras(): Record<string, unknown> {
 }
 
 function wireV2BrushOptions(): void {
+  syncBrushControlsFromState();
   const flow = document.getElementById('opt-flow') as HTMLInputElement | null;
   const flowV = document.getElementById('opt-flow-v');
   if (flow && flowV) {
     flow.addEventListener('input', () => {
       paintState.flow = Number(flow.value) / 100;
       flowV.textContent = `${flow.value}%`;
+      saveBrushPrefsNow();
     });
   }
   const ps = document.getElementById('opt-pressure-size') as HTMLInputElement | null;
   if (ps) {
-    ps.addEventListener('change', () => { paintState.pressureSize = ps.checked; });
+    ps.addEventListener('change', () => {
+      paintState.pressureSize = ps.checked;
+      saveBrushPrefsNow();
+    });
   }
   const settingsBtn = document.getElementById('opt-v2-settings');
   settingsBtn?.addEventListener('click', () => {
@@ -5352,7 +5616,10 @@ function wireV2BrushOptions(): void {
           paintState.importedPresets.push(...presets);
           return { count: presets.length, warnings: warnings.length, fileVersion: parsed.version };
         },
-        onClosed: (ex) => { paintState.v2Extras = ex as Record<string, unknown>; },
+        onClosed: (ex) => {
+          paintState.v2Extras = ex as Record<string, unknown>;
+          saveBrushPrefsNow();
+        },
         onPreset: (brush) => {
           // 预设即规格基础：对话框把笔刷字段镜像进 extras 并刷新控件；这里
           // 只把尺寸同步进选项栏（PS 换笔刷即换尺寸）
@@ -5363,6 +5630,7 @@ function wireV2BrushOptions(): void {
             const out = document.getElementById('opt-size-v');
             if (slider) slider.value = String(paintState.size);
             if (out) out.textContent = String(paintState.size);
+            saveBrushPrefsNow();
           }
         },
       });
@@ -6242,19 +6510,20 @@ async function boot(): Promise<void> {
       $(out).textContent = fmt(Number(el.value));
     });
   };
-  bindSlider('opt-size', 'opt-size-v', (v) => (paintState.size = v));
-  bindSlider('opt-hardness', 'opt-hardness-v', (v) => (paintState.hardness = v / 100), (v) => `${v}%`);
-  bindSlider('opt-opacity', 'opt-opacity-v', (v) => (paintState.opacity = v / 100), (v) => `${v}%`);
+  bindSlider('opt-size', 'opt-size-v', (v) => { paintState.size = v; saveBrushPrefsNow(); });
+  bindSlider('opt-hardness', 'opt-hardness-v', (v) => { paintState.hardness = v / 100; saveBrushPrefsNow(); }, (v) => `${v}%`);
+  bindSlider('opt-opacity', 'opt-opacity-v', (v) => { paintState.opacity = v / 100; saveBrushPrefsNow(); }, (v) => `${v}%`);
   bindSlider('opt-tolerance', 'opt-tolerance-v', (v) => (paintState.tolerance = v));
   ($('opt-wand-sample') as HTMLSelectElement).addEventListener('change', (e) => {
     paintState.wandSampleAll = (e.target as HTMLSelectElement).value === 'all';
   });
-  bindSlider('opt-smoothing', 'opt-smoothing-v', (v) => (paintState.smoothing = v / 100), (v) => `${v}%`);
+  bindSlider('opt-smoothing', 'opt-smoothing-v', (v) => { paintState.smoothing = v / 100; saveBrushPrefsNow(); }, (v) => `${v}%`);
   // 平滑模式（防抖三档）：无/缓动/拉线——v2 笔刷在引擎游走内部做平滑（确定性、
   // 可回放）；legacy TS 笔刷沿用采集时低通
   const smMode = document.getElementById('opt-smoothing-mode') as HTMLSelectElement | null;
   smMode?.addEventListener('change', () => {
     paintState.smoothingMode = smMode.value as 'off' | 'ease' | 'pulled' | 'oneEuro';
+    saveBrushPrefsNow();
   });
 
   // 绘画对称（v2 笔刷：引擎按 pass 反射 + 联合合成；叠加层画轴线）

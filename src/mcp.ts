@@ -24,8 +24,26 @@ import { packProject, unpackProject } from './pack.js';
 import type { ImageReply } from './image-reply.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
 import { ML_MODELS } from './ml-matte-core.js';
+import { ensureAgentDir, mcpGateError } from './mcp-settings.js';
 
 const server = new McpServer({ name: 'compo', version: '0.1.0' });
+{
+  // Dynamically honor Settings › AI / MCP allow switch on every tool call.
+  const rawTool = server.tool.bind(server) as (...args: unknown[]) => unknown;
+  (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
+    const name = typeof args[0] === 'string' ? args[0] : '';
+    const last = args.length - 1;
+    if (last >= 1 && typeof args[last] === 'function' && name !== 'compo_agent_folders' && name !== 'compo_status') {
+      const fn = args[last] as (...a: unknown[]) => Promise<unknown>;
+      args[last] = async (...a: unknown[]) => {
+        const blocked = mcpGateError();
+        if (blocked) return fail(blocked);
+        return fn(...a);
+      };
+    }
+    return rawTool(...args);
+  };
+}
 
 type ImageContent = { type: 'image'; data: string; mimeType: string };
 /** a tool reply: its text (what the ledger records) plus image content —
@@ -629,6 +647,13 @@ server.tool(
       return text(`compo_face_grid: ${e instanceof Error ? e.message : String(e)}`);
     }
   },
+);
+
+server.tool(
+  'compo_agent_folders',
+  'Report the local MCP access toggle and the default/configured Agent workspace folder (lazily created on first call). Call this first when unsure where to create new projects or whether desktop MCP control is enabled.',
+  {},
+  async () => text(JSON.stringify(ensureAgentDir(), null, 2)),
 );
 
 await server.connect(new StdioServerTransport());

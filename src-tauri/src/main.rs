@@ -574,6 +574,346 @@ fn save_project_as(dst: String, json: String, files: HashMap<String, String>) ->
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpClientStatus {
+    detected: bool,
+    connected: bool,
+    config_path: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpClients {
+    codex: McpClientStatus,
+    claude_desktop: McpClientStatus,
+    cursor: McpClientStatus,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpHostInfo {
+    enabled: bool,
+    agent_dir: String,
+    default_agent_dir: String,
+    config_path: String,
+    binary_path: String,
+    is_native: bool,
+    clients: McpClients,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpConnectResult {
+    ok: bool,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup_path: Option<String>,
+}
+
+fn user_home_dir() -> PathBuf {
+    if let Ok(h) = std::env::var("COMPO_HOME_DIR") {
+        if !h.is_empty() { return PathBuf::from(h); }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(h) = std::env::var("USERPROFILE") {
+            if !h.is_empty() { return PathBuf::from(h); }
+        }
+    }
+    if let Ok(h) = std::env::var("HOME") {
+        if !h.is_empty() { return PathBuf::from(h); }
+    }
+    std::env::temp_dir()
+}
+
+fn mcp_config_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("COMPO_CONFIG_DIR") {
+        if !d.is_empty() { return PathBuf::from(d); }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(a) = std::env::var("APPDATA") {
+            if !a.is_empty() { return PathBuf::from(a); }
+        }
+        user_home_dir().join("AppData").join("Roaming")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        user_home_dir().join("Library").join("Application Support")
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
+            if !x.is_empty() { return PathBuf::from(x); }
+        }
+        user_home_dir().join(".config")
+    }
+}
+
+fn mcp_settings_path() -> PathBuf {
+    mcp_config_dir().join("compo").join("mcp-settings.json")
+}
+
+fn default_agent_dir_path(app: Option<&AppHandle>) -> PathBuf {
+    if let Ok(d) = std::env::var("COMPO_AGENT_DIR") {
+        if !d.is_empty() { return PathBuf::from(d); }
+    }
+    if let Some(a) = app {
+        if let Ok(docs) = a.path().document_dir() {
+            return docs.join("compo").join("Agents");
+        }
+    }
+    user_home_dir().join("Documents").join("compo").join("Agents")
+}
+
+fn read_mcp_settings_file() -> (bool, String) {
+    let p = mcp_settings_path();
+    let Ok(raw) = fs::read_to_string(&p) else {
+        return (true, String::new());
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return (true, String::new());
+    };
+    let enabled = v.get("enabled").and_then(|b| b.as_bool()).unwrap_or(true);
+    let agent_dir = v.get("agentDir").and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
+    (enabled, agent_dir)
+}
+
+fn write_mcp_settings_file(enabled: bool, agent_dir: &str) -> Result<(), String> {
+    let p = mcp_settings_path();
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = p.with_extension("json.tmp");
+    let body = serde_json::to_string_pretty(&serde_json::json!({
+        "enabled": enabled,
+        "agentDir": agent_dir.trim(),
+    }))
+    .map_err(|e| e.to_string())?;
+    fs::write(&tmp, format!("{body}\n")).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn client_config_path(client: &str) -> Result<PathBuf, String> {
+    let home = user_home_dir();
+    match client {
+        "codex" => Ok(home.join(".codex").join("config.toml")),
+        "claudeDesktop" => {
+            #[cfg(windows)]
+            {
+                let appdata = std::env::var("COMPO_CONFIG_DIR")
+                    .or_else(|_| std::env::var("APPDATA"))
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
+                Ok(appdata.join("Claude").join("claude_desktop_config.json"))
+            }
+            #[cfg(target_os = "macos")]
+            {
+                Ok(home.join("Library").join("Application Support").join("Claude").join("claude_desktop_config.json"))
+            }
+            #[cfg(all(not(windows), not(target_os = "macos")))]
+            {
+                let cfg = std::env::var("XDG_CONFIG_HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| home.join(".config"));
+                Ok(cfg.join("Claude").join("claude_desktop_config.json"))
+            }
+        }
+        "cursor" => Ok(home.join(".cursor").join("mcp.json")),
+        other => Err(format!("unknown client: {other}")),
+    }
+}
+
+fn toml_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn has_codex_compo(text: &str) -> bool {
+    text.lines().any(|l| l.trim() == "[mcp_servers.compo]")
+}
+
+fn merge_codex_toml(existing: &str, cmd: Option<(&str, &[&str])>) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut skipping = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            skipping = trimmed == "[mcp_servers.compo]";
+        }
+        if !skipping {
+            kept.push(line);
+        }
+    }
+    while kept.last().is_some_and(|l| l.trim().is_empty()) {
+        kept.pop();
+    }
+    let stripped = kept.join("\n");
+    let Some((command, args)) = cmd else {
+        return if stripped.is_empty() { String::new() } else { format!("{stripped}\n") };
+    };
+    let args_toml = args
+        .iter()
+        .map(|a| format!("\"{}\"", toml_escape(a)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let block = format!(
+        "[mcp_servers.compo]\ncommand = \"{}\"\nargs = [{args_toml}]\n",
+        toml_escape(command)
+    );
+    if stripped.is_empty() {
+        block
+    } else {
+        format!("{stripped}\n\n{block}")
+    }
+}
+
+fn has_json_compo(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| v.pointer("/mcpServers/compo").cloned())
+        .is_some()
+}
+
+fn merge_json_mcp_servers(existing: &str, cmd: Option<(&str, &[&str])>) -> Result<String, String> {
+    let trimmed = existing.trim();
+    let mut root = if trimmed.is_empty() {
+        serde_json::Map::new()
+    } else {
+        match serde_json::from_str::<serde_json::Value>(trimmed).map_err(|e| e.to_string())? {
+            serde_json::Value::Object(m) => m,
+            _ => return Err("config root must be a JSON object".into()),
+        }
+    };
+    let mut servers = match root.get("mcpServers") {
+        Some(serde_json::Value::Object(m)) => m.clone(),
+        _ => serde_json::Map::new(),
+    };
+    match cmd {
+        Some((command, args)) => {
+            servers.insert(
+                "compo".into(),
+                serde_json::json!({ "command": command, "args": args }),
+            );
+            root.insert("mcpServers".into(), serde_json::Value::Object(servers));
+        }
+        None => {
+            servers.remove("compo");
+            if servers.is_empty() {
+                root.remove("mcpServers");
+            } else {
+                root.insert("mcpServers".into(), serde_json::Value::Object(servers));
+            }
+        }
+    }
+    let out = serde_json::to_string_pretty(&serde_json::Value::Object(root)).map_err(|e| e.to_string())?;
+    Ok(format!("{out}\n"))
+}
+
+fn inspect_client(client: &str) -> McpClientStatus {
+    let Ok(p) = client_config_path(client) else {
+        return McpClientStatus { detected: false, connected: false, config_path: String::new() };
+    };
+    let detected = p.exists() || p.parent().is_some_and(|d| d.exists());
+    let connected = if p.exists() {
+        fs::read_to_string(&p)
+            .map(|raw| if client == "codex" { has_codex_compo(&raw) } else { has_json_compo(&raw) })
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    McpClientStatus { detected, connected, config_path: p.to_string_lossy().into_owned() }
+}
+
+fn build_mcp_host_info(app: &AppHandle) -> McpHostInfo {
+    let (enabled, custom) = read_mcp_settings_file();
+    let def = default_agent_dir_path(Some(app));
+    let agent_dir = if custom.is_empty() { def.to_string_lossy().into_owned() } else { custom };
+    let sidecar = sidecar_path(app);
+    let is_native = sidecar.is_some();
+    let binary_path = sidecar
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "compo-rs".into());
+    McpHostInfo {
+        enabled,
+        agent_dir,
+        default_agent_dir: def.to_string_lossy().into_owned(),
+        config_path: mcp_settings_path().to_string_lossy().into_owned(),
+        binary_path,
+        is_native,
+        clients: McpClients {
+            codex: inspect_client("codex"),
+            claude_desktop: inspect_client("claudeDesktop"),
+            cursor: inspect_client("cursor"),
+        },
+    }
+}
+
+#[tauri::command]
+fn mcp_host_info(app: AppHandle) -> McpHostInfo {
+    build_mcp_host_info(&app)
+}
+
+#[tauri::command]
+fn set_mcp_settings(app: AppHandle, enabled: Option<bool>, agent_dir: Option<String>) -> Result<McpHostInfo, String> {
+    let (cur_enabled, cur_dir) = read_mcp_settings_file();
+    let next_enabled = enabled.unwrap_or(cur_enabled);
+    let next_dir = agent_dir.unwrap_or(cur_dir);
+    write_mcp_settings_file(next_enabled, &next_dir)?;
+    Ok(build_mcp_host_info(&app))
+}
+
+#[tauri::command]
+async fn pick_agent_dir(app: AppHandle) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择 Agent 共享工作目录")
+            .blocking_pick_folder()
+            .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .unwrap_or(None)
+}
+
+#[tauri::command]
+fn connect_mcp_client(app: AppHandle, client: String, connect: bool) -> Result<McpConnectResult, String> {
+    let config_path = client_config_path(&client)?;
+    let sidecar = sidecar_path(&app)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "compo-rs".into());
+    let mut existing = String::new();
+    let mut backup_path: Option<String> = None;
+    if config_path.exists() {
+        existing = fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
+        let bak = PathBuf::from(format!("{}.compo.bak", config_path.to_string_lossy()));
+        if !bak.exists() {
+            fs::copy(&config_path, &bak).map_err(|e| e.to_string())?;
+        }
+        backup_path = Some(bak.to_string_lossy().into_owned());
+    } else if !connect {
+        return Ok(McpConnectResult { ok: true, message: "未找到配置文件，无需断开。".into(), backup_path: None });
+    } else if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let cmd = if connect { Some((sidecar.as_str(), &["mcp"][..])) } else { None };
+    let updated = if client == "codex" {
+        merge_codex_toml(&existing, cmd)
+    } else {
+        merge_json_mcp_servers(&existing, cmd)?
+    };
+    let tmp = PathBuf::from(format!("{}.compo.tmp", config_path.to_string_lossy()));
+    fs::write(&tmp, updated).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &config_path).map_err(|e| e.to_string())?;
+    let message = if connect {
+        format!("已写入 {}（重启对应 AI 客户端后生效）。", config_path.display())
+    } else {
+        format!("已从 {} 移除 compo MCP。", config_path.display())
+    };
+    Ok(McpConnectResult { ok: true, message, backup_path })
+}
+
 fn main() {
     tauri::Builder::default()
         // A second launch belongs to the already-open shell: restore and focus
@@ -610,7 +950,11 @@ fn main() {
             save_project_as,
             cmyk_profile_list,
             cmyk_profile_bytes,
-            native_matte
+            native_matte,
+            mcp_host_info,
+            set_mcp_settings,
+            pick_agent_dir,
+            connect_mcp_client
         ])
         .run(tauri::generate_context!())
         .expect("error while running compo editor");
@@ -676,5 +1020,26 @@ mod file_commands {
         assert!(delete_project_path(text(&p), String::new()).is_err(), "an empty path is nothing to delete");
         assert!(p.join("manifest.json").exists());
         fs::remove_dir_all(&p).unwrap();
+    }
+
+    #[test]
+    fn mcp_toml_and_json_merge_preserve_other_servers() {
+        let initial_toml = "model = \"o3\"\n\n[mcp_servers.other]\ncommand = \"other\"\n";
+        let added = merge_codex_toml(initial_toml, Some(("C:\\app\\compo-rs.exe", &["mcp"])));
+        assert!(has_codex_compo(&added));
+        assert!(added.contains("[mcp_servers.other]"));
+        assert!(added.contains("C:\\\\app\\\\compo-rs.exe"));
+        let removed = merge_codex_toml(&added, None);
+        assert!(!has_codex_compo(&removed));
+        assert!(removed.contains("[mcp_servers.other]"));
+
+        let initial_json = r#"{"theme":"dark","mcpServers":{"keep":{"command":"k","args":[]}}}"#;
+        let added_j = merge_json_mcp_servers(initial_json, Some(("compo-rs", &["mcp"]))).unwrap();
+        assert!(has_json_compo(&added_j));
+        assert!(added_j.contains("\"keep\""));
+        assert!(added_j.contains("\"theme\""));
+        let removed_j = merge_json_mcp_servers(&added_j, None).unwrap();
+        assert!(!has_json_compo(&removed_j));
+        assert!(removed_j.contains("\"keep\""));
     }
 }

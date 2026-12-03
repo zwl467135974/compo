@@ -5276,7 +5276,7 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
    - 纯色层 `kind: "solid"`：*（已于 2026-12-03 关闭，见下文——8 位、16 位深色、PSD 导出、`addLayer` 与 `toneBands` 全部 0-delta 镜像。）*
    - `engine-rs/src/validate.rs` 细粒度字段校验：*（已于 2026-12-03 关闭，见下文——27 种调整层含 `wave` 与 `bokeh`、`spotChannels`、`recipe`/`recipe.input`、`.dpx`/`smartSource`、`madeBy`/`touchedBy`、`faceFit`、`faceParse`、`conv` 与 `MAX_LAYERS = 10_000` 全量对齐，校验对拍 78 → 98。）*
 4. **编辑器交互与审阅体验的已知小尾巴（非阻塞，按需收口）。**
-   - 画笔与蒙版边缘路径：蒙版上的混色笔与画布纹理尚未走绘画引擎（仍回退旧密度笔刷）；编码超过 262,144 字节的超大软选区会静默退回旧密度笔刷且界面无提示（新增压缩 `enc` 如 zlib 可去掉上限）；流量、压感尺寸和笔刷高级设置仍为会话级（未持久化）。
+   - 画笔与蒙版边缘路径：蒙版上的混色笔与画布纹理尚未走绘画引擎（仍回退旧密度笔刷）；编码超过 262,144 字节的超大软选区会静默退回旧密度笔刷且界面无提示（新增压缩 `enc` 如 zlib 可去掉上限）。*（流量、压感尺寸与高级笔刷设置持久化已于 2026-12-03 单元 1 关闭。）*
    - 卷积类笔刷（模糊/涂抹/液化/减淡/加深/海绵）在大画布多层文档（如 1424×1796 × 54 层）上拖动偏慢（每次移动重合成全部图层）。
    - 审阅 / 修订细节：叠图仅覆盖最近 100 步历史与当前页面生命（超出后退回整层叠图）；「提交修正…」打开后在后台撤销/重做，弹窗汇总文案不自动刷新；盖章工具（仿制图章/修复等）的容差/范围/偏移等设置未进记录；尚无把修订里的笔画一键重放到图层上的专用 op；两个旧导出菜单名仍带着版本号（v2 / v16）。
    - 验证补账：数位板压感矩阵里的 Wacom / XP-Pen 两栏仍缺实机验证；带选区/锁定/蒙版记录的崩溃恢复已有无头单测与代码核查，未在运行中浏览器里演练一次断电恢复。
@@ -5351,4 +5351,17 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 - **分工之下。** GLM-5.4 做成补丁 `scratch/rust-mirror-m3b/m3b.patch`（5 个文件含新建 `eye.rs` 与 `eye_detail.rs`，+2148/−3）并在一次性工作树编译试跑全绿；`executor` 子代理（GLM-5.3-Flash）14 次工具调用、约 8.2 分钟零偏离落地。
 - **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**705 项 0 失败**。Rust 五项对拍全绿：`ops` PASS（含 3e + 3f + 3g）、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 98/0；`cargo test` **123 + 175 + 0**。
 - **全项目当前剩余遗留收缩为 2 块非阻塞项：** 编辑器交互与审阅体验小尾巴、以及 PSD/Photoshop 深度对齐长尾项。
+
+## 2026-12-03——参考吸收第 1 单元：桌面端设置中心、MCP 一键接入与偏好持久化
+
+10 单元参考吸收计划（借鉴 `Compositor v1.8.2` 与 `PhotoCraft v0.24.0-rc.2`）的第一单元：
+
+- **落了什么。**
+  - `src/mcp-settings.ts`（新建）、`src/mcp.ts` 与 `engine-rs/src/mcp.rs`：共享本机配置文件 `<config_dir>/compo/mcp-settings.json`（总开关 `enabled` + Agent 共享目录 `agentDir`，缺省 `<Documents>/compo/Agents`）。TS 与 Rust 两个 MCP 服务端均在每次调用时动态检查开关（关闭即刻拒收并提示去设置开启），并新增 `compo_agent_folders` 工具（首次调用懒创建默认目录，不可写时 fail-closed）。
+  - `src-tauri/src/main.rs`：新增 `mcp_host_info`、`set_mcp_settings`、`pick_agent_dir`、`connect_mcp_client` 四个 IPC 命令，优先绑定随包分发的原生零依赖 `compo-rs`，首次改写自动保留 `.compo.bak` 备份并对 Codex TOML / Claude Desktop JSON / Cursor JSON 做无损增删（含单元测试 `mcp_toml_and_json_merge_preserve_other_servers`）。
+  - `editor/vite.config.ts` 与 `editor/src/backend.ts`：在开发态 `/dev-api` 与 `Backend` 上镜像相同接口。
+  - `editor/src/prefs.ts`（新建）、`editor/src/main.ts` 与 `editor/src/style.css`：持久化上次「新建文档」尺寸/DPI/单位/方向/背景（`compo.newDoc`）以及画笔流量、压感尺寸、平滑与高级设置（`compo.brushPrefs`）；将 `Ctrl+K` 设置中心升级为「常规 + AI / MCP 接入」双页签并在顶栏「设置」菜单提供直达项，含全局开关、Agent 共享目录选择与 4 张客户端卡片（Claude Code 命令复制、Codex / Claude Desktop / Cursor 一键连接断开与配置复制）。
+  - `test/settings-mcp.test.ts`（新建）与 `package.json`：4 项端到端测试覆盖偏好钳制重置、配置片段生成、Codex/Cursor 合并备份以及 TS 与 Rust 两个真实 MCP 进程 stdio 实时动态门禁与 `compo_agent_folders` 一致性。
+- **分工之下。** GLM-5.4 做成补丁 `scratch/u1-settings-mcp/u1.patch`（11 个文件，+1623/−27）并在一次性工作树试跑全绿；`executor` 子代理（GLM-5.3-Flash）9 次工具调用、约 6.4 分钟零偏离落地。
+- **在这里量到的。** 类型检查 + 全量 80 套测试合成一条命令跑了一次：**709 项 0 失败**（`manual:check` 绿）。Rust 五项对拍全绿：`ops` PASS、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 98/0；`cargo test`：`engine-rs` **123 + 175 + 0**、`src-tauri` **4 + 0**。隔离临时目录启动开发态编辑器经 Playwright 实测：`Ctrl+K` 设置中心与 4 张 MCP 卡片渲染正常、关开关卡片置灰、Codex 一键连接翻为「已连接」、笔刷流量 77% 与压感尺寸刷新后保留，0 控制台错误。
 

@@ -34,6 +34,30 @@ export interface ProjectStat {
   files: Record<string, FileStat>;
 }
 
+export type McpClientId = 'codex' | 'claudeDesktop' | 'cursor';
+
+export interface McpClientStatus {
+  detected: boolean;
+  connected: boolean;
+  configPath: string;
+}
+
+export interface McpHostInfo {
+  enabled: boolean;
+  agentDir: string;
+  defaultAgentDir: string;
+  configPath: string;
+  binaryPath: string;
+  isNative: boolean;
+  clients: Record<McpClientId, McpClientStatus>;
+}
+
+export interface McpConnectResult {
+  ok: boolean;
+  message: string;
+  backupPath?: string;
+}
+
 export interface Backend {
   pickProject(): Promise<string | null>;
   pickSaveDir(): Promise<string | null>;
@@ -76,6 +100,11 @@ export interface Backend {
   cmykProfileBytes(name: string): Promise<string>;
   /** OS window title (tauri); the dev fallback sets document.title */
   setWindowTitle(title: string): void;
+  /** Local MCP access toggle, default/configured Agent folder, and AI client statuses */
+  mcpInfo?(): Promise<McpHostInfo>;
+  setMcpSettings?(patch: { enabled?: boolean; agentDir?: string }): Promise<McpHostInfo>;
+  pickAgentDir?(): Promise<string | null>;
+  connectMcpClient?(client: McpClientId, connect: boolean): Promise<McpConnectResult>;
 }
 
 interface TauriGlobal {
@@ -115,6 +144,13 @@ function tauriBackend(): Backend {
     cmykProfiles: () => invoke<Array<{ name: string; size: number }>>('cmyk_profile_list'),
     cmykProfileBytes: (name) => invoke<string>('cmyk_profile_bytes', { name }),
     setWindowTitle: (title) => { void invoke<void>('set_window_title', { title }); },
+    mcpInfo: () => invoke<McpHostInfo>('mcp_host_info'),
+    setMcpSettings: (patch) => invoke<McpHostInfo>('set_mcp_settings', {
+      enabled: patch.enabled ?? null,
+      agentDir: patch.agentDir ?? null,
+    }),
+    pickAgentDir: () => invoke<string | null>('pick_agent_dir'),
+    connectMcpClient: (client, connect) => invoke<McpConnectResult>('connect_mcp_client', { client, connect }),
   };
 }
 
@@ -219,6 +255,30 @@ function devBackend(): Backend {
       return ((await res.json()) as { bytes: string }).bytes;
     },
     setWindowTitle: (title) => { document.title = title; },
+    mcpInfo: async () => {
+      const res = await fetch('/dev-api/mcp-info');
+      if (!res.ok) throw new Error(`mcp-info: ${(await res.text()) || res.statusText}`);
+      return (await res.json()) as McpHostInfo;
+    },
+    setMcpSettings: async (patch) => {
+      const res = await fetch('/dev-api/mcp-settings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(`mcp-settings: ${(await res.text()) || res.statusText}`);
+      return (await res.json()) as McpHostInfo;
+    },
+    pickAgentDir: async () => null,
+    connectMcpClient: async (client, connect) => {
+      const res = await fetch('/dev-api/mcp-connect', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ client, connect }),
+      });
+      if (!res.ok) throw new Error(`mcp-connect: ${(await res.text()) || res.statusText}`);
+      return (await res.json()) as McpConnectResult;
+    },
   };
 }
 

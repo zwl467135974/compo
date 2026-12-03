@@ -147,8 +147,100 @@ fn tools_list() -> Value {
             "description": "Recent MUTATING operations (the timeout-idempotency ledger): check whether a timed-out call ran before re-sending anything.",
             "inputSchema": schema(json!({ "opId": { "type": "string" } }), &[]),
         }),
+        json!({
+            "name": "compo_agent_folders",
+            "description": "Report the local MCP access toggle and the default/configured Agent workspace folder (lazily created on first call).",
+            "inputSchema": schema(json!({}), &[]),
+        }),
     ];
     json!({ "tools": tools })
+}
+
+fn user_home_dir() -> PathBuf {
+    if let Ok(h) = std::env::var("COMPO_HOME_DIR") {
+        if !h.is_empty() { return PathBuf::from(h); }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(h) = std::env::var("USERPROFILE") {
+            if !h.is_empty() { return PathBuf::from(h); }
+        }
+    }
+    if let Ok(h) = std::env::var("HOME") {
+        if !h.is_empty() { return PathBuf::from(h); }
+    }
+    std::env::temp_dir()
+}
+
+fn mcp_config_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("COMPO_CONFIG_DIR") {
+        if !d.is_empty() { return PathBuf::from(d); }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(a) = std::env::var("APPDATA") {
+            if !a.is_empty() { return PathBuf::from(a); }
+        }
+        user_home_dir().join("AppData").join("Roaming")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        user_home_dir().join("Library").join("Application Support")
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
+            if !x.is_empty() { return PathBuf::from(x); }
+        }
+        user_home_dir().join(".config")
+    }
+}
+
+fn mcp_settings_path() -> PathBuf {
+    mcp_config_dir().join("compo").join("mcp-settings.json")
+}
+
+fn default_agent_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("COMPO_AGENT_DIR") {
+        if !d.is_empty() { return PathBuf::from(d); }
+    }
+    user_home_dir().join("Documents").join("compo").join("Agents")
+}
+
+fn read_mcp_settings() -> (bool, String) {
+    let p = mcp_settings_path();
+    let Ok(raw) = std::fs::read_to_string(&p) else {
+        return (true, String::new());
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+        return (true, String::new());
+    };
+    let enabled = v.get("enabled").and_then(|b| b.as_bool()).unwrap_or(true);
+    let agent_dir = v.get("agentDir").and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
+    (enabled, agent_dir)
+}
+
+fn mcp_gate_error() -> Option<String> {
+    let (enabled, _) = read_mcp_settings();
+    if enabled {
+        None
+    } else {
+        Some("MCP control is disabled in compo Settings (设置 › AI / MCP) — enable \"允许外部 AI 通过 MCP 控制 compo\" to continue.".into())
+    }
+}
+
+fn agent_folders_json() -> Value {
+    let (enabled, custom) = read_mcp_settings();
+    let is_default = custom.is_empty();
+    let dir = if is_default { default_agent_dir() } else { PathBuf::from(&custom) };
+    let writable = std::fs::create_dir_all(&dir).is_ok() && dir.exists();
+    json!({
+        "enabled": enabled,
+        "agentDir": dir.to_string_lossy(),
+        "isDefault": is_default,
+        "writable": writable,
+        "configPath": mcp_settings_path().to_string_lossy(),
+    })
 }
 
 fn run_ledgered(ledger: &mut Ledger, args: &Value, tool: &str, run: impl FnOnce() -> String) -> Value {
@@ -185,6 +277,11 @@ fn manifest_json(dir: &Path) -> String {
 
 /// One tools/call dispatch. Returns the tool reply.
 fn call_tool(ledger: &mut Ledger, name: &str, args: &Value) -> Value {
+    if name != "compo_agent_folders" && name != "compo_status" {
+        if let Some(msg) = mcp_gate_error() {
+            return fail_tool(msg);
+        }
+    }
     match name {
         "compo_new" => run_ledgered(ledger, args, "compo_new", || {
             let dir = args.get("projectDir").and_then(|v| v.as_str()).unwrap_or_else(|| fail("compo_new: projectDir required"));
@@ -322,6 +419,7 @@ fn call_tool(ledger: &mut Ledger, name: &str, args: &Value) -> Value {
                 }
             }
         }
+        "compo_agent_folders" => text(serde_json::to_string_pretty(&agent_folders_json()).unwrap_or_else(|_| "{}".into())),
         other => fail_tool(format!("unknown tool: {other}")),
     }
 }

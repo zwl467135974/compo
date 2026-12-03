@@ -9,6 +9,7 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, rea
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listCmykProfiles } from '../src/cmyk-node.js';
+import { buildMcpHostInfo, connectMcpClient, writeMcpSettings, type McpClientId } from '../src/mcp-settings.js';
 
 const root = dirname(fileURLToPath(import.meta.url)); // editor/
 const repo = resolve(root, '..');
@@ -225,6 +226,26 @@ function devApi(): Plugin {
               const hit = listCmykProfiles().find((p) => p.name.toLowerCase() === name.toLowerCase());
               if (!hit) return send(404, { error: `no CMYK profile named ${name}` });
               return send(200, { bytes: readFileSync(hit.path).toString('base64') });
+            }
+            if (req.url === '/mcp-info' || req.url === '/mcp-settings' || req.url === '/mcp-connect') {
+              const rsBin = resolve(repo, 'engine-rs/target/release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
+              const isNative = existsSync(rsBin);
+              const binaryPath = isNative ? rsBin : resolve(repo, 'src/mcp.ts');
+              if (req.url === '/mcp-info') {
+                return send(200, buildMcpHostInfo(binaryPath, isNative));
+              }
+              if (req.url === '/mcp-settings') {
+                writeMcpSettings({
+                  ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+                  ...(typeof body.agentDir === 'string' ? { agentDir: body.agentDir } : {}),
+                });
+                return send(200, buildMcpHostInfo(binaryPath, isNative));
+              }
+              const client = body.client as McpClientId;
+              if (client !== 'codex' && client !== 'claudeDesktop' && client !== 'cursor') {
+                return send(400, { error: `unknown client: ${String(body.client)}` });
+              }
+              return send(200, connectMcpClient(client, Boolean(body.connect), binaryPath, isNative));
             }
             if (req.url === '/dump') {
               // test support: write a posted data URL to a repo-relative file
