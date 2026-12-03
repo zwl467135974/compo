@@ -96,6 +96,56 @@ struct Layer {
     visible: Option<bool>,
 }
 
+pub(crate) fn run_face_parse(rgba: &[u8], w: usize, h: usize, model_root: Option<&Path>) -> Vec<u8> {
+    if w < 8 || h < 8 {
+        fail("image too small to parse");
+    }
+    let root = model_root.map(|p| p.to_path_buf()).unwrap_or_else(models_root);
+    let model = root.join("face-parse-r18.onnx");
+    if !model.exists() {
+        fail(&format!("faceParse: the parsing model is not installed ({})", model.display()));
+    }
+    let dylib = ort_dylib();
+    let s = 512usize;
+    let chw = ml::face_parse_preprocess(rgba, w, h, s);
+    let env = ort::init_from(&dylib)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime at {}: {e}", dylib.display())))
+        .build()
+        .unwrap_or_else(|e| fail(&format!("onnxruntime environment: {e}")));
+    let builder = ort::session::Session::builder(&env)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime session builder: {e}")));
+    let mut session = builder
+        .with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime options: {e}")))
+        .commit_from_file(&model)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime session: {e}")));
+    let input_name = session
+        .inputs()
+        .first()
+        .map(|i| i.name().to_string())
+        .unwrap_or_else(|| fail("model has no inputs"));
+    let output_name = session
+        .outputs()
+        .first()
+        .map(|o| o.name().to_string())
+        .unwrap_or_else(|| fail("model has no outputs"));
+    let tensor = ort::value::Tensor::from_array(([1usize, 3, s, s], chw))
+        .unwrap_or_else(|e| fail(&format!("input tensor: {e}")));
+    let outputs = session
+        .run(ort::inputs![input_name => tensor])
+        .unwrap_or_else(|e| fail(&format!("inference: {e}")));
+    let raw = outputs[output_name.as_str()]
+        .try_extract_tensor::<f32>()
+        .unwrap_or_else(|e| fail(&format!("output tensor: {e}")))
+        .1
+        .to_vec();
+    let classes = raw.len() / (s * s);
+    if classes == 0 || raw.len() % (s * s) != 0 {
+        fail(&format!("face-parse: unexpected output size {} for {s}²", raw.len()));
+    }
+    ml::face_parse_labels(&raw, classes, s, w, h)
+}
+
 pub(crate) fn has_pixels(layer: &Layer) -> bool {
     layer.kind == "image" || layer.kind == "solid"
 }
@@ -368,6 +418,7 @@ mod refine_mask;
 mod hygiene;
 mod js_trig;
 mod field_strokes;
+mod portrait;
 mod tone_bands;
 mod validate;
 pub mod puppet_mesh;
@@ -849,51 +900,11 @@ fn main() {
         // the Tauri sidecar entry: <in.png> <out.png> — native inference
         // for the editor's face parsing (format v20; wasm stays the
         // fallback). The labels ride R (classes 0..18), G=B=0.
-        let dylib = ort_dylib();
-        let root = models_root();
         let bytes = fs::read(args.get(2).unwrap_or_else(|| fail("__face-parse <in.png> <out.png>"))).unwrap_or_else(|e| fail(&format!("read: {e}")));
         let mut img = decode_image(&bytes, "face-parse.png");
         canvas_boundary(&mut img.px, crate::SKIA_READ);
         let (w, h) = (img.w as usize, img.h as usize);
-        if w < 8 || h < 8 {
-            fail("image too small to parse");
-        }
-        let model = root.join("face-parse-r18.onnx");
-        if !model.exists() {
-            fail(&format!("face-parse model missing at {}", model.display()));
-        }
-        let spec = ml::MlModelSpec { input: 512, norm_unit: false, post_minmax: false };
-        let chw = ml::ml_preprocess(&img.px, w, h, &spec);
-        let env = ort::init_from(&dylib)
-            .unwrap_or_else(|e| fail(&format!("onnxruntime at {}: {e}", dylib.display())))
-            .build()
-            .unwrap_or_else(|e| fail(&format!("onnxruntime environment: {e}")));
-        let builder = ort::session::Session::builder(&env)
-            .unwrap_or_else(|e| fail(&format!("onnxruntime session builder: {e}")));
-        let mut session = builder.with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
-            .unwrap_or_else(|e| fail(&format!("onnxruntime options: {e}")))
-            .commit_from_file(&model)
-            .unwrap_or_else(|e| fail(&format!("onnxruntime session: {e}")));
-        let input_name = session.inputs().first()
-            .map(|i| i.name().to_string())
-            .unwrap_or_else(|| fail("model has no inputs"));
-        let output_name = session.outputs().first()
-            .map(|o| o.name().to_string())
-            .unwrap_or_else(|| fail("model has no outputs"));
-        let tensor = ort::value::Tensor::from_array(([1usize, 3, spec.input, spec.input], chw.to_vec()))
-            .unwrap_or_else(|e| fail(&format!("input tensor: {e}")));
-        let outputs = session.run(ort::inputs![input_name => tensor])
-            .unwrap_or_else(|e| fail(&format!("inference: {e}")));
-        let raw = outputs[output_name.as_str()]
-            .try_extract_tensor::<f32>()
-            .unwrap_or_else(|e| fail(&format!("output tensor: {e}")))
-            .1
-            .to_vec();
-        let classes = raw.len() / (spec.input * spec.input);
-        if classes == 0 || raw.len() % (spec.input * spec.input) != 0 {
-            fail(&format!("face-parse: unexpected output size {} for {}²", raw.len(), spec.input));
-        }
-        let labels = ml::face_parse_labels(&raw, classes, spec.input, w, h);
+        let labels = run_face_parse(&img.px, w, h, None);
         let mut px = vec![0u8; w * h * 4];
         for i in 0..w * h {
             px[i * 4] = labels[i];

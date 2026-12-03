@@ -1952,6 +1952,9 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 crate::hygiene::write_kept(root, &root.join(&file), &bytes);
             }
         }
+        "faceParse" => crate::portrait::op_face_parse(m, root, op),
+        "portraitTone" => crate::portrait::op_portrait_tone(m, root, op),
+        "portraitGlaze" => crate::portrait::op_portrait_glaze(m, root, op),
         "toneBands" => crate::tone_bands::op_tone_bands(m, root, op),
         "fieldStrokes" => crate::field_strokes::op_field_strokes(m, root, op),
         other => fail(&format!("unknown op: {other:?} — the op surface ports increment by increment (R2)")),

@@ -5327,3 +5327,15 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 - **分工之下。** GLM-5.4 做成补丁 `scratch/rust-mirror-m2/m2.patch`（2 个文件，+764/−16）并在一次性工作树编译试跑全绿；`executor` 子代理（GLM-5.3-Flash）12 次工具调用、约 4.8 分钟零偏离落地。
 - **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**705 项 0 失败**。Rust 五项对拍全绿：`ops` PASS、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` **98/0**（+20）；`cargo test` **123 + 175 + 0**（新增 1 项单元测试）。
 
+## 2026-12-03——Rust 镜像第 3a 单：`faceParse`、`portraitTone`、`portraitGlaze`
+
+收口 Rust 引擎镜像缺口的第三单（上篇）：
+
+- **落了什么。**
+  - `engine-rs/src/ml.rs` & `engine-rs/src/main.rs`：新增与 `src/ml-parse.ts` 对齐的 `face_parse_preprocess`（0..1 单位归一化 + 最近邻采样，顺手修复旧 `__face-parse` 双重归一化问题）与 `face_parse_labels` 索引舍入，抽出共用 `run_face_parse` 供 `__face-parse` 与 `op_face_parse` 复用，并声明 `mod portrait;`。
+  - `engine-rs/src/portrait/{fields,regions,tone,glaze,mod}.rs`（新建）：完整移植 `portrait-fields.ts`、`portrait-regions.ts`、`portrait-tone.ts`、`portrait-glaze.ts` 及 `portrait-plan.ts` 中的 `faceParse` / `portraitTone` / `portraitGlaze`（含 v20 RLE 人脸解析、耳廓凹口闭合、画框裁剪、腮红红度异常、双边滤波罩染分档、写时复制落盘与配方）。
+  - `engine-rs/src/apply.rs`：接入 `"faceParse"`、`"portraitTone"`、`"portraitGlaze"`。
+  - `scripts/rust-ops-parity.mjs`：新增 3f 段 4 项双引擎对拍（合成人像的 `portraitTone + portraitGlaze` 产出完全一致的 43 层栈、全部 42 张生成 PNG 逐字节一致、32,000 px 渲染 0-delta；真实人像 `faceParse { rect }` 产出完全一致的 5955 runs RLE 与 v20）。
+- **分工之下。** GLM-5.4 做成补丁 `scratch/rust-mirror-m3a/m3a.patch`（9 个文件含 5 个新建 `portrait/*.rs`，+2657/−44）并在一次性工作树编译试跑全绿；`executor` 子代理（GLM-5.3-Flash）11 次工具调用、约 6.5 分钟零偏离落地。
+- **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**705 项 0 失败**。Rust 五项对拍全绿：`ops` PASS（含新增 3f 段 4 项）、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 98/0；`cargo test` **123 + 175 + 0**。
+

@@ -170,8 +170,26 @@ pub fn ml_postprocess(raw: &[f32], guide: &[u8], w: usize, h: usize, spec: &MlMo
 // (src/paint/face-parse-core.ts) — verified empirically on the genesis
 // photo (the export's label ORDER differs from the dataset doc).
 
+/// Preprocess RGBA8 into [1, 3, s, s] unit-scaled CHW matching `src/ml-parse.ts`.
+pub fn face_parse_preprocess(rgba: &[u8], w: usize, h: usize, s: usize) -> Vec<f32> {
+    let px = s * s;
+    let mut tex = vec![0.0f32; 3 * px];
+    for y in 0..s {
+        let sy = ((((y as f64 / s as f64) * h as f64) + 0.5).floor() as usize).min(h - 1);
+        for x in 0..s {
+            let sx = ((((x as f64 / s as f64) * w as f64) + 0.5).floor() as usize).min(w - 1);
+            let p = (sy * w + sx) * 4;
+            let i = y * s + x;
+            tex[i] = (rgba[p] as f64 / 255.0) as f32;
+            tex[px + i] = (rgba[p + 1] as f64 / 255.0) as f32;
+            tex[2 * px + i] = (rgba[p + 2] as f64 / 255.0) as f32;
+        }
+    }
+    tex
+}
+
 /// Raw class logits [1, classes, n, n] → argmax labels, nearest-resampled
-/// to the input resolution.
+/// to the input resolution matching `src/ml-parse.ts`.
 pub fn face_parse_labels(raw: &[f32], classes: usize, n: usize, w: usize, h: usize) -> Vec<u8> {
     let px = n * n;
     let mut grid = vec![0u8; px];
@@ -189,9 +207,9 @@ pub fn face_parse_labels(raw: &[f32], classes: usize, n: usize, w: usize, h: usi
     }
     let mut out = vec![0u8; w * h];
     for y in 0..h {
-        let gy = (((y as f64 + 0.5) * n as f64 / h as f64 - 0.5).round() as i64).clamp(0, n as i64 - 1) as usize;
+        let gy = ((((y as f64 / h as f64) * n as f64) + 0.5).floor() as usize).min(n - 1);
         for x in 0..w {
-            let gx = (((x as f64 + 0.5) * n as f64 / w as f64 - 0.5).round() as i64).clamp(0, n as i64 - 1) as usize;
+            let gx = ((((x as f64 / w as f64) * n as f64) + 0.5).floor() as usize).min(n - 1);
             out[y * w + x] = grid[gy * n + gx];
         }
     }

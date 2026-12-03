@@ -7961,3 +7961,15 @@ Second unit of closing the Rust engine mirror gaps:
 - **Under the split.** Planned on GLM-5.4 as `scratch/rust-mirror-m2/m2.patch` (2 files, +764/−16) and dry-run verified in a throwaway worktree; executed by the `executor` subagent (GLM-5.3-Flash) in 12 tool uses (~4.8 min) with zero deviation.
 - **Measured here.** Typecheck + full test suite (one command, once): **705 passed, 0 failed**. Rust 5-way parity: `ops` PASS, `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate` **98/0** (+20). `cargo test`: **123 + 175 + 0** (+1 new unit test).
 
+## 2026-12-03 — Rust mirror: `faceParse`, `portraitTone`, `portraitGlaze`
+
+Third unit (part a) of closing the Rust engine mirror gaps:
+
+- **What landed.**
+  - `engine-rs/src/ml.rs` & `engine-rs/src/main.rs`: added `face_parse_preprocess` (0..1 unit scaling + nearest-neighbor resize matching `src/ml-parse.ts`, also fixing the double-normalization preprocessing bug on `__face-parse`) and aligned `face_parse_labels` rounding; extracted shared `run_face_parse` used by both `__face-parse` and `op_face_parse`; declared `mod portrait;`.
+  - `engine-rs/src/portrait/{fields,regions,tone,glaze,mod}.rs` (new): full Rust port of `portrait-fields.ts`, `portrait-regions.ts`, `portrait-tone.ts`, `portrait-glaze.ts`, and `faceParse` / `portraitTone` / `portraitGlaze` in `portrait-plan.ts` (including v20 RLE face parse, ear-notch closing, frame cutting, blush redness anomaly, bilateral glaze stops, CoW PNG writes, and recipes).
+  - `engine-rs/src/apply.rs`: wired `"faceParse"`, `"portraitTone"`, `"portraitGlaze"`.
+  - `scripts/rust-ops-parity.mjs`: added section 3f (4 checks: synthetic portrait `portraitTone + portraitGlaze` produces an identical 43-layer stack, all 42 generated PNGs byte-identical, and a 0-delta 32,000 px render; real portrait `faceParse { rect }` produces an identical 5,955-run RLE & v20).
+- **Under the split.** Planned on GLM-5.4 as `scratch/rust-mirror-m3a/m3a.patch` (9 files incl. 5 new `portrait/*.rs`, +2657/−44) and dry-run verified in a throwaway worktree; executed by the `executor` subagent (GLM-5.3-Flash) in 11 tool uses (~6.5 min) with zero deviation.
+- **Measured here.** Typecheck + full test suite (one command, once): **705 passed, 0 failed**. Rust 5-way parity: `ops` PASS (incl. 4 new 3f checks), `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate` 98/0. `cargo test`: **123 + 175 + 0**.
+

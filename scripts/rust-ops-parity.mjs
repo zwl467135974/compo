@@ -627,6 +627,136 @@ try {
     }
   }
 
+  // 3f. portrait ops (M3a): portraitTone + portraitGlaze (+ faceParse with rect
+  // when face-parse-r18.onnx is installed) — masks, fields, dabs, curves, and
+  // renders must match byte for byte.
+  {
+    const { inflateSync } = await import('node:zlib');
+    const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
+    const W = 160, H = 200;
+    const cv = createCanvas(W, H);
+    const cx = cv.getContext('2d');
+    const id = cx.createImageData(W, H);
+    const labels = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        const p = i * 4;
+        // white backdrop around a synthetic portrait bust
+        let r = 250, g = 250, b = 250, cls = 0;
+        const fx = (x - 80) / 36, fy = (y - 78) / 46;
+        const hx = (x - 80) / 48, hy = (y - 76) / 60;
+        if (y >= 132 && y < 180 && x >= 24 && x <= 136) {
+          // dark cloth with horizontal shading
+          const v = 22 + Math.round((x - 24) / 112 * 30);
+          r = v; g = Math.max(0, v - 2); b = v + 1; cls = 16;
+        }
+        if (hx * hx + hy * hy <= 1 && y < 156) {
+          const v = 35 + Math.round(((x - 32) / 96) * 55);
+          r = v + 18; g = v + 4; b = v; cls = 17;
+        }
+        if ((fx * fx + fy * fy <= 1) || (y >= 112 && y < 138 && Math.abs(x - 80) <= 16)) {
+          const shade = 155 + Math.round((1 - Math.abs(x - 80) / 40) * 58) - Math.round(Math.abs(y - 75) * 0.4);
+          r = Math.min(255, shade + 14); g = Math.min(255, shade - 6); b = Math.max(0, shade - 22);
+          cls = y >= 118 ? 14 : 1;
+        }
+        // eyes & lip inside face
+        if (Math.hypot(x - 66, y - 72) <= 5 || Math.hypot(x - 94, y - 72) <= 5) {
+          r = 45; g = 35; b = 32; cls = x < 80 ? 4 : 5;
+        }
+        if (Math.abs(y - 98) <= 3 && Math.abs(x - 80) <= 10) {
+          r = 210; g = 98; b = 95; cls = y <= 98 ? 12 : 13;
+        }
+        id.data[p] = r; id.data[p + 1] = g; id.data[p + 2] = b; id.data[p + 3] = 255;
+        labels[i] = cls;
+      }
+    }
+    cx.putImageData(id, 0, 0);
+    const synthPng = cv.toBuffer('image/png');
+    const rle = [];
+    for (let i = 0; i < labels.length;) {
+      let j = i + 1;
+      while (j < labels.length && labels[j] === labels[i]) j++;
+      rle.push(j - i, labels[i]);
+      i = j;
+    }
+    const pa = join(T, 'port-ts'), pb = join(T, 'port-rs');
+    for (const dir of [pa, pb]) {
+      mkdirSync(join(dir, 'images'), { recursive: true });
+      writeFileSync(join(dir, 'images', 'photo.png'), synthPng);
+      writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+        format: 'compo-project', version: 20, canvas: { width: W, height: H },
+        layers: [{ id: 'photo', name: 'photo', kind: 'image', imageFile: 'images/photo.png', faceParse: { W, H, rle }, madeBy: 'agent' }],
+      }, null, 2));
+    }
+    const opsFile = join(T, 'port-ops.json');
+    writeFileSync(opsFile, JSON.stringify([
+      {
+        op: 'portraitTone', source: 'photo', id: 'p',
+        regions: { bottomProbe: [56, 104], clothKeep: [3, 200] },
+        levels: { cloth: [20, 55], hair: [20, 110], skin: [140, 210] },
+        blush: false, skinDabs: { margin: 6, slope: 1 },
+      },
+      { op: 'portraitGlaze', source: 'photo', id: 'pg-cloth', region: 'cloth', regions: { bottomProbe: [56, 104], clothKeep: [3, 200] }, above: 'p-cloth-t1' },
+      { op: 'portraitGlaze', source: 'photo', id: 'pg-hair', region: 'hair', regions: { bottomProbe: [56, 104], clothKeep: [3, 200] }, above: 'p-hair-t1' },
+      { op: 'portraitGlaze', source: 'photo', id: 'pg-skin', region: 'skin', regions: { bottomProbe: [56, 104], clothKeep: [3, 200] }, above: 'p-skin-t1' },
+    ]));
+    tsCli(['apply', pa, opsFile]);
+    rustCli(['apply', pb, opsFile]);
+    const ma = JSON.parse(readFileSync(join(pa, 'manifest.json'), 'utf8'));
+    const mb = JSON.parse(readFileSync(join(pb, 'manifest.json'), 'utf8'));
+    check(ma.layers.length === mb.layers.length && ma.layers.every((l, idx) => l.id === mb.layers[idx].id && l.kind === mb.layers[idx].kind && l.blendMode === mb.layers[idx].blendMode && l.clipTo === mb.layers[idx].clipTo),
+      `portraitTone + portraitGlaze: identical stack (${ma.layers.length} layers) on both engines`,
+      `ts=${ma.layers.length} rs=${mb.layers.length}`);
+    // compare every generated image/mask file pixel-by-pixel
+    let filesOk = true, fileBad = '', fileCount = 0;
+    for (const l of ma.layers) {
+      for (const rel of [l.imageFile, l.mask?.file]) {
+        if (!rel || rel === 'images/photo.png') continue;
+        fileCount++;
+        const da = decodePngRaw(readFileSync(join(pa, rel)), inflateSync);
+        const db = decodePngRaw(readFileSync(join(pb, rel)), inflateSync);
+        if (da.w !== db.w || da.h !== db.h || !da.px.equals(db.px)) {
+          let md = 0;
+          for (let k = 0; k < da.px.length; k++) md = Math.max(md, Math.abs(da.px[k] - db.px[k]));
+          filesOk = false; fileBad = `${rel}: max delta ${md}`; break;
+        }
+      }
+      if (!filesOk) break;
+    }
+    check(filesOk, `portraitTone + portraitGlaze: all ${fileCount} generated PNGs byte-identical across engines`, fileBad);
+    tsCli(['render', pa, '-o', join(T, 'port-ts.png')]);
+    rustCli(['render', pb, '-o', join(T, 'port-rs.png')]);
+    const okPortRender = comparePixels(join(T, 'port-ts.png'), join(T, 'port-rs.png'), 0);
+    check(okPortRender, 'portraitTone + portraitGlaze: rendered portrait 0-delta across both engines', 'render diff');
+
+    // faceParse parity (with rect crop) when model is present
+    const fpModel = join(repo, 'models', 'face-parse-r18.onnx');
+    const cardPhoto = join(repo, 'cases', 'task-corpus', 'portrait-painted-001', 'materials', 'portrait-base.png');
+    if (existsSync(fpModel) && existsSync(cardPhoto)) {
+      const fa = join(T, 'fp-ts'), fb = join(T, 'fp-rs');
+      const rawPhoto = readFileSync(cardPhoto);
+      for (const dir of [fa, fb]) {
+        mkdirSync(join(dir, 'images'), { recursive: true });
+        writeFileSync(join(dir, 'images', 'photo.png'), rawPhoto);
+        writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+          format: 'compo-project', version: 13, canvas: { width: 1424, height: 1796 },
+          layers: [{ id: 'photo', name: 'photo', kind: 'image', imageFile: 'images/photo.png', madeBy: 'agent' }],
+        }, null, 2));
+      }
+      const fpOps = join(T, 'fp-ops.json');
+      writeFileSync(fpOps, JSON.stringify([{ op: 'faceParse', id: 'photo', rect: [180, 80, 1070, 1260], modelRoot: join(repo, 'models') }]));
+      tsCli(['apply', fa, fpOps]);
+      rustCli(['apply', fb, fpOps]);
+      const mfa = JSON.parse(readFileSync(join(fa, 'manifest.json'), 'utf8'));
+      const mfb = JSON.parse(readFileSync(join(fb, 'manifest.json'), 'utf8'));
+      const sameRle = mfa.version === 20 && mfb.version === 20
+        && JSON.stringify(mfa.layers[0].faceParse) === JSON.stringify(mfb.layers[0].faceParse);
+      check(sameRle, `faceParse { rect }: identical RLE (${mfa.layers[0].faceParse?.rle?.length / 2} runs) & v20 on both engines`,
+        `ts runs=${mfa.layers[0].faceParse?.rle?.length / 2} rs runs=${mfb.layers[0].faceParse?.rle?.length / 2}`);
+    }
+  }
+
   // 4. render parity
   tsCli(['render', a, '-o', join(T, 'ts.png')]);
   rustCli(['render', b, '-o', join(T, 'rs.png')]);
