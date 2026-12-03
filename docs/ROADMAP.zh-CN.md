@@ -5271,8 +5271,8 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
    - 仓库里的 `gui/` 曾停留在 2026-11-28 的旧构建，现已随 `v0.7.0` 刷新并发布（MSI 管理员静默安装仍未实测；代码签名按 11-28 约定不做）。
 2. **进行中的业务主线：手绘肖像 / 人脸线（等 owner 拍板方向）。** *（已于 2026-12-03 正式收官，见下文。）*
    - 纯照片复刻/临摹在两面均已完结（`PASS 8/8`、统一绘画引擎 `bake: "native"`、CLI/MCP 约 40 秒 + 编辑器「图层 › 手绘肖像…」）。睫毛与睑线轻重定格在当前第 5 稿缺省值；嘴唇/眉毛/发际线像素级细部与 2 倍高清卡属开放式高清二创而非 compo 引擎缺口，不再继续追加。
-3. **双引擎镜像缺口（按 11-28「TS 先做，Rust 后续镜像」约定有意后置）。**
-   - 肖像 5 个 op（`portraitTone` / `portraitGlaze` / `portraitFeatures` / `portraitInk` / `portraitDetail`）：随着人脸线收官，现已解封，可按需镜像进 Rust。
+3. **双引擎镜像缺口（按 11-28「TS 先做，Rust 后续镜像」约定有意后置）。** *（已于 2026-12-03 关闭，见下文。）*
+   - 手绘肖像 op（`faceParse` / `portraitTone` / `portraitGlaze` / `portraitDetail`）：*（已于 2026-12-03 关闭——现代罩染肖像全套 13 步 `portrait-painted-001/reference-ops.json` 可直接在 `compo-rs` 原生执行，53/53 张生成图 0-delta，耗时 38.9 s vs TS 70.9 s；旧 11-27 Canvas2D/Skia 向量路径 `portraitFeatures` 与 `portraitInk` 明确点名拒收并指引走 TS CLI。）*
    - 纯色层 `kind: "solid"`：*（已于 2026-12-03 关闭，见下文——8 位、16 位深色、PSD 导出、`addLayer` 与 `toneBands` 全部 0-delta 镜像。）*
    - `engine-rs/src/validate.rs` 细粒度字段校验：*（已于 2026-12-03 关闭，见下文——27 种调整层含 `wave` 与 `bokeh`、`spotChannels`、`recipe`/`recipe.input`、`.dpx`/`smartSource`、`madeBy`/`touchedBy`、`faceFit`、`faceParse`、`conv` 与 `MAX_LAYERS = 10_000` 全量对齐，校验对拍 78 → 98。）*
 4. **编辑器交互与审阅体验的已知小尾巴（非阻塞，按需收口）。**
@@ -5338,4 +5338,17 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
   - `scripts/rust-ops-parity.mjs`：新增 3f 段 4 项双引擎对拍（合成人像的 `portraitTone + portraitGlaze` 产出完全一致的 43 层栈、全部 42 张生成 PNG 逐字节一致、32,000 px 渲染 0-delta；真实人像 `faceParse { rect }` 产出完全一致的 5955 runs RLE 与 v20）。
 - **分工之下。** GLM-5.4 做成补丁 `scratch/rust-mirror-m3a/m3a.patch`（9 个文件含 5 个新建 `portrait/*.rs`，+2657/−44）并在一次性工作树编译试跑全绿；`executor` 子代理（GLM-5.3-Flash）11 次工具调用、约 6.5 分钟零偏离落地。
 - **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**705 项 0 失败**。Rust 五项对拍全绿：`ops` PASS（含新增 3f 段 4 项）、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 98/0；`cargo test` **123 + 175 + 0**。
+
+## 2026-12-03——Rust 镜像第 3b 单（收官单）：`portraitDetail` 与旧向量路径显式拒收
+
+收口 Rust 引擎镜像缺口的最后一单（下篇）：
+
+- **落了什么。**
+  - `engine-rs/src/portrait/eye.rs` 与 `eye_detail.rs`（新建）：完整移植 `measurePortraitEye`（`src/paint/portrait-eye.ts`）与 `designPortraitEye`（`src/paint/portrait-eye-detail.ts`），复用 `js_trig` 与 `Mulberry32` 保证与 V8 逐位一致。
+  - `engine-rs/src/portrait/mod.rs`：新增 `parse_detail_params`、`eye_boxes` 与 `op_portrait_detail`（经 `paint_v2::stroke_v2_execute` 原生重放、`hygiene` 盖章与写盘、保留配方并升到 v13，同时点名拒收 TS 专用 `bake: true / "ts"`）。
+  - `engine-rs/src/apply.rs`：接入 `"portraitDetail"`，并为旧 11-27 Canvas2D/Skia 向量路径 `"portraitFeatures"` 与 `"portraitInk"` 添加清晰点名拒收（指引走 TS CLI `compo apply` 或现代罩染流程）。
+  - `scripts/rust-ops-parity.mjs`：新增 3g 段 6 项双引擎对拍（真实解析人像上眼部量测一致、全部 1246 条眼部笔触记录逐条一致、`images/detail.png` 0-delta，外加 `portraitDetail bake:"ts"` / `portraitFeatures` / `portraitInk` 三项点名拒收）。另实测完整 13 步 `cases/task-corpus/portrait-painted-001/reference-ops.json` 批量执行，**全部 53/53 张 1424×1796 生成图双引擎 0-delta**（`compo-rs` 38.9 s vs TS 70.9 s）。
+- **分工之下。** GLM-5.4 做成补丁 `scratch/rust-mirror-m3b/m3b.patch`（5 个文件含新建 `eye.rs` 与 `eye_detail.rs`，+2148/−3）并在一次性工作树编译试跑全绿；`executor` 子代理（GLM-5.3-Flash）14 次工具调用、约 8.2 分钟零偏离落地。
+- **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**705 项 0 失败**。Rust 五项对拍全绿：`ops` PASS（含 3e + 3f + 3g）、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 98/0；`cargo test` **123 + 175 + 0**。
+- **全项目当前剩余遗留收缩为 2 块非阻塞项：** 编辑器交互与审阅体验小尾巴、以及 PSD/Photoshop 深度对齐长尾项。
 

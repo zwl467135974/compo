@@ -1,14 +1,21 @@
 //! Painted-portrait ops in the Rust mirror (`faceParse`, `portraitTone`,
-//! `portraitGlaze`) — mirrors `src/ops.ts` (`faceParse`) and
-//! `src/ops-portrait.ts` + `src/paint/portrait-plan.ts`.
+//! `portraitGlaze`, `portraitDetail`) — mirrors `src/ops.ts` (`faceParse`,
+//! `portraitDetail`) and `src/ops-portrait.ts` + `src/paint/portrait-plan.ts`.
 
+pub mod eye;
+pub mod eye_detail;
 pub mod fields;
 pub mod glaze;
 pub mod regions;
 pub mod tone;
 
 use crate::{fail, hygiene, safe_join, sk_u, tone_bands, tree, Layer, Manifest};
-use fields::{dilate, gauss_blur, js_round};
+use eye::{measure_portrait_eye, EyeBox, PortraitEyeMeasure};
+use eye_detail::{
+    design_portrait_eye, BandParams, CornerParams, CreaseParams, IrisParams, LashesParams,
+    LinerParams, LowerParams, PortraitEyeDetailParams, ScleraParams, EYE_DETAIL_DEFAULTS,
+};
+use fields::{components, dilate, gauss_blur, js_round};
 use glaze::{plan_portrait_glaze, PortraitGlazeParams};
 use regions::{
     plan_portrait_regions, PortraitRegionParams, PortraitRegions, PARSE_BROW_A, PARSE_BROW_B,
@@ -838,5 +845,348 @@ pub fn op_portrait_glaze(m: &mut Value, root: &Path, op: &Value) {
     let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
     if ver < 25 {
         m.as_object_mut().unwrap().insert("version".into(), json!(25));
+    }
+}
+
+fn parse_detail_params(op: &Value, what: &str) -> PortraitEyeDetailParams {
+    let d = EYE_DETAIL_DEFAULTS;
+    let part = |v: Option<&Value>, name: &str, keys: &[&str]| -> Option<Map<String, Value>> {
+        match v {
+            None | Some(Value::Bool(true)) => Some(Map::new()),
+            Some(Value::Bool(false)) => None,
+            Some(Value::Object(obj)) => {
+                only_keys(obj, what, name, keys);
+                Some(obj.clone())
+            }
+            _ => pfail(what, &format!("{name} must be an object")),
+        }
+    };
+    let knob = |p: &Map<String, Value>, key: &str, name: &str, lo: f64, hi: f64, def: f64| -> f64 {
+        match p.get(key) {
+            None => def,
+            Some(Value::Bool(false)) => 0.0,
+            Some(v) => check_num(Some(v), what, &format!("{name}.{key}"), lo, hi),
+        }
+    };
+
+    let crease = part(op.get("crease"), "crease", &["opacity"]);
+    let band = part(op.get("band"), "band", &["opacity"]);
+    let liner = part(op.get("liner"), "liner", &["swell", "wing", "opacity"]);
+    let lashes = part(op.get("lashes"), "lashes", &["count", "inner", "outer", "curl", "opacity", "under"]);
+    let corner = part(op.get("corner"), "corner", &["shadow", "pink"]);
+    let lower = part(op.get("lower"), "lower", &["rim", "shadow", "lashes"]);
+    let sclera = part(op.get("sclera"), "sclera", &["shadow"]);
+    let iris = part(op.get("iris"), "iris", &["fibres", "ring", "collarette", "pupil", "glints", "bounce"]);
+
+    if let Some(lp) = &lashes {
+        if let (Some(outer), Some(inner)) = (
+            lp.get("outer").and_then(|v| v.as_f64()),
+            lp.get("inner").and_then(|v| v.as_f64()),
+        ) {
+            if outer < inner {
+                pfail(what, "lashes.outer is shorter than lashes.inner — the lashes grow toward the outer corner");
+            }
+        }
+    }
+
+    let strength = match op.get("strength") {
+        None => d.strength,
+        Some(v) => check_num(Some(v), what, "strength", 0.0, 1.5),
+    };
+    let pupil_ratio = match op.get("pupil") {
+        None => d.pupil_ratio,
+        Some(v) => check_num(Some(v), what, "pupil", 0.05, 0.6),
+    };
+
+    PortraitEyeDetailParams {
+        strength,
+        crease: crease.as_ref().map(|p| CreaseParams {
+            opacity: knob(p, "opacity", "crease", 0.0, 1.0, d.crease.unwrap().opacity),
+        }),
+        band: band.as_ref().map(|p| BandParams {
+            opacity: knob(p, "opacity", "band", 0.0, 1.0, d.band.unwrap().opacity),
+        }),
+        liner: liner.as_ref().map(|p| LinerParams {
+            swell: knob(p, "swell", "liner", 0.0, 2.0, d.liner.unwrap().swell),
+            wing: knob(p, "wing", "liner", 0.0, 3.0, d.liner.unwrap().wing),
+            opacity: knob(p, "opacity", "liner", 0.0, 1.0, d.liner.unwrap().opacity),
+        }),
+        lashes: lashes.as_ref().map(|p| LashesParams {
+            count: js_round(knob(p, "count", "lashes", 4.0, 80.0, d.lashes.unwrap().count as f64)) as usize,
+            inner: knob(p, "inner", "lashes", 0.05, 1.5, d.lashes.unwrap().inner),
+            outer: knob(p, "outer", "lashes", 0.05, 1.5, d.lashes.unwrap().outer),
+            curl: knob(p, "curl", "lashes", 0.0, 2.0, d.lashes.unwrap().curl),
+            opacity: knob(p, "opacity", "lashes", 0.0, 1.0, d.lashes.unwrap().opacity),
+            under: knob(p, "under", "lashes", 0.0, 2.0, d.lashes.unwrap().under),
+        }),
+        corner: match corner.as_ref() {
+            None => CornerParams { shadow: 0.0, pink: 0.0 },
+            Some(p) => CornerParams {
+                shadow: knob(p, "shadow", "corner", 0.0, 2.0, d.corner.shadow),
+                pink: knob(p, "pink", "corner", 0.0, 2.0, d.corner.pink),
+            },
+        },
+        lower: lower.as_ref().map(|p| LowerParams {
+            rim: knob(p, "rim", "lower", 0.0, 2.0, d.lower.unwrap().rim),
+            shadow: knob(p, "shadow", "lower", 0.0, 2.0, d.lower.unwrap().shadow),
+            lashes: knob(p, "lashes", "lower", 0.0, 2.0, d.lower.unwrap().lashes),
+        }),
+        sclera: sclera.as_ref().map(|p| ScleraParams {
+            shadow: knob(p, "shadow", "sclera", 0.0, 2.0, d.sclera.unwrap().shadow),
+        }),
+        iris: iris.as_ref().map(|p| IrisParams {
+            fibres: knob(p, "fibres", "iris", 0.0, 3.0, d.iris.unwrap().fibres),
+            ring: knob(p, "ring", "iris", 0.0, 2.0, d.iris.unwrap().ring),
+            collarette: knob(p, "collarette", "iris", 0.0, 2.0, d.iris.unwrap().collarette),
+            pupil: knob(p, "pupil", "iris", 0.3, 3.0, d.iris.unwrap().pupil),
+            glints: knob(p, "glints", "iris", 0.0, 2.0, d.iris.unwrap().glints),
+            bounce: knob(p, "bounce", "iris", 0.0, 2.0, d.iris.unwrap().bounce),
+        }),
+        pupil_ratio,
+    }
+}
+
+fn eye_boxes(labels: &[u8], w: usize, h: usize) -> Vec<EyeBox> {
+    let n = w * h;
+    let mut bin = vec![0.0f32; n];
+    for i in 0..n {
+        if labels[i] == PARSE_EYE_A || labels[i] == PARSE_EYE_B {
+            bin[i] = 1.0;
+        }
+    }
+    let (lab, mut comps) = components(&bin, w, h);
+    comps.sort_by(|a, b| b.size.cmp(&a.size));
+    let mut boxes: Vec<EyeBox> = Vec::new();
+    for c in comps.iter().take(2) {
+        let mut x0 = w;
+        let mut y0 = h;
+        let mut x1 = 0usize;
+        let mut y1 = 0usize;
+        for i in 0..n {
+            if lab[i] == c.label {
+                let x = i % w;
+                let y = i / w;
+                if x < x0 { x0 = x; }
+                if x > x1 { x1 = x; }
+                if y < y0 { y0 = y; }
+                if y > y1 { y1 = y; }
+            }
+        }
+        boxes.push([x0, y0, x1, y1]);
+    }
+    boxes.sort_by_key(|b| b[0]);
+    boxes
+}
+
+/// `portraitDetail` op: measures each eye on the source layer and designs
+/// strokes replayed through the native paint engine (or kept as records).
+pub fn op_portrait_detail(m: &mut Value, root: &Path, op: &Value) {
+    let what = "portraitDetail";
+    let op_id = op.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let source = op.get("source").and_then(|v| v.as_str()).unwrap_or("");
+    if op_id.is_empty() {
+        pfail(what, "missing id");
+    }
+    let src_idx = find_idx(m, source, what);
+    let src_layer = m["layers"][src_idx].clone();
+    if src_layer.get("kind").and_then(|v| v.as_str()) != Some("image")
+        || src_layer.get("imageFile").and_then(|v| v.as_str()).unwrap_or("").is_empty()
+    {
+        pfail(what, &format!("source \"{source}\" must be an image layer"));
+    }
+    let above_str = match op.get("above") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let s = v.as_str().unwrap_or("");
+            find_idx(m, s, what);
+            Some(s.to_string())
+        }
+    };
+    let bake_native = match op.get("bake") {
+        None => false,
+        Some(Value::Bool(true)) => pfail(
+            what,
+            "bake true / 'ts' rasterizes through the shared TS brush engine, which the Rust engine does not carry — pass bake: 'native' for the records' own pixels, or take this op to the TS CLI (compo apply)",
+        ),
+        Some(Value::String(s)) if s == "ts" => pfail(
+            what,
+            "bake true / 'ts' rasterizes through the shared TS brush engine, which the Rust engine does not carry — pass bake: 'native' for the records' own pixels, or take this op to the TS CLI (compo apply)",
+        ),
+        Some(Value::String(s)) if s == "native" => true,
+        _ => pfail(what, "bake must be true, \"ts\" or \"native\""),
+    };
+
+    let sides: Vec<&str> = match op.get("eyes") {
+        None => vec!["left", "right"],
+        Some(Value::String(s)) => vec![s.as_str()],
+        Some(Value::Array(arr)) => arr.iter().map(|v| v.as_str().unwrap_or("")).collect(),
+        _ => pfail(what, "eyes must be \"left\", \"right\" or both"),
+    };
+    if sides.is_empty() || sides.iter().any(|&s| s != "left" && s != "right") {
+        pfail(what, "eyes must be \"left\", \"right\" or both");
+    }
+    let mut want: Vec<&str> = Vec::new();
+    for s in sides {
+        if !want.contains(&s) {
+            want.push(s);
+        }
+    }
+
+    let p = parse_detail_params(op, what);
+    let seed = match op.get("seed") {
+        None => 7u32,
+        Some(v) => check_int(Some(v), what, "seed", 0, 1_000_000_000) as u32,
+    };
+
+    let rel = format!("images/{op_id}.png");
+    claim_id(m["layers"].as_array().unwrap(), op_id, what);
+    claim_files(m["layers"].as_array().unwrap(), root, std::slice::from_ref(&rel), what);
+
+    let fp = src_layer.get("faceParse").cloned().unwrap_or_else(|| {
+        pfail(what, &format!("layer \"{source}\" carries no faceParse — run faceParse on it first (a box round the subject parses cleaner: faceParse {{ id, rect }})"))
+    });
+    let (w, h, rgba) = render_source_rgba(m, root, source, what);
+    let labels = rle_decode_face_parse(&fp, what, w, h);
+
+    let boxes = eye_boxes(&labels, w, h);
+    if boxes.len() < 2 {
+        let sfx = if boxes.len() == 1 { "" } else { "s" };
+        pfail(
+            what,
+            &format!(
+                "the parse on \"{source}\" shows {} eye piece{sfx} — the detail is measured on each eye's own piece, and both are needed to tell each eye's inner corner from its outer one (a box round the face parses cleaner: faceParse {{ id, rect }})",
+                boxes.len()
+            ),
+        );
+    }
+
+    let mut measured: Vec<PortraitEyeMeasure> = Vec::with_capacity(want.len());
+    for &side in &want {
+        let bx = boxes[if side == "left" { 0 } else { 1 }];
+        match measure_portrait_eye(&rgba, bx, w, h) {
+            Ok(q) => measured.push(q),
+            Err(e) => pfail(what, &format!("the {side} eye: {e}")),
+        }
+    }
+
+    let with_pupil: Vec<&PortraitEyeMeasure> = measured.iter().filter(|q| q.pupil.measured).collect();
+    let pupil_ratio = if !with_pupil.is_empty() {
+        with_pupil.iter().map(|q| q.pupil.r / q.iris.r).sum::<f64>() / with_pupil.len() as f64
+    } else {
+        p.pupil_ratio
+    };
+
+    let mut all_strokes = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for (k, &side) in want.iter().enumerate() {
+        let mut pk = p;
+        pk.pupil_ratio = pupil_ratio;
+        let inner_left = side != "left";
+        let (st, dn) = design_portrait_eye(&measured[k], inner_left, &pk, seed.wrapping_add(k as u32));
+        all_strokes.extend(st);
+        notes.push(format!("the {side} eye: {}", measured[k].note));
+        for n_line in dn {
+            notes.push(format!("  {n_line}"));
+        }
+    }
+
+    let plan = crate::field_strokes::Plan {
+        seeds: all_strokes.len(),
+        strokes: all_strokes,
+        stops: Vec::new(),
+    };
+    let mut stamped = crate::field_strokes::records(&plan);
+    hygiene::stamp_records(&mut stamped);
+
+    // Replay into blank layer PNG using the native paint engine
+    let abs = root.join(&rel);
+    if let Some(parent) = abs.parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+    }
+    let mut px = vec![0u8; w * h * 4];
+    let ident = |pt: (f64, f64)| pt;
+    for (i, rec) in stamped.iter().enumerate() {
+        crate::paint_v2::stroke_v2_execute(&mut px, w as i32, h as i32, rec, &ident, 1.0, None, false)
+            .unwrap_or_else(|e| pfail(what, &format!("{op_id}: stroke {i}: {e}")));
+    }
+    hygiene::encode_png_kept(root, &abs, w as u32, h as u32, &px);
+
+    let mut params_obj = Map::new();
+    if let Some(obj) = op.as_object() {
+        for (k, v) in obj {
+            if !matches!(k.as_str(), "op" | "id" | "force" | "seed" | "bake") {
+                params_obj.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    if bake_native {
+        params_obj.insert("bake".into(), json!("native"));
+    }
+    let measured_json: Vec<Value> = measured
+        .iter()
+        .map(|q| {
+            json!({
+                "iris": { "cx": q.iris.cx, "cy": q.iris.cy, "r": q.iris.r },
+                "corners": [
+                    { "x": q.corners[0].x, "y": q.corners[0].y },
+                    { "x": q.corners[1].x, "y": q.corners[1].y }
+                ],
+                "pupil": { "cx": q.pupil.cx, "cy": q.pupil.cy, "r": q.pupil.r, "measured": q.pupil.measured },
+                "opening": [q.xa, q.xb]
+            })
+        })
+        .collect();
+    params_obj.insert("measured".into(), Value::Array(measured_json));
+
+    let name = op
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            let src_name = src_layer
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(source);
+            format!("{src_name}·眼睛细部")
+        });
+
+    let mut layer_obj = Map::new();
+    layer_obj.insert("id".into(), json!(op_id));
+    layer_obj.insert("name".into(), json!(name));
+    layer_obj.insert("kind".into(), json!("image"));
+    layer_obj.insert("imageFile".into(), json!(rel));
+    layer_obj.insert("madeBy".into(), json!("agent"));
+    layer_obj.insert(
+        "recipe".into(),
+        json!({
+            "op": "portraitDetail",
+            "by": "agent",
+            "at": now_ms(),
+            "seed": seed,
+            "params": Value::Object(params_obj),
+        }),
+    );
+    layer_obj.insert("strokes".into(), Value::Array(stamped));
+
+    let insert_at = match &above_str {
+        Some(a) => find_idx(m, a, what) + 1,
+        None => m["layers"].as_array().unwrap().len(),
+    };
+    m.get_mut("layers")
+        .and_then(|v| v.as_array_mut())
+        .unwrap()
+        .insert(insert_at, Value::Object(layer_obj));
+    let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+    if ver < 13 {
+        m.as_object_mut().unwrap().insert("version".into(), json!(13));
+    }
+
+    eprintln!(
+        "portraitDetail {op_id}: {} strokes {}",
+        plan.strokes.len(),
+        if bake_native { "baked (native)" } else { "as records" }
+    );
+    for line in notes {
+        eprintln!("portraitDetail   {line}");
     }
 }

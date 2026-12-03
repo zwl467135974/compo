@@ -7905,8 +7905,8 @@ re-sweep the ledger to see what is closed versus still open.
    - `gui/` in the repo has been refreshed and released as `v0.7.0` (MSI admin silent install remains untested; code signing is explicitly skipped per owner's 2026-11-28 decision.)
 2. **Painted portrait / face line (active creative track; waiting on owner calls).** *(Closed 2026-12-03, see below.)*
    - Pure photo-to-painted-portrait replication is complete (`PASS 8/8`, unified paint engine `bake: "native"`, CLI/MCP ~40 s + editor `图层 › 手绘肖像…`). Lash/liner weight stays at the current draft-5 defaults; lips/brows/hairline pixel-detail stages and a 2× hi-res card are intentionally not pursued (creative secondary-creation rather than a compo product gap).
-3. **Rust engine mirror gaps (intentionally behind TS per 2026-11-28 "TS first, Rust mirrors" rule).**
-   - Five portrait ops (`portraitTone`, `portraitGlaze`, `portraitFeatures`, `portraitInk`, `portraitDetail`): now unblocked for Rust mirroring since the face line is closed.
+3. **Rust engine mirror gaps (intentionally behind TS per 2026-11-28 "TS first, Rust mirrors" rule).** *(Closed 2026-12-03, see below.)*
+   - Painted-portrait ops (`faceParse`, `portraitTone`, `portraitGlaze`, `portraitDetail`): *(Closed 2026-12-03 — full modern glazed portrait batch `portrait-painted-001/reference-ops.json` runs natively in `compo-rs` at 53/53 0-delta PNGs, 38.9 s vs TS 70.9 s; legacy 11-27 Canvas2D/Skia vector `portraitFeatures` & `portraitInk` are explicitly refused by name with guidance to the TS CLI.)*
    - Solid fill layer `kind: "solid"`: *(Closed 2026-12-03, see below — 8-bit, 16-bit deep, PSD export, `addLayer`, and `toneBands` all mirrored at 0-delta.)*
    - Fine-grained field validation in `engine-rs/src/validate.rs`: *(Closed 2026-12-03, see below — all 27 remaining adjustment kinds incl. `wave` + `bokeh`, `spotChannels`, `recipe`/`recipe.input`, `.dpx`/`smartSource`, `madeBy`/`touchedBy`, `faceFit`, `faceParse`, `conv`, and `MAX_LAYERS = 10_000` ported; validate parity 78 → 98.)*
 4. **Editor & review polish tails (non-blocking, pick as needed).**
@@ -7972,4 +7972,17 @@ Third unit (part a) of closing the Rust engine mirror gaps:
   - `scripts/rust-ops-parity.mjs`: added section 3f (4 checks: synthetic portrait `portraitTone + portraitGlaze` produces an identical 43-layer stack, all 42 generated PNGs byte-identical, and a 0-delta 32,000 px render; real portrait `faceParse { rect }` produces an identical 5,955-run RLE & v20).
 - **Under the split.** Planned on GLM-5.4 as `scratch/rust-mirror-m3a/m3a.patch` (9 files incl. 5 new `portrait/*.rs`, +2657/−44) and dry-run verified in a throwaway worktree; executed by the `executor` subagent (GLM-5.3-Flash) in 11 tool uses (~6.5 min) with zero deviation.
 - **Measured here.** Typecheck + full test suite (one command, once): **705 passed, 0 failed**. Rust 5-way parity: `ops` PASS (incl. 4 new 3f checks), `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate` 98/0. `cargo test`: **123 + 175 + 0**.
+
+## 2026-12-03 — Rust mirror: `portraitDetail` & legacy vector refusals (Rust mirror bucket closed)
+
+Final unit (part b) closing the Rust engine mirror gaps:
+
+- **What landed.**
+  - `engine-rs/src/portrait/eye.rs` & `eye_detail.rs` (new): exact Rust ports of `measurePortraitEye` (`src/paint/portrait-eye.ts`) and `designPortraitEye` (`src/paint/portrait-eye-detail.ts`), reusing `js_trig` and `Mulberry32` for bit-identical stroke generation.
+  - `engine-rs/src/portrait/mod.rs`: added `parse_detail_params`, `eye_boxes`, and `op_portrait_detail` (replaying records through `paint_v2::stroke_v2_execute`, stamping records via `hygiene`, writing recipes, bumping to v13, and refusing TS-only `bake: true / "ts"` by name).
+  - `engine-rs/src/apply.rs`: wired `"portraitDetail"` and added explicit named refusals for the legacy 11-27 Canvas2D/Skia vector path (`"portraitFeatures"`, `"portraitInk"`), pointing callers to the TS CLI (`compo apply`) or the modern glazed workflow.
+  - `scripts/rust-ops-parity.mjs`: added section 3g (6 checks on the real parsed portrait photo: identical eye measurements, all 1,246 eye-detail stroke records identical across engines, `images/detail.png` 0-delta, plus named refusals for `portraitDetail bake:"ts"`, `portraitFeatures`, and `portraitInk`). End-to-end verification on the full 13-op `cases/task-corpus/portrait-painted-001/reference-ops.json` batch also confirmed **53/53 generated 1424×1796 PNGs at 0-delta** between TS and Rust (`compo-rs`: 38.9 s vs TS: 70.9 s).
+- **Under the split.** Planned on GLM-5.4 as `scratch/rust-mirror-m3b/m3b.patch` (5 files incl. new `eye.rs` and `eye_detail.rs`, +2148/−3) and dry-run verified in a throwaway worktree; executed by the `executor` subagent (GLM-5.3-Flash) in 14 tool uses (~8.2 min) with zero deviation.
+- **Measured here.** Typecheck + full test suite (one command, once): **705 passed, 0 failed**. Rust 5-way parity: `ops` PASS (incl. 3e + 3f + 3g), `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate` 98/0. `cargo test`: **123 + 175 + 0**.
+- **Remaining project work is now 2 non-blocking buckets:** editor & review polish tails, and long-tail PSD/Photoshop parity.
 

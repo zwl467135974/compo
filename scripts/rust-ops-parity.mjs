@@ -754,6 +754,51 @@ try {
         && JSON.stringify(mfa.layers[0].faceParse) === JSON.stringify(mfb.layers[0].faceParse);
       check(sameRle, `faceParse { rect }: identical RLE (${mfa.layers[0].faceParse?.rle?.length / 2} runs) & v20 on both engines`,
         `ts runs=${mfa.layers[0].faceParse?.rle?.length / 2} rs runs=${mfb.layers[0].faceParse?.rle?.length / 2}`);
+
+      // 3g. portraitDetail (bake: 'native') on the parsed real portrait photo
+      const pdOps = join(T, 'portrait-detail-ops.json');
+      writeFileSync(pdOps, JSON.stringify([
+        { op: 'portraitDetail', source: 'photo', id: 'detail', seed: 7, bake: 'native' },
+      ]));
+      tsCli(['apply', fa, pdOps]);
+      rustCli(['apply', fb, pdOps]);
+      const mda = JSON.parse(readFileSync(join(fa, 'manifest.json'), 'utf8'));
+      const mdb = JSON.parse(readFileSync(join(fb, 'manifest.json'), 'utf8'));
+      const la = mda.layers.find((l) => l.id === 'detail');
+      const lb = mdb.layers.find((l) => l.id === 'detail');
+      const sameMeasured = !!la && !!lb
+        && JSON.stringify(la.recipe?.params?.measured) === JSON.stringify(lb.recipe?.params?.measured);
+      check(sameMeasured, 'portraitDetail: identical eye measurements (iris/corners/pupil/opening) on both engines',
+        `ts=${JSON.stringify(la?.recipe?.params?.measured)} rs=${JSON.stringify(lb?.recipe?.params?.measured)}`);
+      let strokeDiffs = 0;
+      const nSt = Math.min(la?.strokes?.length ?? 0, lb?.strokes?.length ?? 0);
+      for (let i = 0; i < nSt; i++) {
+        const sa = { ...la.strokes[i] }; delete sa.id; delete sa.at;
+        const sb = { ...lb.strokes[i] }; delete sb.id; delete sb.at;
+        if (JSON.stringify(sa) !== JSON.stringify(sb)) strokeDiffs++;
+      }
+      check(la?.strokes?.length === lb?.strokes?.length && nSt > 0 && strokeDiffs === 0,
+        `portraitDetail: all ${nSt} eye-detail stroke records identical across engines`,
+        `ts=${la?.strokes?.length} rs=${lb?.strokes?.length} diffs=${strokeDiffs}`);
+      const pdA = decodePngRaw(readFileSync(join(fa, 'images/detail.png')), inflateSync);
+      const pdB = decodePngRaw(readFileSync(join(fb, 'images/detail.png')), inflateSync);
+      check(pdA.px.equals(pdB.px), 'portraitDetail: rendered images/detail.png 0-delta across both engines',
+        'pixel mismatch on images/detail.png');
+    }
+
+    // Named refusals for TS-only brush bake and legacy Canvas2D/Skia vector portrait ops
+    for (const [label, op, expectText] of [
+      ['portraitDetail bake:"ts"', { op: 'portraitDetail', source: 'photo', id: 'bad-ts', bake: 'ts' }, 'shared TS brush engine'],
+      ['portraitFeatures', { op: 'portraitFeatures', source: 'photo', id: 'pf' }, 'legacy Canvas2D/Skia vector path'],
+      ['portraitInk', { op: 'portraitInk', source: 'photo', ink: 'photo', id: 'pi' }, 'legacy Canvas2D/Skia vector path'],
+    ]) {
+      const refOps = join(T, `refuse-${label.replace(/[^a-z0-9]/gi, '_')}.json`);
+      writeFileSync(refOps, JSON.stringify([op]));
+      const r = spawnSync(RUST, ['apply', pb, refOps], { cwd: repo, encoding: 'utf8' });
+      const msg = (r.stderr || r.stdout || '').trim();
+      check(r.status !== 0 && msg.includes(expectText),
+        `${label}: refused cleanly by name on Rust`,
+        `status=${r.status} msg=${msg.slice(0, 120)}`);
     }
   }
 
