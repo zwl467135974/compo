@@ -5269,11 +5269,10 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 1. **最直接的交付债：重建 `gui/` 快照与更新桌面安装包。** *（已于同日 `v0.7.0` 发布关闭，见下文。）*
    - 自 `v0.6.0`（2026-11-28）以来，`main` 已积累 34 个提交（人像罩染与眼睛细部、编辑器「手绘肖像…」入口、全工具手画数据化与修订叠图、格式 v28、3.12–3.16 全部闭环、下掉旧 GPU 笔刷与开关、以及 8–40× wasm 提速）。
    - 仓库里的 `gui/` 曾停留在 2026-11-28 的旧构建，现已随 `v0.7.0` 刷新并发布（MSI 管理员静默安装仍未实测；代码签名按 11-28 约定不做）。
-2. **进行中的业务主线：手绘肖像 / 人脸线（等 owner 拍板方向）。**
-   - 2026-11-29 留待 owner 决定的两件事：① 睫毛与睑线的最终轻重（目前停在偏保守的第五稿，切绘画引擎后略重）；② 下一步先后顺序——先补嘴唇、眉毛、发际线的像素级细部阶段（`portraitDetail`），还是先立 2 倍高清卡。
-   - 同线其余未做项：内眼角 2–4 列细节；把「渲染裁图 → 看 → 调参 → 重跑」做成 agent 自主闭环（目前仍是手工循环）；编辑器「图层 › 手绘肖像…」对话框目前只跑整套批次，无预览、不能分阶段单独调参、「其余参数」仍是整块 JSON；肖像笔画规划器尚未用上绘画引擎的颗粒、纹理、湿边、散布。
+2. **进行中的业务主线：手绘肖像 / 人脸线（等 owner 拍板方向）。** *（已于 2026-12-03 正式收官，见下文。）*
+   - 纯照片复刻/临摹在两面均已完结（`PASS 8/8`、统一绘画引擎 `bake: "native"`、CLI/MCP 约 40 秒 + 编辑器「图层 › 手绘肖像…」）。睫毛与睑线轻重定格在当前第 5 稿缺省值；嘴唇/眉毛/发际线像素级细部与 2 倍高清卡属开放式高清二创而非 compo 引擎缺口，不再继续追加。
 3. **双引擎镜像缺口（按 11-28「TS 先做，Rust 后续镜像」约定有意后置）。**
-   - 肖像 5 个 op（`portraitTone` / `portraitGlaze` / `portraitFeatures` / `portraitInk` / `portraitDetail`）：等人脸线定型后再镜像进 Rust。
+   - 肖像 5 个 op（`portraitTone` / `portraitGlaze` / `portraitFeatures` / `portraitInk` / `portraitDetail`）：随着人脸线收官，现已解封，可按需镜像进 Rust。
    - 纯色层 `kind: "solid"`：Rust 校验器已放行，但 Rust `apply` 与合成侧尚未镜像。
    - `engine-rs/src/validate.rs` 细粒度字段校验：已跟到 v28 并覆盖 `revisions`、`marks`、选区上下文与蒙版笔画，但 v14–v26 其余新增字段（27 种新调整层的内部参数、`conv`、`faceFit`、路径、操控变形元数据）目前仅按名字放行，细检仍以 TS `src/loader.ts` 为权威。
 4. **编辑器交互与审阅体验的已知小尾巴（非阻塞，按需收口）。**
@@ -5293,4 +5292,14 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 - **构建与打包态实测。** `npm run gui:build` 产出 `compo_0.7.0_x64-setup.exe`（NSIS，74.15 MiB，sha256 `59c9e9de72a973d0…`）与 `compo_0.7.0_x64_en-US.msi`（78.93 MiB，sha256 `ef767f83b064c75d…`）；`compo-gui.exe` 版本资源读出 `ProductVersion = 0.7.0`、`FileVersion = 0.7.0`。打包态 `compo-gui.exe` 经 WebView2 调试口冒烟验证：页面正常加载、`window.__TAURI__` 就位、DOM 无旧 `#opt-v2-brush` 开关、内置 `compo-paint.wasm`（806,238 字节）导出 ABI 2 入口（`wasm_stroke_safe_ctx` / `wasm_renderer_context` / `wasm_renderer_adopt`），零控制台异常。
 - **全量闸门。** 类型检查 + 全量 79 套测试 **705 passed / 0 failed**，`manual:check` 绿（111 中、111 英、113 skills）；`cargo test` **123 + 172 passed / 0 failed**；Rust 五项对拍全绿（`ops` PASS、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 75/0）。
 - **Gitee Release 发布与回下校验。** 经 Gitee API 创建 Release（`id=1398748`，tag `v0.7.0`）并上传四个附件：`compo_0.7.0_x64-setup.exe`（74.15 MiB）、`compo_0.7.0_x64_en-US.msi`（78.93 MiB）、`compo-0.7.0-u2net.zip`（78.04 MiB）、`compo-0.7.0-birefnet_lite.zip`（78.37 MiB；两个模型自 v0.5.0 未变）。通过 Gitee API 将上传后的 NSIS 与 MSI 安装包重新下载回本地核对 SHA-256，与本地构建产物完全一致。二进制仍无签名；未在此轮重跑安装→卸载往返。
+
+## 2026-12-03——手绘肖像 / 人脸线正式收官
+
+按 owner 指示（「人脸线已到头，纯复刻临摹已 OK，继续往高清化二创走属于开放式审美，直接快速完结」），将人脸线收口定格：
+
+- **拍板定格。** ① 睫毛与睑线轻重维持当前统一绘画引擎（`bake: "native"`）第 5 稿缺省值——画面自然、验收 `PASS 8/8`（肤色 1.24、头发 3.54、上衣 1.77，远优于门槛 6.5 / 6 / 4）。② 嘴唇/眉毛/发际线像素级细部、内眼角微调与 2 倍高清卡归为开放式高清二创而非 compo 引擎缺口，不再追加。
+- **任务卡定格。** 用 `scripts/painted-portrait-sheet.ts` 将 `cases/task-corpus/portrait-painted-001/materials/cold-review-current.png` 刷新为最终绘画引擎 `deliverable.png` 的对照图；双语更新 `cases/task-corpus/portrait-painted-001/TASK.md` 与 `TASK.zh-CN.md`，补记绘画引擎最终验收数与 2026-12-03 收官状态。
+- **分工之下。** GLM-5.4 做成补丁 `scratch/close-face-line/close-face.patch`（3 个文件，+29/−11 及新版对照图 PNG）；`executor` 子代理（GLM-5.3-Flash）5 次工具调用、约 1.9 分钟零偏离落地。
+- **验收。** `test/painted-portrait.test.ts`（20 passed, 0 failed）、`test/portrait-detail.test.ts`（13/13 passed）、`scripts/task-accept-portrait-painted001.ts`（`VERDICT PASS 8/8`）、`manual:check` 绿（111 中、111 英、113 skills）。未改引擎与编辑器源码。
+- **全项目当前剩余遗留收缩为 3 块：** 双引擎镜像缺口（肖像 5 个 op 现已解封可按需镜像，外加 `kind: "solid"` 与 Rust 校验器细粒度字段）、编辑器交互与审阅细节小尾巴、以及 PSD/Photoshop 深度对齐长尾项。
 

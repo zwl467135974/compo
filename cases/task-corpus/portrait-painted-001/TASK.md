@@ -86,12 +86,23 @@ within 10 points of its** — judged in the same round, the same sheets and
 form. A judge's estimate is a hypothesis, not a measurement: before a shape
 is changed for one sentence of a judge's, measure the photo.
 
-## Where the reference solution stands (2026-11-29)
+## Where the reference solution stands (closed 2026-12-03)
 
-**Numbers: PASS 8/8** — skin 1.09, hair 2.77, top 1.53 (mean |ΔRGB| of 255;
-the hand-made baseline 5.59 / 4.64 / 2.67; this card's solution of 11-27
-6.28 / 4.49 / 2.62). The skin stood at 0.91 before the eyes' detail: the
-detail is plainer than the photo, by the owner's leave (2026-11-29).
+**Numbers: PASS 8/8** — after switching the batch's four stroke ops to the
+unified paint engine (`bake: "native"`, 2026-11-30), the final deliverable
+measures **skin 1.24, hair 3.54, top 1.77** (mean |ΔRGB| of 255; thresholds
+6.5 / 6 / 4; the hand-made baseline 5.59 / 4.64 / 2.67; the pre-switch
+density-brush pass of 11-29 measured 1.09 / 2.77 / 1.53; this card's
+solution of 11-27 6.28 / 4.49 / 2.62). `materials/cold-review-current.png`
+now matches this final paint-engine deliverable.
+
+**Line status: closed (2026-12-03).** Pure photo-to-painted-portrait
+replication is complete on both surfaces (one-command CLI/MCP batch ~40 s,
+editor `图层 › 手绘肖像…` verified in dev and packaged Tauri, unified paint
+engine, PASS 8/8). Per the owner's call, the lash/liner weight stays at the
+current draft-5 defaults; further lips/brows/hairline pixel-detail stages
+and a 2× hi-res card are intentionally not pursued (open-ended creative
+secondary-creation rather than a compo product gap).
 
 **Cold judges: three rounds, four read-only readers a round, two a picture,
 the same sheets and form.** The baseline was judged again in every round, so
