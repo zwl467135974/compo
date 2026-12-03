@@ -45,6 +45,10 @@ body {
   transition: opacity 0.15s ease, transform 0.15s ease;
 }
 #toast.show { opacity: 1; transform: none; }
+#toast.tone-neutral { border-color: var(--line); }
+#toast.tone-good { border-color: #2ea043; }
+#toast.tone-warn { border-color: #d29922; }
+#toast.tone-bad { border-color: #f85149; }
 
 #topbar {
   display: flex; align-items: center; gap: 8px;

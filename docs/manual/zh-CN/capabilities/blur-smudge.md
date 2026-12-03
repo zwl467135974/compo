@@ -3,7 +3,7 @@ id: blur-smudge
 kind: capability
 status: done
 family: retouch
-ui: 工具栏「模糊画笔」(Shift+B) / 「涂抹」；文件 › 导出柔化记录（v16）
+ui: 工具栏「模糊画笔」(Shift+B) / 「涂抹」；文件 › 导出柔化记录…
 verify: compo probe <dir> --at 320,240；`convStrokes` op 后看 layer.conv 记录
 ps: 同 PS 的模糊/涂抹工具；差别：没有「对所有图层取样」选项——且我们的
     拖拽以数据持久化（v16）。
@@ -30,7 +30,7 @@ ps: 同 PS 的模糊/涂抹工具；差别：没有「对所有图层取样」�
 strength }` 存进图层的 `conv`——走的是交互工具同一套内核
 （`src/paint/conv.ts`；涂抹的色彩缓冲逐 dab 传递，记录按列表顺序回放）。
 agent 用 `convStrokes` op 应用它们；编辑器可以把会话的拖拽导出成
-可直接 apply 的 ops 文件（文件 › 导出柔化记录（v16））。人脸线的
+可直接 apply 的 ops 文件（文件 › 导出柔化记录…）。人脸线的
 `softenBoundary` op 用同一机制从实测轮廓表规划记录——见面部绘画手册。
 
 ## 常见坑

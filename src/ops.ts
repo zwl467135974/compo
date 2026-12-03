@@ -574,6 +574,12 @@ type OpBody =
       /** v13: write the layer's stroke list to a JSON file (native CLI/MCP
        *  only). */
       out: string; }
+  | { op: 'replayRevision'; revision: string;
+      /** target image layer id (defaults to the revision's own `layer`) */
+      id?: string;
+      /** true (default) appends and paints over existing pixels; false replaces & clears */
+      append?: boolean;
+      force?: boolean }
   | { op: 'setSwatches'; swatches: Swatch[] | null } // v12 named palettes (Genesis) — full-block replace; null strips
   | { op: 'setPerspective'; perspective: PerspectiveAssist | null } // 透视助手 (T13) — full-block replace; null strips (a painting aid: additive, never rendered)
   | { op: 'paletteApply'; id: string; swatch: string; index: number; target: 'fill' | 'stroke' | 'text' } // v12 stamp a swatch color onto a shape fill / shape stroke / text color
@@ -1406,6 +1412,11 @@ function opTargets(op: Op, m: Manifest): Target[] {
       return sharing(`images/${op.as}.png`).map((id) => ({ id, what: 'pixels' as const }));
     case 'alignLayers': case 'distributeLayers':
       return op.ids.map((id) => ({ id, what: 'place' as const }));
+    case 'replayRevision': {
+      const rev = (m.revisions ?? []).find((r) => r.id === op.revision);
+      const tid = op.id ?? rev?.layer;
+      return tid ? [{ id: tid, what: 'pixels' as const, ...(op.append === false ? { whole: true as const } : {}) }] : [];
+    }
     default:
       return PIXEL_OPS.has(op.op) ? one((op as { id?: string }).id, 'pixels') : [];
   }
@@ -1833,6 +1844,69 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (!layer.strokes || !Array.isArray(layer.strokes)) throw new Error('exportStrokes: the layer carries no strokes');
       if (typeof op.out !== 'string' || !op.out.endsWith('.json')) throw new Error('exportStrokes: out must be a .json path');
       throw new Error('exportStrokes: the frozen TS engine does not write files — run it via the native CLI/MCP');
+    }
+    case 'replayRevision': {
+      // Replay the paint-engine stroke records from a submitted owner revision
+      // directly onto a target layer (defaults to rev.layer; append=true by default).
+      const rev = (m.revisions ?? []).find((r) => r.id === op.revision);
+      if (!rev) throw new Error(`replayRevision: no revision "${op.revision}"`);
+      const id = op.id ?? rev.layer;
+      const li = findIndex(m, id);
+      const layer = m.layers[li];
+      if (layer.kind !== 'image') throw new Error('replayRevision: needs an image layer');
+      const engineRecs = (rev.strokes ?? []).filter(
+        (r) => r && typeof r === 'object' && !('kind' in r),
+      ) as unknown as Array<Record<string, unknown>>;
+      if (engineRecs.length === 0) {
+        throw new Error(`replayRevision: revision "${op.revision}" has no replayable paint-engine strokes (${(rev.strokes ?? []).length} total)`);
+      }
+      const append = op.append !== false;
+      const existing = append ? ((layer.strokes ?? []) as Array<Record<string, unknown>>) : [];
+      if (existing.length + engineRecs.length > 10_000) throw new Error('replayRevision: at most 10_000 strokes per layer');
+      engineRecs.forEach((st, si) => {
+        if (!st || typeof st.brush !== 'object' || st.brush === null) throw new Error(`replayRevision: strokes[${si}].brush required`);
+        if (!Array.isArray(st.points) || st.points.length === 0) throw new Error(`replayRevision: strokes[${si}].points must be a non-empty array`);
+        const context = contextProblem(st, `replayRevision: strokes[${si}]`);
+        if (context) throw new Error(context);
+      });
+      const stamped = stampRecords(engineRecs.map((r) => structuredClone(r)));
+      layer.strokes = append ? [...existing, ...stamped] : stamped;
+      if (m.version < 13) m.version = 13;
+      const carries = versionToCarry(m.version, ...engineRecs);
+      if (carries) m.version = carries;
+      const hasPixels = stamped.some((r) => !isMaskRecord(r));
+      const hasMask = stamped.some((r) => isMaskRecord(r));
+      const { loadImage } = await import('@napi-rs/canvas');
+      if (hasPixels) {
+        if (!layer.imageFile) {
+          const rel = `images/${id}.png`;
+          writeBlankPng(root, rel, m.canvas.width, m.canvas.height);
+          layer.imageFile = rel;
+        } else if (!append) {
+          const img = await loadImage(resolve(root, layer.imageFile));
+          const cv = createCanvas(img.width, img.height);
+          cv.getContext('2d').clearRect(0, 0, img.width, img.height);
+          writeProjectFile(root, layer.imageFile, cv.toBuffer('image/png'));
+        }
+      }
+      if (hasMask) {
+        if (!layer.mask) {
+          const rel = `images/${id}.mask.png`;
+          synthesizePng(root, resolve(root, rel), { width: m.canvas.width, height: m.canvas.height, background: '#ffffff', shapes: [] });
+          layer.mask = { file: rel, enabled: true, linked: true };
+          if (layer.isGroup === true && m.version < 3) m.version = 3;
+        } else if (!append) {
+          const mimg = await loadImage(resolve(root, layer.mask.file));
+          const cv = createCanvas(mimg.width, mimg.height);
+          const cx = cv.getContext('2d');
+          cx.fillStyle = '#ffffff';
+          cx.fillRect(0, 0, mimg.width, mimg.height);
+          writeProjectFile(root, layer.mask.file, cv.toBuffer('image/png'));
+        }
+      }
+      await replayStrokes(root, layer, layer.strokes, existing.length);
+      console.error(`replayRevision ${op.revision} -> ${id}: ${stamped.length} strokes (${append ? 'append' : 'replace'})`);
+      break;
     }
     case 'setSwatches': {
       // v12 (Genesis): the color system as data — paletteApply stamps these

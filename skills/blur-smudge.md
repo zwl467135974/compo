@@ -5,7 +5,7 @@ description: Soften locally, push texture around, fake a depth-of-field transiti
 
 # Blur and smudge
 
-**UI:** 工具栏「模糊画笔」(Shift+B) / 「涂抹」；文件 › 导出柔化记录（v16）
+**UI:** 工具栏「模糊画笔」(Shift+B) / 「涂抹」；文件 › 导出柔化记录…
 **Photoshop:** Same as Photoshop’s blur and smudge tools; the difference: no “sample all
 
 ## When

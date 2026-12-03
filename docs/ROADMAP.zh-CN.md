@@ -5364,4 +5364,19 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
   - `test/settings-mcp.test.ts`（新建）与 `package.json`：4 项端到端测试覆盖偏好钳制重置、配置片段生成、Codex/Cursor 合并备份以及 TS 与 Rust 两个真实 MCP 进程 stdio 实时动态门禁与 `compo_agent_folders` 一致性。
 - **分工之下。** GLM-5.4 做成补丁 `scratch/u1-settings-mcp/u1.patch`（11 个文件，+1623/−27）并在一次性工作树试跑全绿；`executor` 子代理（GLM-5.3-Flash）9 次工具调用、约 6.4 分钟零偏离落地。
 - **在这里量到的。** 类型检查 + 全量 80 套测试合成一条命令跑了一次：**709 项 0 失败**（`manual:check` 绿）。Rust 五项对拍全绿：`ops` PASS、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 98/0；`cargo test`：`engine-rs` **123 + 175 + 0**、`src-tauri` **4 + 0**。隔离临时目录启动开发态编辑器经 Playwright 实测：`Ctrl+K` 设置中心与 4 张 MCP 卡片渲染正常、关开关卡片置灰、Codex 一键连接翻为「已连接」、笔刷流量 77% 与压感尺寸刷新后保留，0 控制台错误。
+- **单元 2 验收时的更正（2026-12-03）。** 结束本单元开发服务器的 `TaskStop` 只关掉了包装进程，`vite`（PID 63900，15:20:58 启动）仍占着 5199 端口。单元 2 的实测起初是对着这个旧进程"就绪"的；核对命令行后按 PID 结束了它，并在新服务器（PID 34540，16:06:29）上重做了单元 2 的实测。Vite 会热重载编辑器源码，所以上面的单元 1 数字很可能已是补丁落地后的结果，但这一点未被证实，不作此声明。另：实测保存过 `demo/sunset.compo/manifest.json`（仅 LF 重写、内容无变化——`git diff --ignore-cr-at-eol` 为空）；已从 HEAD 还原，未提交。自此实测的固定规矩：按 PID 结束服务器并确认端口释放，绝不靠停止任务包装进程。
+
+## 2026-12-03——参考吸收第 2 单元：`replayRevision`、审阅弹窗实时刷新与结构化通知
+
+吸收计划的第二单元：
+
+- **落了什么。**
+  - `src/ops.ts` 与 `engine-rs/src/apply.rs`：双引擎新增 `replayRevision { revision, id?, append?, force? }` op，把已提交修订中的绘画引擎笔画记录（像素与蒙版记录，连同锁定透明 / 选区上下文）重放到目标图层。缺省追加并叠画在原有像素之上；`append: false` 为整层改写，走与 `setStrokes` 相同的保护门禁（未读修订会拦下它，force 也不行；读过修订才放行）。
+  - `editor/src/review.ts` 与 `editor/src/main.ts`：`renderChrome()` 派发 `compo:doc-changed`，打开中的「提交修正…」弹窗据此重算笔画汇总与未解决标记文案；所有关闭路径（提交、取消、Esc）都会解绑监听。
+  - `editor/src/main.ts` 与 `editor/src/style.css`：`showToast` 增加语气参数（`neutral / info / good / warn / bad`，外部合并提示改为 `good`），开发钩子暴露 `postNotice` 与 `uiRects()`（画布、顶栏、底栏与打开中弹窗的屏幕矩形）。两个带版本号的导出菜单项改为 `导出笔画记录…` / `导出柔化记录…`，双语手册与 `skills/` 索引同步。
+  - `test/review.test.ts`（+1）与 `scripts/rust-ops-parity.mjs`（新增 3h 段：`replayRevision` 像素与蒙版笔画双引擎逐字节一致）。
+- **分工之下。** GLM-5.4 做成补丁 `scratch/u2-review-notice/u2.patch`（13 个文件，+309/−26）并在一次性工作树试跑全绿；`executor` 子代理（GLM-5.3-Flash）9 次工具调用、约 3.7 分钟零偏离落地。
+- **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次：**710 项 0 失败**。Rust 五项对拍全绿：`ops` PASS（含新增 3h 段）、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 98/0；`cargo test`：`engine-rs` **123 + 175 + 0**；`manual:check` 绿（111 / 111 / 113）。
+- **运行中编辑器实测**（新开发服务器 PID 34540，`demo/sunset.compo`，0 控制台错误）：`postNotice` 得到 `#toast.show.tone-good` 且文案正确；`uiRects()` 返回画布 / 顶栏 / 底栏 / 提示条矩形；两个旧版本号菜单项均已不存在。「提交修正…」弹窗打开时显示「没有未解决的审阅标记随修订提交」，在其后台新增一条标记后该行变为「随修订提交 1 条未解决的审阅标记：「LIVE_REFRESH_PROBE」」，Esc 可关闭。探针标记已撤销，演示工程 manifest 已从 HEAD 还原（见上文单元 1 的更正）。
+- **未在浏览器中演练的部分：**「提交修正…」弹窗是通过其模块函数、按应用的 `ReviewDeps` 形状直接打开的，因为合成的 `contextmenu` 事件没能打开图层面板的菜单。从菜单进入弹窗的路径，以及提交与取消两个按钮上的监听解绑，未在浏览器中驱动，仅有代码阅读层面的依据。
 

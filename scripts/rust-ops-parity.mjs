@@ -800,6 +800,52 @@ try {
         `${label}: refused cleanly by name on Rust`,
         `status=${r.status} msg=${msg.slice(0, 120)}`);
     }
+
+    // 3h. replayRevision parity: pixel + mask engine strokes replayed identically on both engines
+    {
+      const rva = join(T, 'rev-ts.compo');
+      const rvb = join(T, 'rev-rs.compo');
+      for (const dir of [rva, rvb]) {
+        mkdirSync(join(dir, 'images', 'revisions'), { recursive: true });
+        const blank = createCanvas(64, 64).toBuffer('image/png');
+        writeFileSync(join(dir, 'images', 'base.png'), blank);
+        writeFileSync(join(dir, 'images', 'revisions', 'r-1.png'), blank);
+        const revStroke = {
+          brush: { size: 10, hardness: 0.8, color: [0.9, 0.2, 0.1, 1], opacity: 0.8, flow: 1, spacing: 0.08, pressure_size: false },
+          points: [{ x: 10, y: 12, pressure: 1 }, { x: 50, y: 48, pressure: 1 }],
+          seed: 42,
+          by: 'owner',
+        };
+        const revMaskStroke = {
+          brush: { size: 12, hardness: 0.5, color: [0, 0, 0, 1], opacity: 1, flow: 1, spacing: 0.08, pressure_size: false },
+          points: [{ x: 16, y: 32, pressure: 1 }, { x: 48, y: 32, pressure: 1 }],
+          seed: 7,
+          target: 'mask',
+          by: 'owner',
+        };
+        writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+          format: 'compo-project', version: 28,
+          canvas: { width: 64, height: 64 },
+          layers: [{ id: 'base', name: 'Base', kind: 'image', imageFile: 'images/base.png', madeBy: 'agent' }],
+          revisions: [{
+            id: 'r-1', name: '修边', by: 'owner', at: 1700000000000,
+            layer: 'base', overlay: 'images/revisions/r-1.png', marks: [],
+            strokes: [revStroke, revMaskStroke],
+          }],
+        }, null, 2));
+      }
+      const rvOps = join(T, 'replay-rev-ops.json');
+      writeFileSync(rvOps, JSON.stringify([{ op: 'replayRevision', revision: 'r-1', id: 'base' }]));
+      tsCli(['apply', rva, rvOps]);
+      rustCli(['apply', rvb, rvOps]);
+      const pxA = decodePngRaw(readFileSync(join(rva, 'images', 'base.png')), inflateSync);
+      const pxB = decodePngRaw(readFileSync(join(rvb, 'images', 'base.png')), inflateSync);
+      const mkA = decodePngRaw(readFileSync(join(rva, 'images', 'base.mask.png')), inflateSync);
+      const mkB = decodePngRaw(readFileSync(join(rvb, 'images', 'base.mask.png')), inflateSync);
+      check(pxA.px.equals(pxB.px) && mkA.px.equals(mkB.px),
+        'replayRevision: pixel + mask strokes replay byte-identically on both engines',
+        `pxEqual=${pxA.px.equals(pxB.px)} mkEqual=${mkA.px.equals(mkB.px)}`);
+    }
   }
 
   // 4. render parity

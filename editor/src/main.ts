@@ -375,6 +375,7 @@ function renderChrome(): void {
   if (paint && paint.tool === 'transform') syncTransformBar();
   // no-document state shows the welcome screen, not dead editor chrome (✗33)
   document.body.classList.toggle('no-doc', !m);
+  window.dispatchEvent(new CustomEvent('compo:doc-changed'));
   // selecting a text layer with the type tool mirrors its properties into
   // the options bar (audit ✗9 — no session needed)
   if (paint && textTool && paint.tool === 'type' && !textTool.active) {
@@ -473,9 +474,11 @@ async function restoreSnapshotAction(id: string): Promise<void> {
   }
 }
 
-/** Transient status pill — the save-success feedback (and any future
- *  non-modal notice). Errors keep using showError: they must persist. */
-function showToast(text: string, holdMs = 1600): void {
+type NoticeTone = 'neutral' | 'info' | 'good' | 'warn' | 'bad';
+
+/** Transient status pill — structured non-modal notice supporting tones
+ *  (neutral/info/good/warn/bad). Errors keep using showError: they must persist. */
+function showToast(text: string, holdMs = 1600, tone: NoticeTone = 'info'): void {
   let el = document.getElementById('toast');
   if (!el) {
     el = document.createElement('div');
@@ -483,7 +486,7 @@ function showToast(text: string, holdMs = 1600): void {
     document.body.append(el);
   }
   el.textContent = text;
-  el.classList.add('show');
+  el.className = `show tone-${tone}`;
   clearTimeout((el as HTMLElement & { __t?: ReturnType<typeof setTimeout> }).__t);
   (el as HTMLElement & { __t?: ReturnType<typeof setTimeout> }).__t =
     setTimeout(() => el!.classList.remove('show'), holdMs);
@@ -590,7 +593,7 @@ async function syncExternal(): Promise<boolean> {
     if (!r.conflicts.length) {
       lastKnownStat = stat.manifest;
       afterExternalSync();
-      showToast(r.applied.length ? `已合并外部的 ${r.applied.length} 处修改（可撤销）` : '已同步外部修改');
+      showToast(r.applied.length ? `已合并外部的 ${r.applied.length} 处修改（可撤销）` : '已同步外部修改', 2600, 'good');
       return true;
     }
     if (externalAsking) return false;
@@ -5163,8 +5166,8 @@ function buildMenuBar(): void {
       ['sep', undefined],
       ['导入图像…', () => void importFiles(), undefined, hasDoc],
       ['导出…', () => void openExportDialog(), undefined, hasDoc],
-      ['导出笔画记录（v2）', () => exportStrokeRecords(), undefined, () => engineRecordsOf(paintState).some((r) => r.dir === (doc.dir ?? '') && !r.undone)],
-      ['导出柔化记录（v16）', () => exportConvRecords(), undefined, () => paintState.strokeRecords.some((r) => r.dir === (doc.dir ?? '') && !r.undone && isConv(r))],
+      ['导出笔画记录…', () => exportStrokeRecords(), undefined, () => engineRecordsOf(paintState).some((r) => r.dir === (doc.dir ?? '') && !r.undone)],
+      ['导出柔化记录…', () => exportConvRecords(), undefined, () => paintState.strokeRecords.some((r) => r.dir === (doc.dir ?? '') && !r.undone && isConv(r))],
       ['项目卫生…', () => openHygieneDialog(doc, showToast), undefined, hasDoc],
       ...recentItems,
     ] },
@@ -7261,6 +7264,33 @@ async function boot(): Promise<void> {
       },
       get compositeDataURL() {
         return doc.composite?.toDataURL('image/png') ?? null;
+      },
+      postNotice: (text: string, tone: NoticeTone = 'info', holdMs = 2400) => {
+        showToast(text, holdMs, tone);
+        return { text, tone, holdMs };
+      },
+      uiRects: () => {
+        const rectOf = (el: Element | null): [number, number, number, number] | null => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return null;
+          return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
+        };
+        const out: Record<string, [number, number, number, number]> = {};
+        for (const [key, sel] of [
+          ['canvas', '#viewport'],
+          ['topbar', '#topbar'],
+          ['statusbar', '#statusbar'],
+          ['toast', '#toast.show'],
+        ] as const) {
+          const r = rectOf(document.querySelector(sel));
+          if (r) out[key] = r;
+        }
+        document.querySelectorAll('.dialog').forEach((d, idx) => {
+          const r = rectOf(d);
+          if (r) out[`dialog.${idx}`] = r;
+        });
+        return out;
       },
       doc,
       paint,

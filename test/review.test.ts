@@ -234,6 +234,43 @@ await test('the listing sums the hand up, unread comes first, and the records co
   assert(full.revisions[0].records?.map((r) => r.kind ?? 'engine').join() === 'engine,density,conv,stamp', `the records when asked, got ${JSON.stringify(full.revisions[0].records)}`);
 });
 
+await test('replayRevision replays paint-engine strokes from a revision (append and replace) and skips non-engine kinds', async () => {
+  const proj = fresh('replay-rev', { strokes: [STROKE, DENSITY, CONV, STAMP] });
+  // Append onto a fresh agent target layer — only the 1 engine stroke is replayed
+  await applyOps(proj, [
+    { op: 'addLayer', layer: { id: 'target', name: '重放目标', kind: 'image', madeBy: 'agent' } },
+    { op: 'replayRevision', revision: 'r1', id: 'target' },
+  ]);
+  const m1 = loadProject(proj).manifest;
+  const t1 = m1.layers.find((l) => l.id === 'target');
+  assert(t1 && Array.isArray(t1.strokes) && t1.strokes.length === 1, `expected 1 replayed stroke, got ${t1?.strokes?.length}`);
+  assert(m1.version >= 13, `expected version >= 13, got ${m1.version}`);
+
+  // Replace mode (append: false) on an unread-revision protected owner layer is refused
+  let refused = '';
+  try {
+    await applyOps(proj, [{ op: 'replayRevision', revision: 'r1', id: 'fix', append: false, force: true }]);
+  } catch (e) {
+    refused = (e as Error).message;
+  }
+  assert(/unread/.test(refused), `replace on protected layer with unread revision must refuse, got: ${refused}`);
+
+  // Passing read: ['r1'] + force: true allows replace on the owner layer
+  await applyOps(proj, [{ op: 'replayRevision', revision: 'r1', id: 'fix', append: false, force: true }], { read: ['r1'] });
+  const fixLayer = loadProject(proj).manifest.layers.find((l) => l.id === 'fix');
+  assert(fixLayer && Array.isArray(fixLayer.strokes) && fixLayer.strokes.length === 1, `expected 1 stroke after replace`);
+
+  // Revision with only non-engine strokes fails clearly
+  const onlyConv = fresh('replay-none', { strokes: [CONV, STAMP] });
+  let noneErr = '';
+  try {
+    await applyOps(onlyConv, [{ op: 'replayRevision', revision: 'r1', id: 'fix' }]);
+  } catch (e) {
+    noneErr = (e as Error).message;
+  }
+  assert(/no replayable paint-engine strokes/.test(noneErr), `expected clear error, got: ${noneErr}`);
+});
+
 rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 const results = `${passed} passed, ${failed} failed`;
 console.log(`review: ${results}`);

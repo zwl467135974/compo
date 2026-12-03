@@ -240,6 +240,8 @@ export function openSubmitCorrection(deps: ReviewDeps): void {
 
   const info = document.createElement('p');
   info.className = 'hint';
+  const marksLine = document.createElement('p');
+  marksLine.className = 'hint';
   const refresh = (): void => {
     const id = layerSel.value;
     const live = liveOf(deps, id);
@@ -248,30 +250,40 @@ export function openSubmitCorrection(deps: ReviewDeps): void {
     const inHistory = new Set(strokeEditsOf(doc, id).flatMap((e) => e.strokeSeqs ?? [])).size;
     const short = live.length > 0 && inHistory < live.length;
     info.textContent = `这一层本次会话${describe(hand)}。${hand.total ? `叠图只画这些笔画（擦掉的地方标红）${short ? `——历史里只剩最近 ${inHistory} 笔的改动，更早的笔画有记录、不在叠图里` : ''}。` : ''}`;
+    const openMarks = (doc.manifest?.marks ?? []).filter((k) => !k.resolved);
+    marksLine.textContent = openMarks.length
+      ? `随修订提交 ${openMarks.length} 条未解决的审阅标记：${openMarks.map((k) => `「${k.text.slice(0, 18)}」`).join(' ')}`
+      : '没有未解决的审阅标记随修订提交。';
   };
   layerSel.addEventListener('change', refresh);
   refresh();
 
-  const openMarks = (m.marks ?? []).filter((k) => !k.resolved);
-  const marksLine = document.createElement('p');
-  marksLine.className = 'hint';
-  marksLine.textContent = openMarks.length
-    ? `随修订提交 ${openMarks.length} 条未解决的审阅标记：${openMarks.map((k) => `「${k.text.slice(0, 18)}」`).join(' ')}`
-    : '没有未解决的审阅标记随修订提交。';
   const hint = document.createElement('p');
   hint.className = 'hint';
   hint.textContent = '提交后 agent 必须先读这张叠图，才能对受保护的图层做整层改写——force 也不行。';
   body.append(info, marksLine, hint);
 
-  // 取消 and Escape close without a revision (the button had never been wired:
-  // since 3.7 the dialog could only be left by submitting)
-  dialog.querySelector('[data-act="cancel"]')?.addEventListener('click', () => close());
+  // Live-refresh summary & marks if undo/redo or mark edits happen behind the open dialog.
+  const onDocChanged = (): void => {
+    if (!dialog.isConnected) {
+      cleanup();
+      return;
+    }
+    refresh();
+  };
   const onEscape = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape') return;
-    document.removeEventListener('keydown', onEscape, true);
+    cleanup();
     close();
   };
+  const cleanup = (): void => {
+    document.removeEventListener('keydown', onEscape, true);
+    window.removeEventListener('compo:doc-changed', onDocChanged);
+  };
+  window.addEventListener('compo:doc-changed', onDocChanged);
   document.addEventListener('keydown', onEscape, true);
+  // 取消 and Escape close without a revision
+  dialog.querySelector('[data-act="cancel"]')?.addEventListener('click', () => { cleanup(); close(); });
   const ok = dialog.querySelector('[data-act="ok"]') as HTMLButtonElement;
   ok.addEventListener('click', () => {
     const name = nameIn.value.trim();
@@ -325,7 +337,7 @@ export function openSubmitCorrection(deps: ReviewDeps): void {
         if (carries) mm.version = carries;
       });
       await deps.save();
-      document.removeEventListener('keydown', onEscape, true);
+      cleanup();
       close();
       deps.render();
       deps.toast(`已提交修订「${name}」——agent 读过它之前不能整层改写受保护的图层`, 5000);

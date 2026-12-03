@@ -1200,6 +1200,72 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             // P1.4 / 3.13: incremental materialization — only the appended tail replays
             replay_strokes_onto(m, root, &id, &arr, false);
         }
+        "replayRevision" => {
+            let rev_id = op.get("revision").and_then(|v| v.as_str()).unwrap_or_else(|| fail("replayRevision without revision")).to_string();
+            let rev = m.get("revisions").and_then(|v| v.as_array())
+                .and_then(|rs| rs.iter().find(|r| r.get("id").and_then(|x| x.as_str()) == Some(rev_id.as_str())))
+                .cloned()
+                .unwrap_or_else(|| fail(&format!("replayRevision: no revision \"{rev_id}\"")));
+            let id = op.get("id").and_then(|v| v.as_str())
+                .or_else(|| rev.get("layer").and_then(|v| v.as_str()))
+                .unwrap_or_else(|| fail("replayRevision: no target layer"))
+                .to_string();
+            let li = find_idx(layers_mut(m), &id);
+            let lkind = layers_mut(m)[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if lkind != "image" { fail("replayRevision: needs an image layer"); }
+            let raw_strokes = rev.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let mut arr: Vec<serde_json::Value> = raw_strokes.iter()
+                .filter(|r| r.is_object() && r.get("kind").is_none())
+                .cloned()
+                .collect();
+            if arr.is_empty() {
+                fail(&format!("replayRevision: revision \"{rev_id}\" has no replayable paint-engine strokes ({} total)", raw_strokes.len()));
+            }
+            let append = op.get("append").and_then(|v| v.as_bool()) != Some(false);
+            let existing = if append {
+                layers_mut(m)[li].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            if existing.len() + arr.len() > 10_000 { fail("replayRevision: at most 10_000 strokes per layer"); }
+            crate::hygiene::stamp_records(&mut arr);
+            for (si, st) in arr.iter_mut().enumerate() {
+                normalize_brush_colors(st);
+                let so = match st.as_object() {
+                    Some(o) => o,
+                    None => fail(&format!("replayRevision: strokes[{si}] must be an object")),
+                };
+                let brush: crate::paint::BrushSettings = match serde_json::from_value(so.get("brush").cloned().unwrap_or(serde_json::Value::Null)) {
+                    Ok(b) => b,
+                    Err(e) => fail(&format!("replayRevision: strokes[{si}].brush: {e}")),
+                };
+                if !(0.5..=5000.0).contains(&brush.size) { fail(&format!("replayRevision: strokes[{si}].brush.size must be in [0.5, 5000]")); }
+                let pts = match so.get("points").and_then(|v| v.as_array()) {
+                    Some(a) if !a.is_empty() => a,
+                    _ => fail(&format!("replayRevision: strokes[{si}].points must not be empty")),
+                };
+                for (pi, pt) in pts.iter().enumerate() {
+                    if pt.get("x").and_then(|v| v.as_f64()).is_none() || pt.get("y").and_then(|v| v.as_f64()).is_none() {
+                        fail(&format!("replayRevision: strokes[{si}].points[{pi}] needs x and y"));
+                    }
+                }
+                for p in crate::paint::stroke_context::context_problems(st, &format!("replayRevision: strokes[{si}]")) { fail(&p); }
+            }
+            let want = if arr.iter().any(crate::paint::stroke_context::is_mask_record) {
+                crate::paint::stroke_context::MASK_VERSION
+            } else if arr.iter().any(crate::paint::stroke_context::carries_context) {
+                crate::paint::stroke_context::CONTEXT_VERSION
+            } else {
+                13
+            };
+            let mut combined = existing;
+            combined.extend(arr.iter().cloned());
+            let li2 = find_idx(layers_mut(m), &id);
+            layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(combined));
+            let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+            if ver < want { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(want)); }
+            replay_strokes_onto(m, root, &id, &arr, !append);
+        }
 
         "setSwatches" => {
             // v12 (Genesis): the color system as data — full-block replace
@@ -2227,6 +2293,20 @@ fn op_targets(op: &serde_json::Value, m: &serde_json::Value) -> Vec<(String, Wha
         "alignLayers" | "distributeLayers" => op.get("ids").and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(|id| (id.to_string(), What::Place, false))).collect())
             .unwrap_or_default(),
+        "replayRevision" => {
+            let tid = op.get("id").and_then(|v| v.as_str()).map(String::from).or_else(|| {
+                let rev_id = op.get("revision").and_then(|v| v.as_str()).unwrap_or("");
+                m.get("revisions").and_then(|v| v.as_array()).and_then(|rs| {
+                    rs.iter().find(|r| r.get("id").and_then(|x| x.as_str()) == Some(rev_id))
+                        .and_then(|r| r.get("layer").and_then(|x| x.as_str()).map(String::from))
+                })
+            });
+            let whole = op.get("append").and_then(|v| v.as_bool()) == Some(false);
+            match tid {
+                Some(id) if !id.is_empty() => vec![(id, What::Pixels, whole)],
+                _ => Vec::new(),
+            }
+        }
         _ if PIXEL_OPS.contains(&name) => one(&text("id"), What::Pixels),
         _ => Vec::new(),
     }
