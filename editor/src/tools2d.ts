@@ -15,7 +15,7 @@ import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
 import { rasterizeSubpathsCoverage, powerStrokeCoverage, splitSubpathAtRadius, snapAngle } from '../../src/paint/pathfill.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
-import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, shapeSubpaths, flatShapeAnchors, hitSubpathSegment, type PathAnchor } from './shape.js';
+import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, shapeSubpaths, flatShapeAnchors, hitSubpathSegment, fittedBox, paintedBox, type PathAnchor } from './shape.js';
 import { evalRamp } from '../../src/paint/ramp.js';
 import type { Layer, LayerShape, ShapeSubpath } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
@@ -33,6 +33,8 @@ export interface PaintState {
   tolerance: number;
   featherRadius: number;
   shapeFill: boolean;
+  /** Align Edges for the next shape layer (the options bar's 对齐边缘) */
+  shapeAlign: boolean;
   /** 0 = raw pointer, 0.9 = heavy smoothing */
   smoothing: number;
   /** 防抖模式 (PS Smoothing Mode): raw pointer / exponential low-pass /
@@ -1455,9 +1457,10 @@ export class PaintTools {
     }
     if (w < 1 || h < 1) return;
 
+    const align = this.state.shapeAlign ? { alignEdges: true } : {};
     const shape: LayerShape = kind === 'line'
-      ? { kind, x0: start.x - bx0, y0: start.y - by0, x1: end.x - bx0, y1: end.y - by0, color: this.state.fg, lineWidth: this.state.lineW, lineStyle: this.state.lineStyle, lineCap: this.state.lineCap }
-      : { kind, x0: 0, y0: 0, x1: w, y1: h, color: this.state.fg, ...(kind === 'roundrect' ? { radius: 12 } : {}) };
+      ? { kind, x0: start.x - bx0, y0: start.y - by0, x1: end.x - bx0, y1: end.y - by0, color: this.state.fg, lineWidth: this.state.lineW, lineStyle: this.state.lineStyle, lineCap: this.state.lineCap, ...align }
+      : { kind, x0: 0, y0: 0, x1: w, y1: h, color: this.state.fg, ...(kind === 'roundrect' ? { radius: 12 } : {}), ...align };
     await this.pushShapeLayer(shape, bx0, by0, w, h, `形状 — ${kind}`);
   }
 
@@ -1495,8 +1498,20 @@ export class PaintTools {
         ...(p.h2 ? { h2: { x: p.h2.x - bx0, y: p.h2.y - by0 } } : {}),
       })),
       color: this.state.fg,
+      ...(this.state.shapeAlign ? { alignEdges: true } : {}),
     };
-    void this.pushShapeLayer(shape, bx0, by0, w, h, '钢笔形状');
+    // Align Edges: the layer's box is what the path paints, on whole pixels —
+    // the floor/ceil box above less its margins; the anchors move with it
+    let ox = bx0, oy = by0, ow = w, oh = h;
+    const painted = shape.alignEdges ? paintedBox(shape) : null;
+    const fit = painted ? fittedBox(painted) : null;
+    if (fit) {
+      ox += fit.x; oy += fit.y; ow = fit.width; oh = fit.height;
+      const shift = (p: { x: number; y: number }): { x: number; y: number } => ({ x: p.x - fit.x, y: p.y - fit.y });
+      shape.points = shape.points!.map((p) => ({ ...p, ...shift(p), ...(p.h1 ? { h1: shift(p.h1) } : {}), ...(p.h2 ? { h2: shift(p.h2) } : {}) }));
+      shape.x1 = ow; shape.y1 = oh;
+    }
+    void this.pushShapeLayer(shape, ox, oy, ow, oh, '钢笔形状');
   }
 
   /** boolean commit: append the new pen path to the active layer's shape as a

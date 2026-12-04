@@ -230,7 +230,11 @@ radius? (roundrect), smooth? (roundrect), points? (path), subpaths? (path, v10) 
 Like text, the
 pixels are a rasterization of the spec — the shape tool writes both, and
 re-editing (color / size / corner radius / corner smoothing) re-rasterizes
-through the same geometry code. `smooth: true` draws Figma-style 60% smoothed
+through the same geometry code. Rasters are anti-aliased: a pixel takes the
+share of the shape's coverage measured on a sub-pixel grid (8 × 8 on rasters
+up to 256² pixels, 4 × 4 to 2048², 2 × 2 to 4096²; the one centre sample
+beyond), so curves are smooth where they curve and an edge that falls on a
+pixel boundary stays crisp. `smooth: true` draws Figma-style 60% smoothed
 corners (cubic–arc–cubic construction; the transition spans 1.6× the radius
 along each edge); nil/false keeps ordinary circular corners. `line` endpoints
 are the local segment; the stroke width is `lineWidth` (1..5000, default 2), patterned by `lineStyle` (solid | dashed | dotted) and ended by `lineCap` (butt | round | square; dotted forces round). `path` is the pen tool's
@@ -241,14 +245,29 @@ same space — `h2` steers toward the next anchor, `h1` arrives from the
 previous; absent = straight segment (corner). Readers that only know the
 four rect-family kinds reject a `path` shape.
 
-`stroke` (path shapes, v10) is PS's 图层 › 描边: `{ width 1..500
+`stroke` is PS's 图层 › 描边: `{ width 1..500
 layer-local px, color [r,g,b], align: "center" | "inside" | "outside"
-(default center), style: "solid" | "dashed" | "dotted" (default solid) }`
-— a distance band around the flattened boundary (round joins by the
-distance metric; the dash phase restarts per subpath, PS's pattern:
-dashed 3w/2w, dotted 0.5w disc/2w). Inside recolours the fill's rim,
+(default center), style: "solid" | "dashed" | "dotted" (default solid) }`.
+On a `path` (v10) it is a distance band around the flattened boundary (round
+joins by the distance metric; the dash phase restarts per subpath, PS's
+pattern: dashed 3w/2w, dotted 0.5w disc/2w). Inside recolours the fill's rim,
 outside/center extend coverage past the boundary; the stroke colour wins
-where they overlap.
+where they overlap. On a `rect`, `roundrect` or `ellipse` it is an inside
+stroke, drawn as Compositor's is: `width` wide inward from the shape's own
+edge — the band round the outline is twice the width and its inner half is
+the stroke, clipped to the fill — so the layer's box never grows, a width
+past half the shorter side is capped there (the two sides meet in the
+middle), `align` is ignored, and the anti-aliased rim is the stroke alone. A
+`line` ignores `stroke`: it is one already.
+
+`alignEdges?: boolean` (additive) is Align Edges: rendered, the box the shape
+paints — the fill's, or the stroke's outer edge where the stroke leaves the
+fill — is fitted to whole layer pixels: left and top to the nearer pixel (a
+half rounds up), the width and height likewise, by translating and scaling
+the whole geometry into that box. The stroke keeps its width, curves stay
+curves, and a side under half a pixel keeps its size. The stored geometry is
+never changed, and a layer without the flag renders as it always did; the
+editor's shape tools and pen set it from the options bar's 对齐边缘.
 
 `subpaths` (v10) is the multi-subpath form and Photoshop's path boolean
 workflow: `[{ op, points }, …]`, each `op` one of `combine | subtract |

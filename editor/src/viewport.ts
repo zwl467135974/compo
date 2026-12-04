@@ -4,7 +4,7 @@
  * Recomposition happens on document change only — pan/zoom just redraws.
  */
 import type { DocumentModel } from './document.js';
-import { rasterizeShapePixels, scaledShape } from './shape.js';
+import { rasterizeShapePixels, sampleStep, scaledShape } from './shape.js';
 import { drawWithTransform } from '../../src/compose.js';
 
 export interface ViewportEvents {
@@ -427,7 +427,9 @@ export class Viewport {
         cv.height = Math.max(1, Math.round(asset.height * k));
         const cctx = cv.getContext('2d')!;
         const idata = cctx.createImageData(cv.width, cv.height);
-        rasterizeShapePixels(idata.data, cv.width, cv.height, scaledShape(layer.shape, k));
+        // anti-aliased at device resolution only where the raster is small
+        // enough to rebuild it per zoom step; beyond, the one centre sample
+        rasterizeShapePixels(idata.data, cv.width, cv.height, scaledShape(layer.shape, k), sampleStep(cv.width * cv.height, 0, 65_536, 262_144));
         cctx.putImageData(idata, 0, 0);
         e = { file: layer.imageFile, k, cv };
         this.crispCache.set(id, e);

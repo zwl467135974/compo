@@ -2001,10 +2001,12 @@ await test('shapes: line width / dash pattern / round caps rasterize', async () 
   for (let x = 0; x < W; x++) if (at(dash, x, 20)) ink++;
   if (ink > 45) throw new Error(`dashed line nearly solid (${ink}/60 px inked)`);
   if (ink < 20) throw new Error(`dashed line nearly empty (${ink}/60 px inked)`);
-  // round caps: ink past BOTH endpoints at the line's row
+  // round caps: ink past BOTH endpoints at the line's row. Edges are
+  // anti-aliased now: the pixel past x1 has part of its far side outside the
+  // cap's disc (5 of its 64 sub-samples) and is 59/64 covered
   const round = draw({ kind: 'line', x0: 10, y0: 15, x1: 50, y1: 15, color: red, lineWidth: 4, lineCap: 'round' });
   assert.equal(at(round, 9, 15), 255, 'round cap reaches past x0');
-  assert.equal(at(round, 51, 15), 255, 'round cap reaches past x1');
+  assert.equal(at(round, 51, 15), 235, 'round cap reaches past x1');
   const butt = draw({ kind: 'line', x0: 10, y0: 15, x1: 50, y1: 15, color: red, lineWidth: 4, lineCap: 'butt' });
   assert.equal(at(butt, 9, 15), 0, 'butt cap clips at x0');
   // dotted forces round caps (dots must exist)

@@ -206,7 +206,10 @@ originY? }`。`direction: "vertical"` 即直排——直立字形自上而下成
 "line" | "path", x0, y0, x1, y1（图层本地像素）, color [r,g,b], radius?（圆角）,
 smooth?（圆角平滑）, points?（path）, subpaths?（path，v10）}`。
 与文本同理，像素是该规格的光栅化——形状工具两者同写，再编辑（颜色/尺寸/
-圆角半径/圆角平滑）经同一几何代码重光栅化。`smooth: true` 画 Figma 式
+圆角半径/圆角平滑）经同一几何代码重光栅化。光栅带抗锯齿：每个像素取形状
+在亚像素网格上覆盖的份额（光栅不超过 256² 像素用 8 × 8，到 2048² 用
+4 × 4，到 4096² 用 2 × 2，再大只取中心一点），曲线处平滑，落在像素
+边界上的边保持锐利。`smooth: true` 画 Figma 式
 60% 平滑圆角（三次曲线–弧–三次曲线构造；过渡沿每边跨 1.6× 半径）；
 缺省/false 为普通圆形圆角。`line` 的端点是本地线段；线宽 `lineWidth`（1..5000，缺省 2），线型 `lineStyle`（solid | dashed | dotted），端点 `lineCap`（butt | round | square；点线强制圆头）。
 `path` 是钢笔工具的产物：`points` 为 ≥ 3 个图层本地锚点构成的闭合
@@ -215,12 +218,24 @@ smooth?（圆角平滑）, points?（path）, subpaths?（path，v10）}`。
 `h1` 来自上一锚点；缺省即直线段（角点）。只认识四种矩形族 kind 的旧
 读取器会拒绝 `path` 形状。
 
-`stroke`（path 形状，v10）即 PS 的 图层 › 描边：`{ width 1..500
+`stroke` 即 PS 的 图层 › 描边：`{ width 1..500
 图层本地像素, color [r,g,b], align: "center" | "inside" | "outside"
-（缺省 center）, style: "solid" | "dashed" | "dotted"（缺省 solid）}`
-——沿拍平边界的距离带（距离度量天然圆角连接；虚线相位每条子路径
-重起，PS 节奏：虚线 3w/2w、点线 0.5w 圆点/2w）。inside 只重着色填充
-的边缘带，outside/center 把覆盖扩展到边界之外；重叠处描边色优先。
+（缺省 center）, style: "solid" | "dashed" | "dotted"（缺省 solid）}`。
+在 `path`（v10）上它是沿拍平边界的距离带（距离度量天然圆角连接；虚线
+相位每条子路径重起，PS 节奏：虚线 3w/2w、点线 0.5w 圆点/2w）：inside
+只重着色填充的边缘带，outside/center 把覆盖扩展到边界之外；重叠处描边
+色优先。在 `rect`、`roundrect`、`ellipse` 上它是内部描边，画法同
+Compositor：从形状自己的边向内 `width` 宽——轮廓外的距离带宽取两倍、
+只留内侧一半，并裁在填充之内——所以图层的框从不变大；宽度超过短边的
+一半时封顶到那里（两侧正好在中线相接）；`align` 不起作用；抗锯齿的
+外缘只有描边色，不透出填充色。`line` 忽略 `stroke`：它本身就是一条线。
+
+`alignEdges?: boolean`（加法字段）是对齐边缘：渲染时把形状画出的范围
+——填充的，或描边伸出填充时描边的外缘——贴到整图层像素上：左、上取
+最近的像素（半像素进位），宽、高同样取整，整个几何平移并缩放进这个
+框。描边保持宽度，曲线仍是曲线，不足半像素的一边保持原尺寸。存储的
+几何从不改动，没有这个字段的图层照原样渲染；编辑器的形状工具与钢笔
+按选项栏的「对齐边缘」写入它。
 
 `subpaths`（v10）是多子路径形式，即 PS 的路径布尔工作流：
 `[{ op, points }, …]`，`op` 为 `combine | subtract | intersect | exclude`

@@ -127,6 +127,7 @@ const paintState: PaintState = {
   tolerance: 32,
   featherRadius: 4,
   shapeFill: true,
+  shapeAlign: true,
   smoothing: 0.5,
   smoothingMode: 'ease',
   symmetryMode: 'off',
@@ -290,6 +291,32 @@ function cutActivePixels(): void {
  *  everything else nudges the active/selected layers. Shift = 10px. Alt
  *  moves a copy instead — of the layers, by the same step, the originals
  *  where they were, one undo step (Compositor's `duplicateAndNudgeLayer`). */
+/** The one shape layer in the selection, when the selection is exactly one
+ *  layer and it is a shape. */
+function soleShapeLayer(): Layer | null {
+  const ids = doc.selectionIds();
+  if (ids.length !== 1) return null;
+  const layer = doc.layers.find((l) => l.id === ids[0]);
+  return layer?.shape ? layer : null;
+}
+
+/** While the options bar's 对齐边缘 is being applied to the selected layer:
+ *  the box keeps what was ticked until the layer says so. */
+let shapeAlignBusy = false;
+
+/** The options bar's 对齐边缘 shows the selected shape layer's own flag, and
+ *  the next shape's when nothing or several are selected. */
+function syncShapeAlignBox(): void {
+  if (shapeAlignBusy) return;
+  const input = $('opt-shape-align') as HTMLInputElement | null;
+  if (!input) return;
+  const layer = soleShapeLayer();
+  input.checked = layer ? layer.shape!.alignEdges === true : paintState.shapeAlign;
+  input.parentElement!.title = layer
+    ? '对齐边缘——这个形状图层的开关：渲染时把它画出的范围贴到整像素上（一步撤销）'
+    : '对齐边缘：下一个形状图层渲染时把画出的范围贴到整像素上——落在像素边界上的边保持锐利，曲线照旧抗锯齿';
+}
+
 function nudgeActive(dx: number, dy: number, big: boolean, alt = false): void {
   const step = big ? 10 : 1;
   const d = dx * step;
@@ -395,6 +422,8 @@ function renderChrome(): void {
   refreshTimeline();
   renderTabs(); // active-tab dirty dot (✗41)
   if (paint && paint.tool === 'transform') syncTransformBar();
+  // the shape tools' and the pen's 对齐边缘 follows the selection
+  if (paint && (paint.tool.startsWith('shape-') || paint.tool === 'pen')) syncShapeAlignBox();
   // no-document state shows the welcome screen, not dead editor chrome (✗33)
   document.body.classList.toggle('no-doc', !m);
   window.dispatchEvent(new CustomEvent('compo:doc-changed'));
@@ -838,6 +867,7 @@ function setToolUI(tool: string): void {
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
   ($('opt-pen') as HTMLElement | null)!.hidden = tool !== 'pen';
   ($('opt-line-opts') as HTMLElement | null)!.hidden = tool !== 'shape-line';
+  ($('opt-align') as HTMLElement | null)!.hidden = !(tool.startsWith('shape-') || tool === 'pen');
   ($('opt-text') as HTMLElement).hidden = tool !== 'type';
   ($('opt-move') as HTMLElement | null)!.hidden = !(tool === 'move' || tool === 'transform');
   // PS transform options bar (✗35): numeric workbench + visible ✓/✗
@@ -6773,7 +6803,20 @@ async function boot(): Promise<void> {
   const lineCapSel = $('opt-line-cap') as HTMLSelectElement;
   lineWIn.addEventListener('input', () => { paintState.lineW = Math.max(1, Math.min(5000, Number(lineWIn.value) || 2)); });
   lineStyleSel.addEventListener('change', () => { paintState.lineStyle = lineStyleSel.value as 'solid' | 'dashed' | 'dotted'; });
-  lineCapSel.addEventListener('change', () => { paintState.lineCap = lineCapSel.value as 'butt' | 'round' | 'square'; });
+  lineCapSel.addEventListener('change', () => { paintState.lineCap = lineCapSel.value as 'butt' | 'round' | 'square' });
+
+  // 对齐边缘 (Align Edges): the next shape's — and, with one shape layer
+  // selected, that layer's own, re-rendered in place as one undo step
+  ($('opt-shape-align') as HTMLInputElement).addEventListener('change', (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    paintState.shapeAlign = on;
+    const layer = soleShapeLayer();
+    if (!layer || (layer.shape!.alignEdges === true) === on) return;
+    shapeAlignBusy = true;
+    void doc.setShapeAlignEdges(layer.id, on)
+      .catch(showError)
+      .finally(() => { shapeAlignBusy = false; renderChrome(); });
+  });
 
   // pen path operation (PS 路径操作 / 合并形状)
   const penOpSel = $('opt-pen-op') as HTMLSelectElement;

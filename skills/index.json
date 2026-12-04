@@ -1252,7 +1252,7 @@
         "addLayer"
       ],
       "tool": null,
-      "ui": "工具栏「矩形/圆角矩形/椭圆/直线」(U)，拖出形状",
+      "ui": "工具栏「矩形/圆角矩形/椭圆/直线」(U)，拖出形状；选项栏「填充 / 对齐边缘」",
       "when": "Geometry you can still edit: buttons, cards, callout boxes, rules. Not pixels — a shape layer.",
       "verify": "compo validate <dir>",
       "file": "shape-tools.md"

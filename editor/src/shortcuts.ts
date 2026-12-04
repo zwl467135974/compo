@@ -92,9 +92,18 @@ const BLEND_KEYS: Record<string, string> = {
   KeyI: 'dissolve',
 };
 
+/** Whether a key event belongs to a control the user is typing in — a text
+ *  field, a menu, a contenteditable: the document's shortcuts stand back. A
+ *  checkbox, a radio button or a select is not typed in: with Ctrl or ⌘ held
+ *  the shortcuts run from there too (Ctrl+Z after ticking a box in the
+ *  options bar). A plain key stays the control's own. */
 export function isTypingTarget(e: Event): boolean {
   const el = e.target as HTMLElement | null;
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  if (!el) return false;
+  const key = e as KeyboardEvent;
+  const type = el.tagName === 'INPUT' ? (el as HTMLInputElement).type : '';
+  if ((key.ctrlKey || key.metaKey) && (el.tagName === 'SELECT' || type === 'checkbox' || type === 'radio')) return false;
+  return el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
 }
 
 export function wireShortcuts(

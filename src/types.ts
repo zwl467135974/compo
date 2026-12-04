@@ -618,10 +618,20 @@ export interface LayerShape {
    *  geometry of record; `points` above stays as the single-subpath
    *  shorthand older files (and simple pen paths) use. */
   subpaths?: ShapeSubpath[];
-  /** 'path' only (additive): PS's shape stroke — drawn around the geometry's
-   *  boundary ON TOP of the fill. Joins render round (distance metric);
-   *  dash phase runs along the flattened boundary. */
+  /** (additive) PS's shape stroke. On 'path' shapes it is drawn around the
+   *  geometry's boundary ON TOP of the fill (`align` picks the side; joins
+   *  render round, distance metric; dash phase runs along the flattened
+   *  boundary). On rect / roundrect / ellipse it is an inside stroke,
+   *  `width` wide along the fill's own edge — the box never grows, `align`
+   *  is ignored, and a width past half the shorter side is capped there.
+   *  A line ignores it. */
   stroke?: ShapeStrokeSpec;
+  /** (additive) Align Edges: rendered, the box the shape paints — the
+   *  fill's, or the stroke's outer edge — is fitted to whole layer pixels
+   *  (left/top to the nearer pixel, a half up; the geometry translated and
+   *  scaled into it, the stroke keeping its width). The stored geometry is
+   *  never changed; absent renders it where it is. */
+  alignEdges?: boolean;
 }
 
 /** A pen-path vertex: position plus optional cubic control handles

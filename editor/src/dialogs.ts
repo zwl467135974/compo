@@ -1560,12 +1560,14 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
     row.append(input);
     body.append(row);
   }
-  // 形状描边 (PS 图层 › 描边): path shapes carry a stroke band around the
-  // boundary — enable/width/colour/align/dash
+  // 形状描边 (PS 图层 › 描边): a path carries a stroke band round its
+  // boundary (align picks the side); a rect, roundrect or ellipse an inside
+  // stroke — enable/width/colour/dash
+  const isPath = shape.kind === 'path';
   let stroke: ShapeStrokeSpec | null = layer.shape!.stroke
     ? { ...layer.shape!.stroke, color: [...layer.shape!.stroke.color] as [number, number, number] }
     : null;
-  if (shape.kind === 'path') {
+  if (shape.kind !== 'line') {
     const enableRow = document.createElement('label');
     enableRow.className = 'dlg-row';
     enableRow.innerHTML = '<span>描边</span>';
@@ -1583,21 +1585,27 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
       colorRow(strokeBox, '描边颜色', hex(stroke.color), (v) => (stroke!.color = toHex(v)));
       const srow = document.createElement('label');
       srow.className = 'dlg-row';
-      srow.innerHTML = '<span>对齐 / 样式</span>';
-      const alignSel = document.createElement('select');
-      alignSel.innerHTML = '<option value="center">居中</option><option value="inside">内部</option><option value="outside">外部</option>';
-      alignSel.value = stroke.align ?? 'center';
-      alignSel.addEventListener('change', () => (stroke!.align = alignSel.value as ShapeStrokeSpec['align']));
       const styleSel = document.createElement('select');
       styleSel.innerHTML = '<option value="solid">实线</option><option value="dashed">虚线</option><option value="dotted">点线</option>';
       styleSel.value = stroke.style ?? 'solid';
       styleSel.addEventListener('change', () => (stroke!.style = styleSel.value as ShapeStrokeSpec['style']));
-      srow.append(alignSel, styleSel);
+      if (isPath) {
+        srow.innerHTML = '<span>对齐 / 样式</span>';
+        const alignSel = document.createElement('select');
+        alignSel.innerHTML = '<option value="center">居中</option><option value="inside">内部</option><option value="outside">外部</option>';
+        alignSel.value = stroke.align ?? 'center';
+        alignSel.addEventListener('change', () => (stroke!.align = alignSel.value as ShapeStrokeSpec['align']));
+        srow.append(alignSel, styleSel);
+      } else {
+        // a rect, roundrect or ellipse: the stroke runs inside, along the shape's own edge
+        srow.innerHTML = '<span>样式</span>';
+        srow.append(styleSel);
+      }
       strokeBox.append(srow);
     };
     enable.addEventListener('change', () => {
       stroke = enable.checked
-        ? stroke ?? { width: 4, color: [0, 0, 0], align: 'center', style: 'solid' }
+        ? stroke ?? { width: 4, color: [0, 0, 0], align: isPath ? 'center' : 'inside', style: 'solid' }
         : null;
       renderStrokeRows();
     });
@@ -1616,7 +1624,7 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
       w, h, fromW: origW, fromH: origH, color,
       ...(shape.kind === 'roundrect' ? { radius, smooth } : {}),
       ...(shape.kind === 'line' ? { lineWidth: lineW, lineStyle, lineCap } : {}),
-      ...(shape.kind === 'path' ? { stroke } : {}),
+      ...(shape.kind !== 'line' ? { stroke } : {}),
       label: '编辑形状',
     }).then(() => {
       close();

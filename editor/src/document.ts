@@ -378,16 +378,24 @@ export class DocumentModel {
    * endpoints there). `before` overrides the undo snapshot — callers that
    * mutate the shape BEFORE calling (anchor edits) must pass the pre-edit
    * snapshot or undo would restore the already-mutated state. */
-  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; lineWidth?: number; lineStyle?: 'solid' | 'dashed' | 'dotted'; lineCap?: 'butt' | 'round' | 'square'; label?: string; before?: string; replace?: LayerShape; origin?: { x: number; y: number }; stroke?: ShapeStrokeSpec | null }): Promise<void> {
+  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; lineWidth?: number; lineStyle?: 'solid' | 'dashed' | 'dotted'; lineCap?: 'butt' | 'round' | 'square'; label?: string; before?: string; replace?: LayerShape; origin?: { x: number; y: number }; stroke?: ShapeStrokeSpec | null; alignEdges?: boolean }): Promise<void> {
     const layer = this.layers.find((l) => l.id === layerId);
     if (!layer?.shape || !this.dir) return;
     const prev = layer.shape;
-    const w = Math.max(1, Math.round(opts.w));
-    const h = Math.max(1, Math.round(opts.h));
+    // the flag alone (`alignEdges`, the options bar's 对齐边缘): the raster
+    // keeps its own size — the asset's, once loaded — and the geometry its frame
+    const asset = opts.alignEdges === undefined ? undefined : this.assets.get(layer.imageFile ?? '');
+    const w = Math.max(1, Math.round(opts.alignEdges === undefined ? opts.w : asset?.width ?? layer.transform?.width ?? prev.x1));
+    const h = Math.max(1, Math.round(opts.alignEdges === undefined ? opts.h : asset?.height ?? layer.transform?.height ?? prev.y1));
     // a wholesale geometry swap (the pen's boolean merge) arrives already in
     // the new local frame — no rescale, just the raster + box move
     let shape: typeof prev;
-    if (opts.replace) {
+    if (opts.alignEdges !== undefined) {
+      // only the flag changes: nothing below is rescaled or padded, so the box keeps its place
+      const rest: LayerShape = { ...prev };
+      delete rest.alignEdges;
+      shape = opts.alignEdges ? { ...rest, alignEdges: true } : rest;
+    } else if (opts.replace) {
       shape = { ...opts.replace };
     } else {
       // vertices/segment live in the old raster's local space — rescale into
@@ -433,7 +441,7 @@ export class DocumentModel {
     }
     // a stroke that leaves the geometry (center/outside) needs room outside
     // the old ink box: pad the raster and rebase the geometry into it
-    const pad = shape.kind === 'path' && shape.stroke && (shape.stroke.align ?? 'center') !== 'inside'
+    const pad = opts.alignEdges === undefined && shape.kind === 'path' && shape.stroke && (shape.stroke.align ?? 'center') !== 'inside'
       ? Math.ceil(shape.stroke.width / 2) : 0;
     if (pad > 0) {
       const off = (p: PathAnchor): PathAnchor => ({
@@ -476,6 +484,11 @@ export class DocumentModel {
     this.pushManifestHistory(before, opts.label ?? '编辑形状');
     this.live.invalidateLayer(layerId);
     this.recompose();
+  }
+  /** Align Edges ticked on or off on a shape layer: re-rendered under the
+   *  flag in the raster it has — the same size, the same place — one undo step. */
+  setShapeAlignEdges(layerId: string, on: boolean): Promise<void> {
+    return this.reRasterShapeLayer(layerId, { w: 0, h: 0, alignEdges: on, label: '对齐边缘' });
   }
   private future: HistoryEntry[] = [];
   private acc: HTMLCanvasElement | null = null;
