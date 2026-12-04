@@ -8,7 +8,7 @@
  * Environment overrides (`COMPO_CONFIG_DIR`, `COMPO_HOME_DIR`) keep tests
  * strictly isolated from the user's real config and home folders.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -210,6 +210,20 @@ export function hasJsonCompo(text: string): boolean {
   }
 }
 
+/** Whether a disconnect result holds nothing: an empty TOML body, or a JSON
+ *  object with no keys (`{}` is what `mergeJsonMcpServers` writes for an
+ *  empty root). Anything else is a config the user still has settings in,
+ *  and one that does not parse is never treated as empty. */
+export function isEmptiedConfig(client: McpClientId, text: string): boolean {
+  if (client === 'codex') return text.trim() === '';
+  try {
+    const v = JSON.parse(text) as unknown;
+    return typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 export function inspectMcpClients(): Record<McpClientId, McpClientStatus> {
   const check = (client: McpClientId): McpClientStatus => {
     const configPath = clientConfigPath(client);
@@ -255,6 +269,16 @@ export function connectMcpClient(
     mkdirSync(dirname(configPath), { recursive: true });
   }
   const updated = client === 'codex' ? mergeCodexToml(existing, spec) : mergeJsonMcpServers(existing, spec);
+  // A disconnect that leaves nothing (the file was created by a first-time
+  // connect and held only compo) removes the file rather than leaving an
+  // empty one behind: a 0-byte config.toml, or a `{}` a client reads as a
+  // valid-but-empty config. The backup existed to undo the connect and has
+  // no purpose once the file is gone, so it goes too.
+  if (!connect && isEmptiedConfig(client, updated)) {
+    rmSync(configPath, { force: true });
+    rmSync(`${configPath}.compo.bak`, { force: true });
+    return { ok: true, message: `已移除 ${configPath}（其中只剩 compo，断开后不再保留空文件）。` };
+  }
   const tmp = `${configPath}.compo.tmp`;
   writeFileSync(tmp, updated, 'utf8');
   renameSync(tmp, configPath);

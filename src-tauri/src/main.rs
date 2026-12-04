@@ -877,19 +877,37 @@ async fn pick_agent_dir(app: AppHandle) -> Option<String> {
     .unwrap_or(None)
 }
 
-#[tauri::command]
-fn connect_mcp_client(app: AppHandle, client: String, connect: bool) -> Result<McpConnectResult, String> {
-    let config_path = client_config_path(&client)?;
-    let sidecar = sidecar_path(&app)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "compo-rs".into());
+/// Whether a disconnect result holds nothing (`isEmptiedConfig` in
+/// `src/mcp-settings.ts`): an empty TOML body, or a JSON object with no
+/// keys. Anything else is a config the user still has settings in, and one
+/// that does not parse is never treated as empty.
+fn is_emptied_config(client: &str, text: &str) -> bool {
+    if client == "codex" {
+        return text.trim().is_empty();
+    }
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(serde_json::Value::Object(m)) => m.is_empty(),
+        _ => false,
+    }
+}
+
+/// The file work of `connect_mcp_client`: `config_path` gains or loses the
+/// compo server, surgically. A function of paths rather than of the app
+/// handle, so a test drives it on a scratch folder (the shape of
+/// `connectMcpClient` in `src/mcp-settings.ts`).
+fn write_client_mcp_config(
+    client: &str,
+    connect: bool,
+    config_path: &Path,
+    binary_path: &str,
+) -> Result<McpConnectResult, String> {
     let mut existing = String::new();
     let mut backup_path: Option<String> = None;
     if config_path.exists() {
-        existing = fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
+        existing = fs::read_to_string(config_path).map_err(|e| e.to_string())?;
         let bak = PathBuf::from(format!("{}.compo.bak", config_path.to_string_lossy()));
         if !bak.exists() {
-            fs::copy(&config_path, &bak).map_err(|e| e.to_string())?;
+            fs::copy(config_path, &bak).map_err(|e| e.to_string())?;
         }
         backup_path = Some(bak.to_string_lossy().into_owned());
     } else if !connect {
@@ -897,12 +915,26 @@ fn connect_mcp_client(app: AppHandle, client: String, connect: bool) -> Result<M
     } else if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let cmd = if connect { Some((sidecar.as_str(), &["mcp"][..])) } else { None };
+    let cmd = if connect { Some((binary_path, &["mcp"][..])) } else { None };
     let updated = if client == "codex" {
         merge_codex_toml(&existing, cmd)
     } else {
         merge_json_mcp_servers(&existing, cmd)?
     };
+    // A disconnect that leaves nothing (the file was created by a first-time
+    // connect and held only compo) removes the file rather than leaving an
+    // empty one behind: a 0-byte config.toml, or a `{}` a client reads as a
+    // valid-but-empty config. The backup existed to undo the connect and has
+    // no purpose once the file is gone, so it goes too.
+    if !connect && is_emptied_config(&client, &updated) {
+        let _ = fs::remove_file(&config_path);
+        let _ = fs::remove_file(format!("{}.compo.bak", config_path.to_string_lossy()));
+        return Ok(McpConnectResult {
+            ok: true,
+            message: format!("已移除 {}（其中只剩 compo，断开后不再保留空文件）。", config_path.display()),
+            backup_path: None,
+        });
+    }
     let tmp = PathBuf::from(format!("{}.compo.tmp", config_path.to_string_lossy()));
     fs::write(&tmp, updated).map_err(|e| e.to_string())?;
     fs::rename(&tmp, &config_path).map_err(|e| e.to_string())?;
@@ -912,6 +944,15 @@ fn connect_mcp_client(app: AppHandle, client: String, connect: bool) -> Result<M
         format!("已从 {} 移除 compo MCP。", config_path.display())
     };
     Ok(McpConnectResult { ok: true, message, backup_path })
+}
+
+#[tauri::command]
+fn connect_mcp_client(app: AppHandle, client: String, connect: bool) -> Result<McpConnectResult, String> {
+    let config_path = client_config_path(&client)?;
+    let binary_path = sidecar_path(&app)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "compo-rs".into());
+    write_client_mcp_config(&client, connect, &config_path, &binary_path)
 }
 
 fn main() {
@@ -1041,5 +1082,108 @@ mod file_commands {
         let removed_j = merge_json_mcp_servers(&added_j, None).unwrap();
         assert!(!has_json_compo(&removed_j));
         assert!(removed_j.contains("\"keep\""));
+    }
+
+    #[test]
+    fn an_emptied_disconnect_result_is_recognised_and_nothing_else_is() {
+        // what a first-time connect then disconnect produces: nothing left
+        assert!(is_emptied_config("codex", ""), "an empty TOML body");
+        assert!(is_emptied_config("codex", "  \n"), "whitespace only");
+        assert!(is_emptied_config("cursor", "{}\n"), "the {{}} merge_json_mcp_servers writes for an empty root");
+        assert!(is_emptied_config("claudeDesktop", "{}"), "…without the newline");
+
+        // a config the user still has settings in is never "empty"
+        assert!(!is_emptied_config("codex", "model = \"o3\"\n"));
+        assert!(!is_emptied_config("codex", "[mcp_servers.other]\ncommand = \"other\"\n"));
+        assert!(!is_emptied_config("cursor", "{\"mcpServers\":{\"keep\":{\"command\":\"k\"}}}\n"));
+        assert!(!is_emptied_config("cursor", "{\"theme\":\"dark\"}\n"));
+        // and neither is anything that does not parse
+        assert!(!is_emptied_config("cursor", "not json"));
+        assert!(!is_emptied_config("cursor", "[]"), "an array is not an empty object");
+        assert!(!is_emptied_config("cursor", "null"));
+        assert!(!is_emptied_config("cursor", ""), "empty text is not a JSON object");
+    }
+
+    #[test]
+    fn connect_then_disconnect_on_an_absent_config_yields_an_emptied_result() {
+        // the exact sequence connect_mcp_client runs when the client has no
+        // config yet: start from "" (file absent), connect, disconnect
+        let stripped_t = merge_codex_toml("", Some(("compo-rs", &["mcp"])));
+        assert!(has_codex_compo(&stripped_t));
+        let after_t = merge_codex_toml(&stripped_t, None);
+        assert!(is_emptied_config("codex", &after_t), "so connect_mcp_client takes the remove-file branch");
+
+        let added_j = merge_json_mcp_servers("", Some(("compo-rs", &["mcp"]))).unwrap();
+        assert!(has_json_compo(&added_j));
+        let after_j = merge_json_mcp_servers(&added_j, None).unwrap();
+        assert!(is_emptied_config("cursor", &after_j), "…and likewise for the JSON clients");
+
+        // whereas with the user's own settings present it does not
+        let real = "model = \"o3\"\n";
+        let real_added = merge_codex_toml(real, Some(("compo-rs", &["mcp"])));
+        let real_after = merge_codex_toml(&real_added, None);
+        assert!(!is_emptied_config("codex", &real_after), "a real config keeps its file");
+        assert_eq!(real_after.trim_end(), real.trim_end(), "and its content comes back as it was");
+    }
+
+    fn temp_mcp_root() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("compo-shell-mcp-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_first_time_connect_then_disconnect_leaves_no_empty_config_file_behind() {
+        let root = temp_mcp_root();
+        for (client, rel) in [("codex", "codex/config.toml"), ("claudeDesktop", "claude/claude_desktop_config.json"), ("cursor", "cursor/mcp.json")] {
+            let path = root.join(rel);
+            // a disconnect on a config that was never there creates nothing
+            let r = write_client_mcp_config(client, false, &path, "compo-rs").unwrap();
+            assert!(r.message.contains("未找到配置文件"), "{}: {}", client, r.message);
+            assert!(!path.exists(), "{}: nothing was written", client);
+            // the first-time connect creates the file, with nothing to back up
+            let r = write_client_mcp_config(client, true, &path, "compo-rs").unwrap();
+            assert!(r.backup_path.is_none(), "{}: no file, no backup", client);
+            let written = fs::read_to_string(&path).unwrap();
+            assert!(if client == "codex" { has_codex_compo(&written) } else { has_json_compo(&written) }, "{}: compo is in it", client);
+            // and the disconnect takes the file away rather than emptying it:
+            // the folder is where the backup and the temp file would be too
+            let r = write_client_mcp_config(client, false, &path, "compo-rs").unwrap();
+            assert!(r.message.starts_with("已移除"), "{}: {}", client, r.message);
+            assert!(r.backup_path.is_none(), "{}: the backup went with the file", client);
+            let left: Vec<String> = fs::read_dir(path.parent().unwrap()).unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            assert!(left.is_empty(), "{}: the folder still holds {left:?}", client);
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_disconnect_keeps_a_config_the_user_has_other_settings_in() {
+        let root = temp_mcp_root();
+        let json = root.join("cursor/mcp.json");
+        let own_json = "{\n  \"theme\": \"dark\",\n  \"mcpServers\": {\n    \"keep\": {\n      \"command\": \"k\",\n      \"args\": []\n    }\n  }\n}\n";
+        fs::create_dir_all(json.parent().unwrap()).unwrap();
+        fs::write(&json, own_json).unwrap();
+        let bak = PathBuf::from(format!("{}.compo.bak", json.to_string_lossy()));
+        let r = write_client_mcp_config("cursor", true, &json, "compo-rs").unwrap();
+        assert!(has_json_compo(&fs::read_to_string(&json).unwrap()));
+        assert_eq!(r.backup_path.as_deref(), Some(text(&bak).as_str()), "the first edit leaves a way back");
+        let r = write_client_mcp_config("cursor", false, &json, "compo-rs").unwrap();
+        assert!(r.message.starts_with("已从"), "{}", r.message);
+        let after_json = fs::read_to_string(&json).unwrap();
+        assert!(!has_json_compo(&after_json) && after_json.contains("\"keep\"") && after_json.contains("\"theme\""));
+        assert_eq!(fs::read_to_string(&bak).unwrap(), own_json, "the backup is the file as it was");
+
+        let toml = root.join("codex/config.toml");
+        fs::create_dir_all(toml.parent().unwrap()).unwrap();
+        fs::write(&toml, "model = \"o3\"\n\n[mcp_servers.other]\ncommand = \"other\"\n").unwrap();
+        write_client_mcp_config("codex", true, &toml, "compo-rs").unwrap();
+        let r = write_client_mcp_config("codex", false, &toml, "compo-rs").unwrap();
+        assert!(r.message.starts_with("已从"), "{}", r.message);
+        let after_toml = fs::read_to_string(&toml).unwrap();
+        assert!(!has_codex_compo(&after_toml) && after_toml.contains("model = \"o3\"") && after_toml.contains("[mcp_servers.other]"));
+        fs::remove_dir_all(&root).unwrap();
     }
 }

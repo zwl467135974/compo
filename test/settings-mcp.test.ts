@@ -22,10 +22,12 @@ import {
 } from '../editor/src/prefs.js';
 import {
   buildMcpHostInfo,
+  clientConfigPath,
   connectMcpClient,
   ensureAgentDir,
   hasCodexCompo,
   hasJsonCompo,
+  isEmptiedConfig,
   mcpGateError,
   mcpSettingsPath,
   mergeCodexToml,
@@ -219,6 +221,61 @@ await test('mcp-settings read/write, default agent folder, and surgical Codex/Cl
     assert.ok(hasCodexCompo(merged) && merged.includes('[mcp_servers.a]'));
     const jMerged = mergeJsonMcpServers('{}', { command: 'compo-rs', args: ['mcp'] });
     assert.ok(hasJsonCompo(jMerged));
+  } finally {
+    if (prevCfg === undefined) delete process.env.COMPO_CONFIG_DIR; else process.env.COMPO_CONFIG_DIR = prevCfg;
+    if (prevHome === undefined) delete process.env.COMPO_HOME_DIR; else process.env.COMPO_HOME_DIR = prevHome;
+    if (prevAgent === undefined) delete process.env.COMPO_AGENT_DIR; else process.env.COMPO_AGENT_DIR = prevAgent;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+await test('a first-time connect then disconnect leaves NO empty config file behind (all 3 clients)', () => {
+  // The case the test above never reaches: the client has no config at all, so
+  // connect CREATES a file holding only compo. Disconnecting must then remove
+  // that file (and its backup) instead of writing a 0-byte TOML or a `{}`.
+  const tmp = mkdtempSync(join(tmpdir(), 'compo-u1-empty-'));
+  const prevCfg = process.env.COMPO_CONFIG_DIR;
+  const prevHome = process.env.COMPO_HOME_DIR;
+  const prevAgent = process.env.COMPO_AGENT_DIR;
+  process.env.COMPO_CONFIG_DIR = join(tmp, 'cfg');
+  process.env.COMPO_HOME_DIR = join(tmp, 'home');
+  delete process.env.COMPO_AGENT_DIR;
+  try {
+    const BIN = 'C:\\app\\compo-rs.exe';
+    for (const client of ['codex', 'claudeDesktop', 'cursor'] as const) {
+      const p = clientConfigPath(client);
+      assert.equal(existsSync(p), false, `${client}: starts with no config`);
+
+      // disconnect before ever connecting is a no-op that creates nothing
+      const noop = connectMcpClient(client, false, BIN, true);
+      assert.equal(noop.ok, true);
+      assert.equal(existsSync(p), false, `${client}: a never-connected disconnect creates no file`);
+
+      const added = connectMcpClient(client, true, BIN, true);
+      assert.equal(added.ok, true);
+      assert.ok(existsSync(p), `${client}: connect created the config`);
+      assert.equal(added.backupPath, undefined, `${client}: nothing to back up on a first connect`);
+      const body = readFileSync(p, 'utf8');
+      assert.ok(client === 'codex' ? hasCodexCompo(body) : hasJsonCompo(body), `${client}: it holds compo`);
+
+      const removed = connectMcpClient(client, false, BIN, true);
+      assert.equal(removed.ok, true);
+      assert.equal(existsSync(p), false, `${client}: disconnect removed the file, not emptied it`);
+      assert.equal(existsSync(`${p}.compo.bak`), false, `${client}: no backup left behind`);
+      assert.equal(existsSync(`${p}.compo.tmp`), false, `${client}: no temp left behind`);
+
+      // and the host info reads it as not connected
+      assert.equal(buildMcpHostInfo(BIN, true).clients[client].connected, false, `${client}: not connected after`);
+    }
+
+    // a config that still has the user's own settings is NEVER removed
+    assert.equal(isEmptiedConfig('codex', ''), true);
+    assert.equal(isEmptiedConfig('codex', 'model = "o3"\n'), false);
+    assert.equal(isEmptiedConfig('cursor', '{}\n'), true);
+    assert.equal(isEmptiedConfig('cursor', '{"mcpServers":{"keep":{"command":"k"}}}\n'), false);
+    assert.equal(isEmptiedConfig('cursor', '{"theme":"dark"}\n'), false);
+    assert.equal(isEmptiedConfig('cursor', '[]'), false, 'an array is not an empty object');
+    assert.equal(isEmptiedConfig('cursor', 'not json'), false, 'unparseable is never treated as empty');
   } finally {
     if (prevCfg === undefined) delete process.env.COMPO_CONFIG_DIR; else process.env.COMPO_CONFIG_DIR = prevCfg;
     if (prevHome === undefined) delete process.env.COMPO_HOME_DIR; else process.env.COMPO_HOME_DIR = prevHome;
