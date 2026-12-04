@@ -15,7 +15,7 @@
 | Batch edits: compo apply | Photoshop’s Actions and batch | cli-apply |
 | Pipelines: compo batch | Photoshop’s Batch with an action | cli-batch |
 | Measure: compo probe | Photoshop has no equivalent; this is the agent’s eyes and the basis of every verify in this manual. | cli-probe |
-| Clipping mask | Same as Photoshop’s clipping mask | clipping-mask |
+| Clipping mask | Same as Photoshop’s clipping mask. A layer taken or moved keeps the stack as Photoshop reads it; at rest the relation lives in clipTo, which updateLayer may point anywhere. | clipping-mask |
 | Clone stamp | Same as Photoshop’s Clone Stamp | clone-stamp |
 | Colour balance and photo filter | Same as Photoshop’s Colour Balance and Photo Filter | color-balance |
 | Colour replacement tool | Same as Photoshop’s Colour Replacement tool | color-replace |

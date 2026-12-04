@@ -2,6 +2,7 @@
 // insertion-order preservation, mirroring TS's structuredClone +
 // Object.assign semantics; unknown fields pass through untouched.
 use crate::fail;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -14,6 +15,99 @@ fn layers_mut(m: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
 fn find_idx(layers: &[serde_json::Value], id: &str) -> usize {
     layers.iter().position(|l| l.get("id").and_then(|v| v.as_str()) == Some(id))
         .unwrap_or_else(|| fail(&format!("no layer \"{id}\"")))
+}
+
+/// A layer's parent — `""` at the top level, so siblings compare by string.
+fn parent_of(layer: &serde_json::Value) -> &str {
+    layer.get("parentId").and_then(|v| v.as_str()).unwrap_or("")
+}
+
+/// The layers of each parent in stack order (bottom first), as indexes into
+/// `layers`: the stacks `settle_clipping` reads (`src/clip-stack.ts`). A
+/// stack is read among siblings, so a layer inside a folder is not held by
+/// one outside it.
+fn clip_stacks(layers: &[serde_json::Value]) -> Vec<Vec<usize>> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut by_parent: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, layer) in layers.iter().enumerate() {
+        let key = parent_of(layer);
+        if !by_parent.contains_key(key) { order.push(key); }
+        by_parent.entry(key).or_default().push(i);
+    }
+    order.into_iter().filter_map(|key| by_parent.remove(key)).collect()
+}
+
+/// `heldClips`: the ids of the layers whose clip holds. What lies under a
+/// layer is its base and every layer clipped into that base so far, and a
+/// clip to one of them holds — so a chain inside one stack survives too. An
+/// unclipped layer is the base of what lies above it, and so is a clipped
+/// layer nothing holds up; a group never is.
+fn held_clips(layers: &[serde_json::Value]) -> HashSet<String> {
+    let mut held: HashSet<String> = HashSet::new();
+    for stack in clip_stacks(layers) {
+        let mut under: HashSet<String> = HashSet::new();
+        for i in stack {
+            let id = layers[i].get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let to = layers[i].get("clipTo").and_then(|v| v.as_str()).map(str::to_string);
+            if let Some(to) = to {
+                if under.contains(&to) {
+                    under.insert(id.clone());
+                    held.insert(id);
+                    continue;
+                }
+            }
+            let is_group = layers[i].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false);
+            under = if is_group { HashSet::new() } else { HashSet::from([id]) };
+        }
+    }
+    held
+}
+
+/// `settleClipping(layers, was)`: releases the clips a change broke — every
+/// clip whose base is gone, and every clip that held before the change (`was`)
+/// and does not now — and returns the ids released. A clip already off its
+/// base before the change is left as written: it holds by id, and what the
+/// change did not cut is not its business.
+fn settle_clipping(layers: &mut [serde_json::Value], was: &HashSet<String>) -> Vec<String> {
+    let now = held_clips(layers);
+    let present: HashSet<String> = layers.iter()
+        .filter_map(|l| l.get("id").and_then(|v| v.as_str()).map(str::to_string)).collect();
+    let mut released = Vec::new();
+    for i in 0..layers.len() {
+        let Some(to) = layers[i].get("clipTo").and_then(|v| v.as_str()).map(str::to_string) else { continue };
+        let id = layers[i].get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if now.contains(&id) || (!was.contains(&id) && present.contains(&to)) { continue; }
+        if let Some(obj) = layers[i].as_object_mut() { obj.remove("clipTo"); }
+        released.push(id);
+    }
+    released
+}
+
+/// `adoptClipping`: a layer dropped inside a clipping stack joins it — a
+/// clipped layer lies right above it, and right below it that layer's base
+/// or another layer clipped to the same base. What it was clipped to before
+/// does not matter. Returns whether it joined; `settle_clipping` runs after
+/// this, over what the move cut.
+fn adopt_clipping(layers: &mut [serde_json::Value], id: &str) -> bool {
+    let Some(i) = layers.iter().position(|l| l.get("id").and_then(|v| v.as_str()) == Some(id)) else { return false };
+    if layers[i].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false) { return false; }
+    let sibling = |step: isize| -> Option<usize> {
+        let mut j = i as isize + step;
+        while j >= 0 && (j as usize) < layers.len() {
+            if parent_of(&layers[j as usize]) == parent_of(&layers[i]) { return Some(j as usize); }
+            j += step;
+        }
+        None
+    };
+    let source = sibling(1)
+        .and_then(|j| layers[j].get("clipTo").and_then(|v| v.as_str()).map(str::to_string));
+    let (Some(source), Some(below)) = (source, sibling(-1)) else { return false };
+    if source == id || layers[below].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false) { return false; }
+    let below_id = layers[below].get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let below_to = layers[below].get("clipTo").and_then(|v| v.as_str());
+    if below_id != source && below_to != Some(source.as_str()) { return false; }
+    if let Some(obj) = layers[i].as_object_mut() { obj.insert("clipTo".into(), serde_json::Value::String(source)); }
+    true
 }
 
 /// Normalize 8-bit (0..255) or 3-channel `[r, g, b]` brush colours in a v2
@@ -145,6 +239,9 @@ fn stage_external(root: &Path, name: &str, source: &str) -> String {
 pub fn apply_command(dir: &Path, ops_path: &Path) {
     let raw = fs::read(dir.join("manifest.json")).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
     let mut m: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest parse: {e}")));
+    // the project as it stands is validated first, as the TS engine loads it
+    // (`loadProject` in applyOps): a batch does not start from a manifest that would not load
+    crate::validate::validate_project(dir, &m);
     let ops_raw = fs::read(ops_path).unwrap_or_else(|e| fail(&format!("{}: {e}", ops_path.display())));
     let ops: Vec<serde_json::Value> = serde_json::from_slice(&ops_raw).unwrap_or_else(|e| fail(&format!("ops parse: {e}")));
 
@@ -178,6 +275,10 @@ pub fn apply_command(dir: &Path, ops_path: &Path) {
             }
         }
     }
+    // the full validator on what the batch leaves, as the TS engine runs it on
+    // its draft (`validateProject` in applyOps): a batch that would leave an
+    // invalid manifest writes none
+    crate::validate::validate_project(dir, &m);
 
     let mp = dir.join("manifest.json");
     let tmp = dir.join("manifest.json.tmp");
@@ -321,12 +422,17 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
         "removeLayer" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("removeLayer without id"));
             let layers = layers_mut(m);
+            let was = held_clips(layers);
             let i = find_idx(layers, id);
             layers.remove(i);
+            // a clip whose base left with the layer, or that the gap left behind cut off
+            // from its base, is released — and nothing else is touched (src/clip-stack.ts)
+            settle_clipping(layers, &was);
         }
         "reorderLayer" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("reorderLayer without id"));
             let layers = layers_mut(m);
+            let was = held_clips(layers);
             let i = find_idx(layers, id);
             let layer = layers.remove(i);
             let at = match op.get("above").and_then(|v| v.as_str()) {
@@ -334,6 +440,10 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 None => 0,
             };
             layers.insert(at, layer);
+            // dropped inside a clipping stack it joins that stack; a clip the move
+            // cut off from its base is released (src/clip-stack.ts)
+            adopt_clipping(layers, id);
+            settle_clipping(layers, &was);
         }
         "setMask" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("setMask without id")).to_string();
@@ -2525,6 +2635,83 @@ fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[St
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_clipping_stack_settles_and_is_adopted_like_the_ts_rule() {
+        // a stack bottom first: each layer's id, and what it is clipped to
+        let stack = |ids: &[(&str, Option<&str>)]| ids.iter().map(|(id, to)| {
+            let mut l = json!({ "id": id, "kind": "image" });
+            if let Some(to) = to { l["clipTo"] = json!(to); }
+            l
+        }).collect::<Vec<_>>();
+        let clips = |layers: &[serde_json::Value]| layers.iter().map(|l| {
+            (l["id"].as_str().unwrap().to_string(), l.get("clipTo").and_then(|v| v.as_str()).map(str::to_string))
+        }).collect::<Vec<_>>();
+
+        // what holds: c1, c2 and the chain member x of one stack — a base and an unclipped
+        // layer hold no clip of their own
+        let l = stack(&[("base", None), ("c1", Some("base")), ("c2", Some("base")), ("x", Some("c1")), ("plain", None)]);
+        assert_eq!(held_clips(&l).len(), 3, "c1, c2 and x");
+        let was = held_clips(&l);
+        assert!(settle_clipping(&mut l.clone(), &was).is_empty(), "a stack that holds is left alone");
+
+        // the base removed: everything clipped to it is released
+        let mut l = stack(&[("base", None), ("c1", Some("base")), ("c2", Some("base")), ("plain", None)]);
+        let was = held_clips(&l);
+        l.remove(0);
+        assert_eq!(settle_clipping(&mut l, &was), vec!["c1".to_string(), "c2".to_string()]);
+        let expect: Vec<(String, Option<String>)> = vec![("c1".into(), None), ("c2".into(), None), ("plain".into(), None)];
+        assert_eq!(clips(&l), expect);
+
+        // a clip the change cut off from its base is released: an unclipped layer moved
+        // between, the base moved below it, or a group between
+        let mut l = stack(&[("base", None), ("c1", Some("base")), ("plain", None)]);
+        let was = held_clips(&l);
+        let plain = l.remove(2);
+        l.insert(1, plain);
+        assert_eq!(settle_clipping(&mut l, &was), vec!["c1".to_string()]);
+        let mut l = stack(&[("base", None), ("c1", Some("base")), ("plain", None)]);
+        let was = held_clips(&l);
+        let base = l.remove(0);
+        l.push(base);
+        assert_eq!(settle_clipping(&mut l, &was), vec!["c1".to_string()]);
+        let mut l = stack(&[("base", None), ("c1", Some("base"))]);
+        let was = held_clips(&l);
+        l.insert(1, json!({ "id": "g", "isGroup": true }));
+        assert_eq!(settle_clipping(&mut l, &was), vec!["c1".to_string()], "a group between cuts the clip");
+
+        // a clip already off its base before the change is left as written
+        let mut l = stack(&[("base", None), ("plain", None), ("c1", Some("base")), ("x", None)]);
+        let was = held_clips(&l);
+        assert!(was.is_empty(), "c1 sits across plain and holds nothing to start with");
+        let x = l.remove(3);
+        l.insert(0, x);
+        assert!(settle_clipping(&mut l, &was).is_empty(), "a change elsewhere leaves it as written");
+        assert_eq!(l[3]["clipTo"], "base");
+
+        // a clip to a layer under another parent holds nothing; once its base is gone it is released whatever held before
+        let mut l = vec![json!({ "id": "base" }), json!({ "id": "g", "isGroup": true }), json!({ "id": "inner", "parentId": "g", "clipTo": "base" })];
+        let was = held_clips(&l);
+        assert!(was.is_empty());
+        l.remove(0);
+        assert_eq!(settle_clipping(&mut l, &was), vec!["inner".to_string()]);
+
+        // a layer dropped inside a stack joins it, wherever it was clipped before
+        let mut l = stack(&[("base", None), ("plain", Some("elsewhere")), ("c1", Some("base"))]);
+        assert!(adopt_clipping(&mut l, "plain"));
+        assert_eq!(l[1]["clipTo"], "base");
+        let mut l = stack(&[("base", None), ("c1", Some("base")), ("plain", None), ("c2", Some("base"))]);
+        assert!(adopt_clipping(&mut l, "plain"), "between two layers of one stack");
+        assert_eq!(l[2]["clipTo"], "base");
+        // above the stack's top it does not, nor with an unclipped layer below it; a group never joins
+        let mut l = stack(&[("base", None), ("c1", Some("base")), ("plain", None)]);
+        assert!(!adopt_clipping(&mut l, "plain"));
+        assert!(l[2].get("clipTo").is_none());
+        let mut l = stack(&[("base", None), ("c1", Some("base")), ("other", None), ("plain", None), ("c2", Some("base"))]);
+        assert!(!adopt_clipping(&mut l, "plain"), "below it lies a layer of no stack");
+        let mut l = vec![json!({ "id": "base" }), json!({ "id": "g", "isGroup": true }), json!({ "id": "c1", "clipTo": "base" })];
+        assert!(!adopt_clipping(&mut l, "g"));
+    }
 
     #[test]
     fn guard_enforces_locks_provenance_reattribution_and_unread_revisions() {

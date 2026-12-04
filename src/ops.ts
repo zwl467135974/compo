@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
+import { adoptClipping, heldClips, settleClipping } from './clip-stack.js';
 import { renderInputFiles } from './render.js';
 import { layerReceipts, stampTree, writtenBetween, type LayerReceipt } from './receipt.js';
 import { imageReply } from './image-reply.js';
@@ -2322,14 +2323,23 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       break;
     }
     case 'removeLayer': {
+      const was = heldClips(m.layers);
       m.layers.splice(findIndex(m, op.id), 1);
+      // a clip whose base left with the layer, or that the gap left behind cut off
+      // from its base, is released — and nothing else is touched (src/clip-stack.ts)
+      settleClipping(m.layers, was);
       break;
     }
     case 'reorderLayer': {
+      const was = heldClips(m.layers);
       const i = findIndex(m, op.id);
       const [layer] = m.layers.splice(i, 1);
       const at = op.above == null ? 0 : findIndex(m, op.above) + 1;
       m.layers.splice(at, 0, layer);
+      // dropped inside a clipping stack it joins that stack; a clip the move
+      // cut off from its base is released (src/clip-stack.ts)
+      adoptClipping(m.layers, op.id);
+      settleClipping(m.layers, was);
       break;
     }
     case 'setLayerStyle': {

@@ -5392,3 +5392,29 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 - **一次误导性的报错潮。** 验证修复时页面报了 55 条 `ERR_CONNECTION_REFUSED`：我暂存再改写 `src/mcp-settings.ts`，Vite 因此重载了配置（`editor/vite.config.ts` 引用它），服务器短暂不可用；进程一直在，随后返回 200。重新加载页面后 0 错误，继续。
 - **分工之外，又回到分工。** 这个修复最初是 GLM-5.4 在主工作树上直接改的（3 个文件），没有走工单。按「哪个模型干什么」，工单留下的设计错误应当成为给执行模型的新工单，而 owner 没有另作指示。所以没有把它当作例外提交：把 diff 存成补丁 `scratch/u12-disconnect-fix/u12.patch`（3 个文件，+235/−10），把主工作树还原到 `249c938`，写成工单 `order-u12.md` 交给 `executor` 子代理（GLM-5.3-Flash）重新落地——5 次工具调用、约 43 秒，零偏离，落地后的 `git diff` 哈希与规划方验证过的那份一致（`74c13a79…`）。直接改写的那几步花在 5.4 上的代价收不回来，记在这里。
 - **在这里量到的。** 类型检查 + 全量测试合成一条命令跑了一次（跑在与执行方落地内容逐字节相同的工作树上）：**711 项 0 失败**（`manual:check` 绿，111 / 111 / 113）。Rust 五项对拍全绿：`ops` PASS、`refine-mask` 22/0、`hygiene` 20/0、`field-strokes` 121/0、`validate` 98/0；`cargo test`：`engine-rs` **123 + 175 + 0**、`src-tauri` **8 + 0**。变异检查：把 Rust 的移除分支关掉，新测试 `a_first_time_connect_then_disconnect_leaves_no_empty_config_file_behind` 失败（其余 7 项通过），还原后的文件与变异前逐字节一致。
+
+## 2026-12-04——参考吸收第 3a 单元：剪贴栈规则进 op 通道，Rust `apply` 补上完整校验
+
+第 3 单元（图层面板与剪贴栈）分两张工单，这是第一张：规则先落在引擎与 op 通道上，图层面板（3b）随后用同一套规则。
+
+先交代计划原文：已认可的 10 单元计划写在对话里，上下文压缩后原文没能找回——磁盘上的模型 I/O 日志只覆盖会话后半段，应用自己的消息存储两次定向搜索都没有找到。本单元的范围取自交接摘要里的条目标题（图层面板与剪贴栈：隐藏 / 取消隐藏、复制、插入、分割放置线），具体行为从 `Compositor v1.8.2` 读出（`NativeLayerList.swift` 的 `DropTarget` 与 `choice`、`LiveLayerMask.swift` 的 `adoptClipping` / `releaseDetachedClipping` / `relinkCopiedClipping`、`SelectionClipboard.swift` 的 `duplicateLayers`）；`PhotoCraft` 在这一单元上没有可借鉴之处。单元 4–10 同样只剩标题可用。
+
+- **落了什么。**
+  - `src/clip-stack.ts`（新建）：剪贴栈规则，三个不依赖 node 的纯函数，编辑器随后直接引用。`heldClips(layers)` 给出此刻剪贴成立的图层集合（被剪贴层在基底正上方，中间只隔同一栈的图层）；`settleClipping(layers, was)` 只解除这次改动弄断的剪贴——基底没了的总是解除，改动前成立、改动后不再成立的解除，改动前就不成立的保持原样；`adoptClipping(layers, id)` 让落进剪贴栈内部的图层（正上方是被剪贴层，正下方是该栈基底或同栈图层）并入该栈。
+  - `src/ops.ts`：`removeLayer` 与 `reorderLayer` 动手之前记下 `heldClips`，之后整理一次；`reorderLayer` 先并入、再整理。
+  - `engine-rs/src/apply.rs`：Rust 镜像（`held_clips` / `settle_clipping` / `adopt_clipping`，连同 `parent_of` / `clip_stacks`），单元测试按这条规则断言。
+  - `scripts/rust-ops-parity.mjs` 新增 3i 段（14 组规则的双引擎对拍，加 2 组"两引擎同样拒绝、清单原样保留"）；`scripts/rust-validate-parity.mjs` +1；`test/clip-stack.test.ts`（新建，15 项：纯规则，再经 `applyOps`）接进全量闸门链；`docs/format.md` 与手册页 `clipping-mask.md` 双语写明规则，`skills/` 同步再生成。
+- **它修掉的。** 落地前复现（`scratch/u3/repro.ts`）：`removeLayer` 删掉剪贴基底后整批失败（悬空的 `clipTo` 过不了校验，磁盘原样不动）；`reorderLayer` 把被剪贴层移到基底下方、或隔着别的图层，都照样接受。落地后：删基底，剪贴到它的图层被解除；被剪贴层移出栈，剪贴解除；基底移出自己的栈，整栈解除；落进栈内部的图层并入。
+- **两处顺带撞出的既有缺陷。**
+  - Rust 的 `apply` 从不跑完整校验器——只有一段 validate-lite（重复 id、图像层缺文件）。TS 拒绝的清单它照常处理并写盘。它是在对拍夹具里被看到的：一个带 `imageFile` 的组，TS 报错，Rust 写盘成功。现在 `apply_command` 与 TS 的 `applyOps` 一致：读入后校验原清单，落盘前校验结果，失败不写。这是 Rust MCP 与 `compo-rs apply` 的行为变化：此前"能跑但非法"的工程现在会被拒绝，直到修好——TS 一直如此。
+  - Rust `apply` 一开始校验，ops 对拍套件的第一个批次就被拦下：Rust 校验器的混合模式白名单比 TS 少 `darker-color` 与 `lighter-color`。98 例的校验对拍只问过"不存在的模式"，所以一直没暴露。已补上，并加了一例正向用例。
+- **定下的几处，与参考的取舍。**
+  - 只整理这次改动弄断的。格式允许一个剪贴在静止时指向任何地方（`updateLayer { clipTo }` 按号引用，不要求相邻）。这一单的第一版在每次 `removeLayer` / `reorderLayer` 之后做全局整理：任何一次重排都会顺手解除与本次操作无关的剪贴，op 改动了它没有点名的图层。两台引擎都已落地、闸门跑到一半时发现，提交前撤回，主树还原到 `ed9e8ef`，规则改成现在这样：改动前成立、改动后不成立的才是这次改动弄断的。
+  - 栈只在同父级的图层之间读：指向另一个父级下图层的剪贴不成立。
+  - 同一栈内的链保留（`c` 剪贴到 `b`、`b` 剪贴到 `a`）。Compositor 的 `releaseDetachedClipping` 会把链成员当作脱离而解除；compo 的格式明确支持链，所以这里按"剪贴的对象还在当前栈里"判定。
+  - 只在 `removeLayer` 与 `reorderLayer` 之后整理，创建类 op 不动：agent 放层时写明了 `clipTo`，落在哪里就指向哪里（手册的"常见坑"写明）。Compositor 的 `addPixelLayer` 会并入，这里没有跟进。
+- **分工之下。** GLM-5.4 在一次性工作树 `scratch/dryrun-u3a` 里落补丁、验证到全绿，出补丁 `scratch/u3/u3a.patch`（15 个文件，+651/−20），并在第二个一次性检出上真落一次核对（diff 哈希 `9c6ff5cc…` 一致）。`executor` 子代理（GLM-5.3-Flash）落地两次：第一版 10 次工具调用、零偏离落地（它把 `engine:build` 跑了两遍——第一遍的输出被持久化，为拿到干净的退出码又跑了一次增量；构建不是闸门，树没有变化），因上面第一条在提交前撤回；第二版 14 次工具调用、约 4.4 分钟零偏离落地（它指出对拍脚本的 `ok` 行前带一个前导空格——那是该脚本所有段落一致的缩进，不是补丁带来的）。
+- **在这里量到的。** 类型检查、全量测试各跑一次：**726 过 / 0 败**（81 份汇总，原 711 加本单 15）。Rust 五项对拍：ops PASS（剪贴规则 12 组、同样拒绝 2 组）、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 99/0；`cargo test`：`engine-rs` **123 + 176 + 0**；`manual:check` 绿（111 / 111 / 113）。自己的双引擎实测（`scratch/u3/accept-u3a.mjs`，重建后的引擎）：10 组场景两个引擎结果一致——8 组成功场景写出的清单逐字节相同，2 组拒绝场景文案相同且清单原样保留。
+- **副本里踩到的。** onnxruntime 的 DLL 在副本里找不到——引擎按 `node_modules/onnxruntime-node/…` 的相对路径找——带上 `COMPO_ORT` 指向主树后通过。校验对拍在副本里是 96 例（干净检出里没有主树的另外两个工程），主树落地前是 98，落地后 99。
+- **没有演练到的。** 这一单不碰编辑器。Rust 的四个入口（MCP 的 apply 与 CLI 的三条路径）都经 `apply_command`，新的校验只在命令行入口上经双引擎实测驱动，MCP 那条没有单独驱动。
+- **留给 3b 的。** 编辑器这一侧还没动：面板的拖放仍是"落在行上就放到它正上方"且不维护剪贴关系，删除只是 `splice`，`toggleClip` 往下找最近的图像层而不是正下方那层。

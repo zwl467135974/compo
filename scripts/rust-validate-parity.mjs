@@ -125,6 +125,9 @@ refuse(make('absolute', { version: 26, layers: [{ ...image, imageFile: '/etc/pas
 refuse(make('escape', { version: 26, layers: [{ ...image, imageFile: 'images/../secret.png' }] }), 'a path out of the project', /inside the project|\.\./);
 refuse(make('dup', { version: 26, layers: [image, { ...image }] }), 'two layers with one id', /duplicate|pic/);
 refuse(make('blend', { version: 26, layers: [{ ...image, blendMode: 'sparkle' }] }), 'a blend mode that does not exist', /sparkle/);
+// the two colour modes of the TS list: the Rust list had been left without them, unseen here because
+// only a mode that does not exist was asked for — the Rust apply began to validate and hit them (2026-12-04)
+agree(make('blend-colour', { version: 26, layers: [{ ...image, blendMode: 'darker-color' }, { ...image, id: 'pic2', blendMode: 'lighter-color' }] }), 'the darker-color and lighter-color blend modes');
 refuse(make('kind', { version: 26, layers: [{ ...image, kind: 'hologram' }] }), 'a kind that does not exist', /kind/);
 refuse(make('ext', { version: 26, layers: [{ ...image, imageFile: 'images/../README.md' }] }), 'nothing doing', /inside the project|\.\./);
 

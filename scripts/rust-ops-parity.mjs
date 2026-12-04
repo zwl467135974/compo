@@ -846,6 +846,80 @@ try {
         'replayRevision: pixel + mask strokes replay byte-identically on both engines',
         `pxEqual=${pxA.px.equals(pxB.px)} mkEqual=${mkA.px.equals(mkB.px)}`);
     }
+
+    // 3i. the clipping-stack rule (src/clip-stack.ts ↔ apply.rs): removeLayer releases
+    //     what was clipped to the layer taken; reorderLayer gives a layer dropped inside
+    //     a stack its base, and releases a clip the move cut off — and nothing else is
+    //     touched. One answer on both engines
+    {
+      let n = 0;
+      const photo = makePhoto(64, 64);
+      const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
+      /** both engines run `ops` on a copy of `layers`; each answers its exit, its text and the stack as `id>base` rows */
+      const bothClip = (layers, ops) => ['ts', 'rs'].map((engine) => {
+        const dir = join(T, `clip-${engine}-${n++}`);
+        makeProject(dir);
+        writeFileSync(join(dir, 'images', 'a.png'), photo);
+        const manifest = JSON.stringify({
+          format: 'compo-project', version: 28, canvas: { width: 64, height: 64 },
+          layers: layers.map((l) => (l.isGroup
+            ? { kind: 'image', ...l }
+            : { kind: 'image', imageFile: 'images/a.png', madeBy: 'agent', ...l })),
+        }) + '\n';
+        writeFileSync(join(dir, 'manifest.json'), manifest);
+        writeFileSync(join(dir, 'ops.json'), JSON.stringify(ops));
+        const r = engine === 'ts'
+          ? spawnSync(process.execPath, [join(repo, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/cli.ts', 'apply', dir, join(dir, 'ops.json')], { cwd: repo, encoding: 'utf8' })
+          : spawnSync(RUST, ['apply', dir, join(dir, 'ops.json')], { encoding: 'utf8' });
+        const after = readFileSync(join(dir, 'manifest.json'), 'utf8');
+        const m = r.status === 0 ? JSON.parse(after) : null;
+        return {
+          status: r.status, text: `${r.stdout}${r.stderr}`,
+          rows: m?.layers.map((l) => (l.clipTo ? `${l.id}>${l.clipTo}` : l.id)),
+          // a refused batch leaves the manifest byte for byte as it was
+          kept: after === manifest,
+        };
+      });
+      const alike = (layers, ops, expect, note) => {
+        const [t, r] = bothClip(layers, ops);
+        check(t.status === 0 && r.status === 0 && JSON.stringify(t.rows) === JSON.stringify(r.rows) && JSON.stringify(t.rows) === JSON.stringify(expect),
+          `clip: ${note}`,
+          `ts exit ${t.status}: ${JSON.stringify(t.rows)} ${t.text.trim().slice(0, 120)}\n      rust exit ${r.status}: ${JSON.stringify(r.rows)} ${r.text.trim().slice(0, 120)}\n      expected ${JSON.stringify(expect)}`);
+      };
+      const base = { id: 'base' }, c1 = { id: 'c1', clipTo: 'base' }, c2 = { id: 'c2', clipTo: 'base' }, plain = { id: 'plain' };
+      const group = { id: 'g', isGroup: true };
+      alike([base, c1, c2, plain], [{ op: 'removeLayer', id: 'base' }], ['c1', 'c2', 'plain'], 'removeLayer of a base releases what was clipped to it');
+      alike([base, c1, c2, plain], [{ op: 'removeLayer', id: 'c1' }], ['base', 'c2>base', 'plain'], "removeLayer out of a stack's middle leaves the rest clipped");
+      alike([base, c1, c2, plain], [{ op: 'reorderLayer', id: 'c1', above: 'plain' }], ['base', 'c2>base', 'plain', 'c1'], 'reorderLayer off the base releases the clip');
+      alike([base, c1, c2, plain], [{ op: 'reorderLayer', id: 'base', above: 'plain' }], ['c1', 'c2', 'plain', 'base'], 'reorderLayer of the base out from under its stack releases it');
+      alike([base, c1, c2, plain], [{ op: 'reorderLayer', id: 'plain', above: 'base' }], ['base', 'plain>base', 'c1>base', 'c2>base'], 'reorderLayer into a stack joins it — right above the base');
+      alike([base, c1, c2, plain], [{ op: 'reorderLayer', id: 'plain', above: 'c1' }], ['base', 'c1>base', 'plain>base', 'c2>base'], 'reorderLayer into a stack joins it — between two of its layers');
+      alike([base, c1, c2, plain], [{ op: 'reorderLayer', id: 'c2', above: 'base' }], ['base', 'c2>base', 'c1>base', 'plain'], 'reorderLayer inside its own stack stays clipped');
+      alike([base, c1, { id: 'x', clipTo: 'c1' }, plain], [{ op: 'reorderLayer', id: 'plain', above: null }], ['plain', 'base', 'c1>base', 'x>c1'], 'a chain inside one stack survives a reorder elsewhere');
+      alike([base, c1, c2, plain, group, { id: 'fb', parentId: 'g' }, { id: 'fc', parentId: 'g', clipTo: 'fb' }],
+        [{ op: 'reorderLayer', id: 'plain', above: 'c1' }],
+        ['base', 'c1>base', 'plain>base', 'c2>base', 'g', 'fb', 'fc>fb'], "a folder's own stack is read among its layers, and left alone");
+      alike([base, group, { id: 'inner', parentId: 'g', clipTo: 'base' }], [{ op: 'removeLayer', id: 'base' }],
+        ['g', 'inner'], "a clip out of its folder holds nothing; with its base gone it is released, and the batch lands");
+      // a change settles what it broke, and nothing else
+      alike([base, plain, c1, { id: 'x' }], [{ op: 'reorderLayer', id: 'x', above: 'plain' }],
+        ['base', 'plain', 'x', 'c1>base'], 'a clip already off its base before the move is left as written');
+      alike([base, c1, { id: 'c2', clipTo: 'c1' }, plain], [{ op: 'reorderLayer', id: 'base', above: 'plain' }],
+        ['c1', 'c2>c1', 'plain', 'base'], 'what is clipped to a layer just released is held by it');
+
+      // the Rust apply runs the full validator on the project it reads and on what the batch
+      // leaves, as the TS engine does: what one refuses, both refuse — and the manifest stays as it was
+      const refusedAlike = (layers, ops, pattern, note) => {
+        const [t, r] = bothClip(layers, ops);
+        check(t.status !== 0 && r.status !== 0 && pattern.test(t.text) && pattern.test(r.text) && t.kept && r.kept,
+          `apply validates: ${note}`,
+          `ts exit ${t.status} kept=${t.kept}: ${t.text.trim().slice(0, 200)}\n      rust exit ${r.status} kept=${r.kept}: ${r.text.trim().slice(0, 200)}`);
+      };
+      refusedAlike([base, { id: 'g', isGroup: true, imageFile: 'images/a.png' }], [{ op: 'removeLayer', id: 'base' }],
+        /group layers must not carry imageFile/, 'a manifest that would not load is refused before any op runs');
+      refusedAlike([base, c1], [{ op: 'updateLayer', id: 'base', patch: { clipTo: 'base' } }],
+        /must not reference the layer itself/, 'a batch that would leave a clip pointing at its own layer');
+    }
   }
 
   // 4. render parity

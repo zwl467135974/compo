@@ -173,7 +173,9 @@
       "kind": "capability",
       "family": "layers-blend",
       "op": [
-        "updateLayer"
+        "updateLayer",
+        "reorderLayer",
+        "removeLayer"
       ],
       "tool": null,
       "ui": "图层 › 剪贴到下层；面板底部剪贴按钮",

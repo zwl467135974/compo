@@ -19,11 +19,11 @@ const MAX_CONV_RECORDS: usize = 2000;
 const MAX_CONV_POINTS: usize = 2000;
 const MAX_FACE_PARSE_RLE: usize = 200_000;
 const IMAGE_EXTS: [&str; 8] = [".png", ".jpg", ".jpeg", ".webp", ".svg", ".exr", ".hdr", ".dpx"];
-pub const BLEND_MODES: [&str; 26] = [
-    "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
-    "linear-dodge", "linear-burn", "soft-light", "hard-light", "vivid-light", "linear-light",
-    "pin-light", "hard-mix", "difference", "exclusion", "subtract", "divide", "hue",
-    "saturation", "color", "luminosity", "dissolve", "pass through",
+pub const BLEND_MODES: [&str; 28] = [
+    "normal", "multiply", "screen", "overlay", "darken", "lighten", "darker-color", "lighter-color",
+    "color-dodge", "color-burn", "linear-dodge", "linear-burn", "soft-light", "hard-light",
+    "vivid-light", "linear-light", "pin-light", "hard-mix", "difference", "exclusion", "subtract",
+    "divide", "hue", "saturation", "color", "luminosity", "dissolve", "pass through",
 ];
 
 fn finite(v: &Value) -> bool {
