@@ -66,8 +66,8 @@ export interface ShortcutActions {
   get selectionMode(): number;
   get activeTool(): string;
   penCancel(): void;
-  /** 0–9 keys: opacity 10%..100% (PS) */
-  setLayerOpacity(v: number): void;
+  /** 0–9 keys: an opacity in Photoshop's keys — tens, or the exact percent typed in two digits */
+  typeOpacityDigit(digit: number): void;
 }
 
 /** PS blend-mode shortcuts: Shift+Alt+letter. Matched on e.code so Windows
@@ -117,8 +117,8 @@ export function wireShortcuts(
 
     if (e.altKey && (e.key === '[' || e.key === ']')) return; // reserved
 
-    // PS global keys (audit ✗44): Tab hides all panels, 0–9 set the active
-    // layer's opacity (0=100%, 1=10%…9=90%)
+    // PS global keys (audit ✗44): Tab hides all panels; 0–9 set an opacity
+    // — which one is the tool's to say (actions.typeOpacityDigit)
     if (e.key === 'Tab' && !ctrl) {
       e.preventDefault();
       document.body.classList.toggle('hide-panels');
@@ -127,7 +127,7 @@ export function wireShortcuts(
     }
     if (/^[0-9]$/.test(e.key) && !ctrl && !e.altKey && !e.shiftKey) {
       e.preventDefault();
-      actions.setLayerOpacity(Number(e.key) === 0 ? 1 : Number(e.key) / 10);
+      actions.typeOpacityDigit(Number(e.key));
       return;
     }
 

@@ -575,7 +575,7 @@ function curveLut(input: Array<{ x: number; y: number }>): Uint8ClampedArray {
 
 /** The natural cubic spline through `input` as a function of the 0..255
  *  sample (the LUT body, shared with the 32-bit linear-domain path). */
-function curveAt(input: Array<{ x: number; y: number }>): (i: number) => number {
+export function curveAt(input: Array<{ x: number; y: number }>): (i: number) => number {
   const pts = [...input].sort((a, b) => a.x - b.x);
   const n = pts.length;
   if (n < 2) return (i: number) => i;

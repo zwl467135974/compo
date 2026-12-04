@@ -323,6 +323,9 @@ body.hide-panels #topbar { display: none; }
 .cr-section button { margin-left: auto; padding: 0 8px; line-height: 18px; }
 .dlg-sub { padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 6px; }
 .curves-canvas { width: 256px; height: 256px; align-self: center; border: 1px solid var(--line); cursor: crosshair; }
+/* the Curves editor's channel picker above the graph, and the selected point's input/output under it */
+.curves-channels { align-self: center; margin-bottom: 4px; }
+.curves-readout { min-height: 1.2em; margin: 0; text-align: center; }
 /* the contour picker's smaller sibling inside the effects dialog */
 .curves-canvas.fx-contour { width: 128px; height: 128px; align-self: flex-end; }
 .fx-contour + button { align-self: flex-end; }

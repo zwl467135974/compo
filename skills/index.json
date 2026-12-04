@@ -296,7 +296,7 @@
         "updateLayer"
       ],
       "tool": null,
-      "ui": "图层面板「＋调」→ 曲线 / 色阶；双击调整层改参数",
+      "ui": "图层面板「＋调」→ 曲线 / 色阶；双击调整层改参数，曲线对话框里切 RGB / 红 / 绿 / 蓝",
       "when": "Overall contrast, black/white points, per-channel casts. Curves is freer, levels is faster.",
       "verify": "compo probe <dir> --at 320,240",
       "file": "curves-levels.md"

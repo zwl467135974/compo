@@ -6,7 +6,7 @@
  */
 import type { Adjustment, BlendMode, Layer, LayerEffects, ShapeStrokeSpec } from '../../src/types.js';
 import { BLEND_MODES } from '../../src/types.js';
-import { applyAdjustment } from '../../src/adjustments.js';
+import { applyAdjustment, curveAt } from '../../src/adjustments.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
 import type { DocumentModel } from './document.js';
 import type { Backend } from './backend.js';
@@ -436,87 +436,200 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
   actions.querySelector('[data-act="cancel"]')!.addEventListener('click', () => finish(false));
 }
 
+/** The channel a Curves graph edits: the composite curve, or one colour's —
+ *  the colour curves run first, the composite one on top (docs/format.md). */
+type CurveChannel = 'rgb' | 'red' | 'green' | 'blue';
+const CURVE_CHANNELS: Array<[CurveChannel, string]> = [['rgb', 'RGB'], ['red', '红'], ['green', '绿'], ['blue', '蓝']];
+/** A channel's curve colour, as Compositor's CurvesControls: white, red, green, blue. */
+const CURVE_COLORS: Record<CurveChannel, string> = { rgb: '#ffffff', red: '#ff463b', green: '#33db4d', blue: '#4d8cff' };
+/** A colour channel's graph runs from its colour to its opposite. */
+const CURVE_TONES: Record<Exclude<CurveChannel, 'rgb'>, [number, number, number]> = { red: [1, 0, 0], green: [0, 1, 0], blue: [0, 0, 1] };
+type CurvePoint = { x: number; y: number };
+const straightCurve = (): CurvePoint[] => [{ x: 0, y: 0 }, { x: 255, y: 255 }];
+/** The untouched diagonal, from black to white. */
+const isStraightCurve = (pts: CurvePoint[]): boolean => pts.length === 2 && pts[0].x === 0 && pts[0].y === 0 && pts[1].x === 255 && pts[1].y === 255;
+/** A graph tone, dark enough that the curve and the grid stay clear. */
+const toneCss = (c: [number, number, number]): string => `rgb(${Math.round(c[0] * 0.32 * 255)}, ${Math.round(c[1] * 0.27 * 255)}, ${Math.round(c[2] * 0.36 * 255)})`;
+
 function buildCurves(parent: HTMLElement, adj: Extract<Adjustment, { type: 'curves' }>, doc: DocumentModel, input: HistPicture | null): void {
   // the gestures are undiscoverable otherwise (audit ✗73)
   const hint = document.createElement('p');
   hint.className = 'hint';
   hint.textContent = '点击空白处添加控制点 · 拖动移动 · 双击控制点删除';
   parent.append(hint);
+  let channel: CurveChannel = 'rgb';
+  let dragIdx = -1;
+  let selected: CurvePoint | null = null;
+  /** the graph's curve; a colour's is made straight the first time it is touched */
+  const points = (): CurvePoint[] => {
+    if (channel === 'rgb') return adj.points;
+    const own = adj.channels?.[channel];
+    if (own) return own;
+    adj.channels = { ...adj.channels, [channel]: straightCurve() };
+    return adj.channels[channel]!;
+  };
+  const shown = (): CurvePoint[] => (channel === 'rgb' ? adj.points : adj.channels?.[channel] ?? straightCurve());
+  const picker = document.createElement('div');
+  picker.className = 'selmode-buttons curves-channels';
+  const tabs: Partial<Record<CurveChannel, HTMLButtonElement>> = {};
+  for (const [id, label] of CURVE_CHANNELS) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'selmode';
+    tab.textContent = label;
+    tab.addEventListener('click', () => {
+      channel = id;
+      dragIdx = -1;
+      selected = null;
+      draw();
+    });
+    tabs[id] = tab;
+    picker.append(tab);
+  }
+  parent.append(picker);
   const cv = document.createElement('canvas');
   cv.width = 256;
   cv.height = 256;
   cv.className = 'curves-canvas';
   parent.append(cv);
   const ctx = cv.getContext('2d')!;
-  let dragIdx = -1;
-  const toPx = (p: { x: number; y: number }): [number, number] => [p.x, 255 - p.y];
-  const toPoint = (px: number, py: number): { x: number; y: number } => ({ x: Math.round(px), y: Math.round(255 - py) });
+  const readout = document.createElement('p');
+  readout.className = 'hint curves-readout';
+  parent.append(readout);
+  const reset = document.createElement('button');
+  reset.type = 'button';
+  parent.append(reset);
+  const toPx = (p: CurvePoint): [number, number] => [p.x, 255 - p.y];
+  const toPoint = (px: number, py: number): CurvePoint => ({ x: Math.round(px), y: Math.round(255 - py) });
+  const atPointer = (e: MouseEvent): CurvePoint => {
+    const rect = cv.getBoundingClientRect();
+    return toPoint(((e.clientX - rect.left) / rect.width) * 255, ((e.clientY - rect.top) / rect.height) * 255);
+  };
+  const near = (q: CurvePoint, p: CurvePoint): boolean => Math.abs(q.x - p.x) < 8 && Math.abs(q.y - p.y) < 12;
+  /** the curve as the engine reads it: the spline through the points, not chords between them */
+  const strokeCurve = (pts: CurvePoint[]): void => {
+    const at = curveAt(pts);
+    ctx.beginPath();
+    for (let x = 0; x <= 255; x++) {
+      if (x === 0) ctx.moveTo(x, 255 - at(x));
+      else ctx.lineTo(x, 255 - at(x));
+    }
+    ctx.stroke();
+  };
 
   const draw = (): void => {
+    for (const [id, tab] of Object.entries(tabs) as Array<[CurveChannel, HTMLButtonElement | undefined]>) tab?.classList.toggle('active', id === channel);
+    // on RGB, where the colour curves show too, it resets them all; on a colour, just that one
+    reset.textContent = channel === 'rgb' ? '全部重置' : '重置曲线';
     ctx.clearRect(0, 0, 256, 256);
-    ctx.fillStyle = '#1b1b1b';
-    ctx.fillRect(0, 0, 256, 256);
-    // the input's histogram under the grid
-    if (input) {
-      const h = heightsOf(input.hist.luma, 256);
-      ctx.fillStyle = '#6a6a6a';
-      for (let k = 0; k < h.length; k++) if (h[k] > 0) ctx.fillRect((k * 256) / h.length, 256 - h[k], 256 / h.length, h[k]);
+    if (channel === 'rgb') {
+      ctx.fillStyle = '#1b1b1b';
+      ctx.fillRect(0, 0, 256, 256);
+      // the input's histogram under the grid
+      if (input) {
+        const h = heightsOf(input.hist.luma, 256);
+        ctx.fillStyle = '#6a6a6a';
+        for (let k = 0; k < h.length; k++) if (h[k] > 0) ctx.fillRect((k * 256) / h.length, 256 - h[k], 256 / h.length, h[k]);
+      }
+    } else {
+      const color = CURVE_TONES[channel];
+      const g = ctx.createLinearGradient(0, 0, 256, 256);
+      g.addColorStop(0, toneCss(color));
+      g.addColorStop(1, toneCss([1 - color[0], 1 - color[1], 1 - color[2]]));
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
     }
     ctx.strokeStyle = '#3a3a3a';
+    ctx.lineWidth = 1;
     for (let g = 0; g <= 255; g += 32) {
       ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, 256); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(256, g); ctx.stroke();
     }
-    ctx.strokeStyle = '#1473e6';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    const pts = [...adj.points].sort((a, b) => a.x - b.x);
-    pts.forEach((p, i) => {
-      const [x, y] = toPx(p);
-      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    for (const p of pts) {
-      const [x, y] = toPx(p);
-      ctx.fillRect(x - 3, y - 3, 6, 6);
+    // on RGB each colour curve that has been touched shows behind, dashed, in
+    // its colour — one left straight would only lie on the diagonal
+    if (channel === 'rgb') {
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.5;
+      for (const id of ['red', 'green', 'blue'] as const) {
+        const pts = adj.channels?.[id];
+        if (!pts || isStraightCurve(pts)) continue;
+        ctx.strokeStyle = CURVE_COLORS[id];
+        strokeCurve(pts);
+      }
+      ctx.setLineDash([]);
     }
+    const pts = [...shown()].sort((a, b) => a.x - b.x);
+    ctx.strokeStyle = channel === 'rgb' ? '#1473e6' : CURVE_COLORS[channel];
+    ctx.lineWidth = 2;
+    strokeCurve(pts);
+    pts.forEach((p) => {
+      const [x, y] = toPx(p);
+      ctx.fillStyle = p === selected ? '#1473e6' : '#fff';
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+    });
+    readout.textContent = selected ? `输入 ${Math.round(selected.x)} · 输出 ${Math.round(selected.y)}` : '';
   };
   draw();
 
+  /** an end of the curve keeps its x: the first and the last input are the black and the white point */
+  const isEnd = (pts: CurvePoint[], q: CurvePoint): boolean => q.x === Math.min(...pts.map((p) => p.x)) || q.x === Math.max(...pts.map((p) => p.x));
+  /** a colour curve left straight is the identity — out of the adjustment again */
+  const dropIfStraight = (): void => {
+    const channels = adj.channels;
+    const own = channels?.[channel as Exclude<CurveChannel, 'rgb'>];
+    if (!channels || !own || !isStraightCurve(own)) return;
+    delete channels[channel as Exclude<CurveChannel, 'rgb'>];
+    if (!channels.red && !channels.green && !channels.blue) delete adj.channels;
+  };
+
   cv.addEventListener('pointerdown', (e) => {
-    const rect = cv.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / rect.width) * 255;
-    const py = ((e.clientY - rect.top) / rect.height) * 255;
-    const p = toPoint(px, py);
-    dragIdx = adj.points.findIndex((q) => Math.abs(q.x - p.x) < 8 && Math.abs(q.y - p.y) < 12);
-    if (dragIdx < 0 && adj.points.length < 32) {
-      adj.points.push(p);
-      dragIdx = adj.points.length - 1;
+    const p = atPointer(e);
+    const pts = points();
+    dragIdx = pts.findIndex((q) => near(q, p));
+    if (dragIdx < 0 && pts.length < 32) {
+      pts.push(p);
+      dragIdx = pts.length - 1;
     }
+    selected = pts[dragIdx] ?? null;
+    // a drag that leaves the graph still runs until the pointer is let go
+    cv.setPointerCapture(e.pointerId);
     doc.recompose();
     draw();
   });
   cv.addEventListener('pointermove', (e) => {
     if (dragIdx < 0 || e.buttons !== 1) return;
-    const rect = cv.getBoundingClientRect();
-    const p = toPoint(((e.clientX - rect.left) / rect.width) * 255, ((e.clientY - rect.top) / rect.height) * 255);
-    const pts = adj.points;
-    const isEnd = dragIdx === 0 || dragIdx === pts.length - 1;
-    pts[dragIdx] = { x: isEnd ? pts[dragIdx].x : Math.max(0, Math.min(255, p.x)), y: Math.max(0, Math.min(255, p.y)) };
+    const p = atPointer(e);
+    const pts = points();
+    const q = pts[dragIdx];
+    pts[dragIdx] = { x: isEnd(pts, q) ? q.x : Math.max(0, Math.min(255, p.x)), y: Math.max(0, Math.min(255, p.y)) };
+    selected = pts[dragIdx];
     doc.recompose();
     draw();
   });
   cv.addEventListener('pointerup', () => (dragIdx = -1));
   cv.addEventListener('dblclick', (e) => {
-    const rect = cv.getBoundingClientRect();
-    const p = toPoint(((e.clientX - rect.left) / rect.width) * 255, ((e.clientY - rect.top) / rect.height) * 255);
-    const idx = adj.points.findIndex((q) => Math.abs(q.x - p.x) < 8 && Math.abs(q.y - p.y) < 12);
-    if (idx > 0 && idx < adj.points.length - 1) {
-      adj.points.splice(idx, 1);
-      doc.recompose();
-      draw();
+    const p = atPointer(e);
+    const pts = points();
+    const idx = pts.findIndex((q) => near(q, p));
+    if (idx < 0 || isEnd(pts, pts[idx])) return;
+    pts.splice(idx, 1);
+    selected = null;
+    dropIfStraight();
+    doc.recompose();
+    draw();
+  });
+  reset.addEventListener('click', () => {
+    if (channel === 'rgb') {
+      adj.points = straightCurve();
+      delete adj.channels;
+    } else if (adj.channels) {
+      delete adj.channels[channel as Exclude<CurveChannel, 'rgb'>];
+      if (!adj.channels.red && !adj.channels.green && !adj.channels.blue) delete adj.channels;
     }
+    selected = null;
+    dragIdx = -1;
+    doc.recompose();
+    draw();
   });
 }
 

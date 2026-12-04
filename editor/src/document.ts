@@ -2337,9 +2337,10 @@ export class DocumentModel {
    * duplicated. Copies of a stack stay a stack (`relinkCopiedClipping`), a
    * copy right above its source takes over what was clipped to the source,
    * and over a stack the gap's side says whether the copies join it. The
-   * copies become the selection. Returns their ids.
+   * copies become the selection. Returns their ids. `offset` (Alt+arrow)
+   * moves each copy by that many document pixels in the same step.
    */
-  async duplicateLayers(ids: string[], gap?: { above: string | null; side: 'join' | 'above' | null }): Promise<string[]> {
+  async duplicateLayers(ids: string[], gap?: { above: string | null; side: 'join' | 'above' | null }, offset?: { dx: number; dy: number }): Promise<string[]> {
     const m = this.manifest;
     if (!m || !this.dir) return [];
     const sources = m.layers.filter((l) => ids.includes(l.id) && !l.isGroup && (l.kind !== 'image' || !!l.imageFile));
@@ -2369,7 +2370,7 @@ export class DocumentModel {
     const was = heldClips(m.layers);
     const stack = gap?.side === 'join' && gap.above != null ? stackUnder(m.layers, gap.above) : null;
     const activeCopy = copies.find((c) => c.source === this.activeLayerId)?.layer.id ?? copies[0].layer.id;
-    this.withUndo('复制图层', (mm) => {
+    this.withUndo(offset ? '复制并微移' : '复制图层', (mm) => {
       const indexOf = (id: string) => mm.layers.findIndex((l) => l.id === id);
       if (!gap) {
         // one copy right above its source; several stack together, in their order,
@@ -2378,6 +2379,13 @@ export class DocumentModel {
         else mm.layers.splice(Math.max(...copies.map((c) => indexOf(c.source))) + 1, 0, ...copies.map((c) => c.layer));
       } else {
         mm.layers.splice((gap.above == null ? -1 : indexOf(gap.above)) + 1, 0, ...copies.map((c) => c.layer));
+      }
+      if (offset) {
+        for (const { layer } of copies) {
+          layer.transform = layer.transform ?? { x: 0, y: 0, width: mm.canvas.width, height: mm.canvas.height };
+          layer.transform.x = (layer.transform.x ?? 0) + offset.dx;
+          layer.transform.y = (layer.transform.y ?? 0) + offset.dy;
+        }
       }
       relinkCopiedClipping(mm.layers, copiesOf);
       // a copy that lands right above its source steps in for it, as Photoshop's does:

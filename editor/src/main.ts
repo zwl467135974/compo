@@ -40,6 +40,8 @@ import type { ReconcileResult, Side } from './reconcile.js';
 import { ANIM_DELAY_MS, LIMITS } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
+import { typedPercent, type DigitBuffer } from './opacity-digits.js';
+import { BOX_RING } from './transform-geometry.js';
 import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
 import { CloneTools } from './clone.js';
@@ -285,8 +287,10 @@ function cutActivePixels(): void {
 }
 
 /** Arrow-key nudging (audit ✗48): selection tools nudge the OUTLINE,
- *  everything else nudges the active/selected layers. Shift = 10px. */
-function nudgeActive(dx: number, dy: number, big: boolean): void {
+ *  everything else nudges the active/selected layers. Shift = 10px. Alt
+ *  moves a copy instead — of the layers, by the same step, the originals
+ *  where they were, one undo step (Compositor's `duplicateAndNudgeLayer`). */
+function nudgeActive(dx: number, dy: number, big: boolean, alt = false): void {
   const step = big ? 10 : 1;
   const d = dx * step;
   const e = dy * step;
@@ -315,6 +319,10 @@ function nudgeActive(dx: number, dy: number, big: boolean): void {
     .map((id) => doc.layers.find((l) => l.id === id))
     .filter((l): l is NonNullable<typeof l> => !!l && l.kind === 'image' && !l.isGroup && !l.locked);
   if (!targets.length) return;
+  if (alt) {
+    void doc.duplicateLayers(targets.map((t) => t.id), undefined, { dx: d, dy: e }).then(renderChrome).catch(showError);
+    return;
+  }
   doc.withUndo('微移图层', (mm) => {
     for (const t of targets) {
       const layer = mm.layers.find((l) => l.id === t.id)!;
@@ -322,6 +330,19 @@ function nudgeActive(dx: number, dy: number, big: boolean): void {
       layer.transform.x = (layer.transform.x ?? 0) + d;
       layer.transform.y = (layer.transform.y ?? 0) + e;
     }
+  });
+  doc.recompose();
+  renderChrome();
+}
+
+/** The selected layers' opacity — the active layer's when none is selected
+ *  (`activeOnly`: the active layer's whatever is selected) — one undo entry. */
+function setLayersOpacity(value: number, activeOnly = false): void {
+  const ids = activeOnly || doc.selectedIds.size === 0 ? (doc.activeLayerId ? [doc.activeLayerId] : []) : doc.selectionIds();
+  const targets = ids.map((id) => doc.layers.find((l) => l.id === id)).filter((l): l is NonNullable<typeof l> => !!l);
+  if (!targets.length) return;
+  doc.withUndo('设置不透明度', (m) => {
+    for (const t of targets) m.layers.find((x) => x.id === t.id)!.opacity = value;
   });
   doc.recompose();
   renderChrome();
@@ -838,6 +859,29 @@ function syncTransformBar(): void {
   ($('tf-r') as HTMLInputElement).value = String(Math.round((t.rotation ?? 0) * 10) / 10);
 }
 
+/** The cursor a live transform set on the canvas, '' when it set none. */
+let transformCursor = '';
+
+/** The pointer over a live transform: a resize arrow on a corner, the rotate
+ *  pointer just outside one, the move pointer elsewhere — the one its press
+ *  started with, held through the drag (Tools.cursorAt). The tool's own
+ *  pointer comes back once the transform has ended. */
+function syncTransformCursor(x: number, y: number): void {
+  const canvas = $('viewport') as HTMLCanvasElement;
+  if (!tools.transforming) {
+    if (transformCursor) {
+      transformCursor = '';
+      canvas.style.cursor = TOOL_CURSORS[paint.tool] ?? 'default';
+    }
+    return;
+  }
+  const css = tools.cursorAt(x, y);
+  if (css !== transformCursor) {
+    transformCursor = css;
+    canvas.style.cursor = css;
+  }
+}
+
 function hexToRgb(hex: string): [number, number, number] {
   return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
 }
@@ -934,6 +978,7 @@ function wireCanvas(): void {
     if (tools.transforming) {
       // a live transform owns the canvas — PS disables other tools meanwhile
       tools.pointerDown(e.offsetX, e.offsetY, e.button, { ctrl: e.ctrlKey });
+      syncTransformCursor(e.offsetX, e.offsetY);
       renderChrome();
       return;
     }
@@ -1013,8 +1058,10 @@ function wireCanvas(): void {
     if (tools.transforming) {
       tools.pointerMove(e.offsetX, e.offsetY, { shift: e.shiftKey, alt: e.altKey });
       viewport.draw();
+      syncTransformCursor(e.offsetX, e.offsetY);
       return;
     }
+    syncTransformCursor(e.offsetX, e.offsetY); // a transform that just ended hands the pointer back
     if (paint.tool === 'type' && !textTool.active && textTool.boxDragging) {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
@@ -1194,7 +1241,8 @@ function drawOverlays(): void {
       if (corners && corners.length === 4) {
         ctx.strokeStyle = 'rgba(120,170,255,0.9)';
         ctx.beginPath();
-        corners.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y)));
+        // the corners come TL, TR, BL, BR: round the sides, not in that order
+        BOX_RING.forEach((k, i) => (i === 0 ? ctx.moveTo(corners[k].x, corners[k].y) : ctx.lineTo(corners[k].x, corners[k].y)));
         ctx.closePath();
         ctx.stroke();
         ctx.fillStyle = '#fff';
@@ -1546,8 +1594,10 @@ function drawOverlays(): void {
     }
 
     // transform-mode box + handles (float preview / multi union / distort
-    // corners / single-layer boundary all draw from Tools.drawOverlay)
+    // corners / single-layer boundary all draw from Tools.drawOverlay), and
+    // the size or angle beside the pointer while a drag runs
     tools?.drawOverlay(ctx);
+    tools?.drawHud(ctx);
 
     // 绘画对称轴线（T13）：v2 笔刷开启对称时画轴（延伸到画布边界）
     if (paintState.symmetryMode !== 'off' && W && H && doc.manifest) {
@@ -1699,8 +1749,8 @@ function wireActions(): ShortcutActions {
       }
       tools.setTool('transform');
     },
-    commitTransform: () => tools.commitTransform(),
-    cancelTransform: () => tools.cancelTransform(),
+    commitTransform: () => { tools.commitTransform(); syncTransformCursor(-1, -1); },
+    cancelTransform: () => { tools.cancelTransform(); syncTransformCursor(-1, -1); },
     fit: () => { viewport.fit(); renderChrome(); },
     zoom100: () => { viewport.setZoom(1); renderChrome(); },
     zoomStep: (factor) => { viewport.zoomAt(factor, viewport.widthHalf, viewport.heightHalf); renderChrome(); },
@@ -1946,16 +1996,24 @@ function wireActions(): ShortcutActions {
     },
     rotateViewReset: () => viewport.resetRotation(),
     penCancel: () => paint.penCancel(),
-    setLayerOpacity: (v) => {
-      // PS 0–9 keys: 10%..100% on the active layer, one undo entry
-      const l = doc.activeLayer();
-      if (!l) return;
-      doc.withUndo('设置不透明度', (m) => {
-        const layer = m.layers.find((x) => x.id === l.id)!;
-        layer.opacity = v;
-      });
-      doc.recompose();
-      renderChrome();
+    /** PS 0–9 keys: one digit is tens (0 = 100%), a second within a second
+     *  the exact percent. Which opacity they set is the tool's to say: a
+     *  paint tool's own; with Move, Transform and the selection tools the
+     *  selected layers'; with any other tool the active layer's, tens only. */
+    typeOpacityDigit: (digit: number) => {
+      const now = performance.now();
+      if (['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'blur', 'smudge'].includes(paint.tool)) {
+        const value = typedPercent(digitState, digit, now);
+        paintState.opacity = Math.max(0.01, Math.min(1, value / 100));
+        ($('opt-opacity') as HTMLInputElement).value = String(Math.round(paintState.opacity * 100));
+        $('opt-opacity-v').textContent = `${Math.round(paintState.opacity * 100)}%`;
+        return;
+      }
+      if (['move', 'transform', 'marquee', 'ellipse-marquee', 'lasso', 'poly-lasso', 'wand'].includes(paint.tool)) {
+        setLayersOpacity(typedPercent(layerDigitState, digit, now) / 100);
+        return;
+      }
+      setLayersOpacity(digit === 0 ? 1 : digit / 10, true);
     },
     closeActiveTab: () => { if (activeTabDir) void closeTab(activeTabDir); },
     newDoc: () => void openNewDocDialog(),
@@ -3936,8 +3994,10 @@ async function openExportDialog(): Promise<void> {
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
 }
 
-/** Digit→opacity input state (PS: type 5 then 5 again within a second = 55). */
-const digitState = { buffer: '', ts: 0 };
+/** Digit→opacity input state (PS: type 5 then 5 again within a second = 55):
+ *  one buffer for the paint tools' opacity, one for the layers'. */
+const digitState: DigitBuffer = { buffer: '', ts: 0 };
+const layerDigitState: DigitBuffer = { buffer: '', ts: 0 };
 
 /** PS screen modes on F: standard → panels hidden → panels hidden + full
  *  screen → back to standard. */
@@ -7092,10 +7152,10 @@ async function boot(): Promise<void> {
         case 'cut': return (e.preventDefault(), cutActivePixels(), true);
         case 'paste': return (e.preventDefault(), void pasteClipboard(), true);
         case 'closeTab': return (e.preventDefault(), wireActionsCache!.closeActiveTab(), true);
-        case 'nudgeLeft': case 'nudgeLeft10': return (e.preventDefault(), nudgeActive(-1, 0, e.shiftKey), true);
-        case 'nudgeRight': case 'nudgeRight10': return (e.preventDefault(), nudgeActive(1, 0, e.shiftKey), true);
-        case 'nudgeUp': case 'nudgeUp10': return (e.preventDefault(), nudgeActive(0, -1, e.shiftKey), true);
-        case 'nudgeDown': case 'nudgeDown10': return (e.preventDefault(), nudgeActive(0, 1, e.shiftKey), true);
+        case 'nudgeLeft': case 'nudgeLeft10': return (e.preventDefault(), nudgeActive(-1, 0, e.shiftKey, e.altKey), true);
+        case 'nudgeRight': case 'nudgeRight10': return (e.preventDefault(), nudgeActive(1, 0, e.shiftKey, e.altKey), true);
+        case 'nudgeUp': case 'nudgeUp10': return (e.preventDefault(), nudgeActive(0, -1, e.shiftKey, e.altKey), true);
+        case 'nudgeDown': case 'nudgeDown10': return (e.preventDefault(), nudgeActive(0, 1, e.shiftKey, e.altKey), true);
         case 'colorsDefault': return (actionsRef!.defaultColors(), true);
         case 'colorsSwap': return (actionsRef!.swapColors(), true);
         case 'brushSmaller': return (actionsRef!.brushSizeStep(1 / 1.25), true);
@@ -7139,27 +7199,6 @@ async function boot(): Promise<void> {
   });
   window.addEventListener('keydown', (e) => {
     if (isTypingTargetEvent(e)) return;
-    // PS: digits set the paint tools' opacity (5 = 50%, two digits = exact)
-    if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey
-      && ['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'blur', 'smudge'].includes(paint.tool)) {
-      e.preventDefault();
-      const now = performance.now();
-      if (now - digitState.ts > 1000) digitState.buffer = '';
-      digitState.ts = now;
-      // PS: the first digit stands for tens (5 = 50%), a second digit
-      // within a second refines it (5 then 5 = 55%), 0 = 100%
-      let value: number;
-      if (digitState.buffer === '') value = e.key === '0' ? 100 : Number(e.key) * 10;
-      else {
-        value = Number(digitState.buffer + e.key);
-        if (value > 100) value = e.key === '0' ? 100 : Number(e.key) * 10; // restart
-      }
-      digitState.buffer = value > 9 ? digitState.buffer + e.key : e.key;
-      paintState.opacity = Math.max(0.01, Math.min(1, value / 100));
-      ($('opt-opacity') as HTMLInputElement).value = String(Math.round(paintState.opacity * 100));
-      $('opt-opacity-v').textContent = `${Math.round(paintState.opacity * 100)}%`;
-      return;
-    }
     if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) {
       // PS: Tab hides all chrome, Shift+Tab only the right panels
       e.preventDefault();

@@ -2,13 +2,17 @@
  * Pointer tools. Move (V): drag picks the topmost layer under the cursor and
  * offsets its transform, one undo entry per drag. Transform (Ctrl+T): screen-
  * space handles around the active layer — corner drag scales (layer-local
- * frame), drag inside moves, drag outside rotates; Enter commits, Esc
+ * frame), drag inside moves, a drag that starts just outside a corner
+ * rotates (transform-geometry.ts reads the press); the pointer says which,
+ * and a HUD beside it gives the size or the angle; Enter commits, Esc
  * restores the pre-transform snapshot.
  */
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import { makeScrubbable } from './dialogs.js';
 import { applyLayerWarp, warpPixels, affineFrom3 } from './distort.js';
+import { BOX_RING, draggedRotation, hudAngle, hudSize, resizeCursor, rotateFacing, transformHit, type Pt } from './transform-geometry.js';
+import { rotateCursor } from './rotate-cursor.js';
 import type { Viewport } from './viewport.js';
 
 type Mode = 'idle' | 'move-drag' | 'transform';
@@ -87,8 +91,6 @@ interface DistortState {
   before: string;
 }
 
-const HANDLE_HIT = 7; // screen px around a corner handle
-
 export class Tools {
   mode: 'move' | 'transform' = 'move';
 
@@ -97,6 +99,11 @@ export class Tools {
   autoSelect = false;
   private inTransform = false;
   private drag: DragState | null = null;
+  /** the pointer a press on the transform box fixed: held through its drag */
+  private dragCursor: string | null = null;
+  /** the HUD beside the pointer while a corner scales or the box turns:
+   *  what it says, and where (screen px) */
+  hud: { text: string; x: number; y: number } | null = null;
 
   /** a move/transform drag is in flight — autosave waits (audit ✗52) */
   /** PS: painting-on-mask mode makes Move (and arrow nudge) move the MASK,
@@ -205,6 +212,8 @@ export class Tools {
 
   commitTransform(): void {
     if (!this.inTransform) return;
+    this.hud = null;
+    this.dragCursor = null;
     if (this.distort) {
       void this.commitDistort();
       return;
@@ -252,6 +261,8 @@ export class Tools {
       }
     }
     this.multiDrag = null;
+    this.hud = null;
+    this.dragCursor = null;
     if (!this.inTransform) return;
     this.inTransform = false;
     this.mode = 'move';
@@ -365,6 +376,67 @@ export class Tools {
     return { w, h, cx: (t.x ?? 0) + w / 2, cy: (t.y ?? 0) + h / 2 };
   }
 
+  /** The transform box's corners in screen space, TL, TR, BL, BR: the active
+   *  layer's, turned as it is, or the upright union round a multi-selection. */
+  private boxCorners(): Pt[] | null {
+    if (this.multi) {
+      const box = this.multi.box;
+      const at = (x: number, y: number): Pt => this.viewport.toScreen(x, y);
+      return [at(box.x0, box.y0), at(box.x1, box.y0), at(box.x0, box.y1), at(box.x1, box.y1)];
+    }
+    const g = this.layerGeometry();
+    if (!g) return null;
+    const a = ((this.doc.activeLayer()!.transform!.rotation ?? 0) * Math.PI) / 180;
+    const cos = Math.cos(a), sin = Math.sin(a);
+    return [-1, 1].flatMap((sy) => [-1, 1].map((sx) =>
+      this.viewport.toScreen(g.cx + (sx * g.w * cos - sy * g.h * sin) / 2, g.cy + (sx * g.w * sin + sy * g.h * cos) / 2)));
+  }
+
+  /** The pointer over the transform box: the one its press fixed while a
+   *  drag runs, else what a press there would start — a resize arrow on a
+   *  corner, the rotate pointer just outside one, the move pointer elsewhere. */
+  cursorAt(screenX: number, screenY: number): string {
+    if (this.distort) return 'move';
+    if (this.dragCursor !== null) return this.dragCursor;
+    const corners = this.boxCorners();
+    if (!corners) return 'move';
+    const at = { x: screenX, y: screenY };
+    const hit = transformHit(corners, at);
+    if (hit?.kind === 'resize') return resizeCursor(corners, hit.index);
+    if (hit?.kind === 'rotate') return rotateCursor(rotateFacing(corners, at));
+    return 'move';
+  }
+
+  /** The HUD beside the pointer: the size while a corner scales, the angle
+   *  while the box turns. Screen space, inside the canvas whatever its edge. */
+  drawHud(ctx: CanvasRenderingContext2D): void {
+    const h = this.hud;
+    if (!h) return;
+    ctx.save();
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    const w = Math.ceil(ctx.measureText(h.text).width) + 14;
+    const height = 22;
+    let x = h.x + 14;
+    let y = h.y + 18;
+    const right = ctx.canvas.clientWidth - 6;
+    const bottom = ctx.canvas.clientHeight - 6;
+    if (x + w > right) x = h.x - 14 - w;
+    if (y + height > bottom) y = h.y - 18 - height;
+    x = Math.max(6, x);
+    y = Math.max(6, y);
+    ctx.fillStyle = 'rgba(20,20,22,.88)';
+    ctx.strokeStyle = 'rgba(255,255,255,.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.rect(Math.round(x) + 0.5, Math.round(y) + 0.5, w, height);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(h.text, Math.round(x) + 7, Math.round(y) + height / 2);
+    ctx.restore();
+  }
+
   /** Expand the selection into transformable targets: groups contribute
    *  their whole subtree, each layer keeps its pre-op rect. */
   private selectionTargets(): TransformTarget[] {
@@ -448,7 +520,7 @@ export class Tools {
       const ny = ucy + (cx - ucx) * Math.sin(rad) + (cy - ucy) * Math.cos(rad);
       tr.x = Math.round(nx - t.w / 2);
       tr.y = Math.round(ny - t.h / 2);
-      tr.rotation = Math.round((t.rot + deg) * 10) / 10;
+      tr.rotation = draggedRotation(t.rot, deg, false);
     }
   }
 
@@ -545,42 +617,29 @@ export class Tools {
 
     if (this.mode === 'transform') {
       if (this.multi) {
-        // multi-layer free transform: handles on the union box
+        // multi-layer free transform: the gestures on the union box, read
+        // as a single layer's are
         const box = this.multi.box;
-        const screenCorners = [
-          this.viewport.toScreen(box.x0, box.y0),
-          this.viewport.toScreen(box.x1, box.y0),
-          this.viewport.toScreen(box.x0, box.y1),
-          this.viewport.toScreen(box.x1, box.y1),
-        ];
-        let handle: number | null = null;
-        screenCorners.forEach((c, i) => {
-          if (Math.abs(c.x - screenX) <= HANDLE_HIT && Math.abs(c.y - screenY) <= HANDLE_HIT) handle = i;
-        });
-        const inside = docP.x >= box.x0 && docP.x <= box.x1 && docP.y >= box.y0 && docP.y <= box.y1;
+        const hit = transformHit(this.boxCorners()!, { x: screenX, y: screenY });
+        const handle = hit?.kind === 'resize' ? hit.index : null;
         const ucx = (box.x0 + box.x1) / 2;
         const ucy = (box.y0 + box.y1) / 2;
         this.multiDrag = { targets: this.multi.targets, startX: docP.x, startY: docP.y, before: this.multi.before, dx: 0, dy: 0 };
-        this.multiDragKind = handle !== null ? 'scale' : inside ? 'move' : 'rotate';
+        this.multiDragKind = handle !== null ? 'scale' : hit?.kind === 'rotate' ? 'rotate' : 'move';
         this.multiStart = { x: docP.x, y: docP.y, angle: Math.atan2(docP.y - ucy, docP.x - ucx) };
+        this.dragCursor = this.cursorAt(screenX, screenY);
         return;
       }
       const g = this.layerGeometry();
       if (!g) return;
       const corners = this.doc.activeLayer()!.transform!;
       const before = this.drag?.before ?? this.doc.snapshot();
-      // corner handles in screen space
       const a = ((corners.rotation ?? 0) * Math.PI) / 180;
       const cos = Math.cos(a), sin = Math.sin(a);
-      const screenCorners = [-1, 1].flatMap((sy) => [-1, 1].map((sx) => {
-        const lx = (sx * g.w * cos - sy * g.h * sin) / 2;
-        const ly = (sx * g.w * sin + sy * g.h * cos) / 2;
-        return this.viewport.toScreen(g.cx + lx, g.cy + ly);
-      }));
-      let handle: number | null = null;
-      screenCorners.forEach((c, i) => {
-        if (Math.abs(c.x - screenX) <= HANDLE_HIT && Math.abs(c.y - screenY) <= HANDLE_HIT) handle = i;
-      });
+      // the gesture the press starts: a corner's handle, the rotate zone
+      // just outside one, or a move
+      const hit = transformHit(this.boxCorners()!, { x: screenX, y: screenY });
+      const handle = hit?.kind === 'resize' ? hit.index : null;
       // Ctrl-drag a corner: free distortion (PS 变换→扭曲). The base layer
       // hides while the warped preview is live; pixels bake on commit.
       const active = this.doc.activeLayer()!;
@@ -621,11 +680,12 @@ export class Tools {
           return { anchorDocX: g.cx + lx, anchorDocY: g.cy + ly, handleSx: hsx, handleSy: hsy };
         })() : {}),
       };
-      // PS hit semantics: corner handle = scale, inside the box = move,
-      // outside the box = rotate. Pixel-alpha must NOT gate the move (a
-      // sparse layer like text still drags from its empty areas).
-      const insideBox = Math.abs(docP.x - g.cx) <= g.w / 2 && Math.abs(docP.y - g.cy) <= g.h / 2;
-      if (!insideBox && handle === null) this.drag.mode = 'idle'; // rotate uses live move events
+      // a press that misses the handles moves the layer — inside the box and
+      // on the canvas past the rotate zones alike; between, just outside a
+      // corner, it turns. Pixel-alpha must NOT gate the move (a sparse layer
+      // like text still drags from its empty areas).
+      this.dragCursor = this.cursorAt(screenX, screenY);
+      if (hit?.kind === 'rotate') this.drag.mode = 'idle'; // rotate uses live move events
     }
   }
 
@@ -685,8 +745,11 @@ export class Tools {
         return;
       }
       const angle = Math.atan2(docP.y - ucy, docP.x - ucx);
-      const deg = ((angle - this.multiStart.angle) * 180) / Math.PI;
+      // the box's turn, on whole degrees — Shift in steps of 15°; every layer
+      // takes the same turn about the same point
+      const deg = draggedRotation(0, (angle - this.multiStart.angle) * (180 / Math.PI), mods?.shift === true);
       for (const t of d.targets) this.applyTarget(t, 'rotate', ucx, ucy, deg);
+      this.hud = { text: hudAngle(deg), x: screenX, y: screenY };
       this.doc.recompose();
       return;
     }
@@ -749,6 +812,7 @@ export class Tools {
       const cy = ay + clx * sin + cly * cos;
       layer.transform.x = Math.round(cx - w / 2);
       layer.transform.y = Math.round(cy - h / 2);
+      this.hud = { text: hudSize(w, h), x: screenX, y: screenY };
       this.doc.recompose();
       return;
     }
@@ -770,12 +834,15 @@ export class Tools {
       // rotate: angle between start and current pointer around the center
       const angle = Math.atan2(docP.y - d.centerDocY, docP.x - d.centerDocX);
       const delta = (angle - d.startAngle) * (180 / Math.PI);
-      layer.transform.rotation = Math.round((d.originRotation + delta) * 10) / 10;
+      layer.transform.rotation = draggedRotation(d.originRotation, delta, mods?.shift === true);
+      this.hud = { text: hudAngle(layer.transform.rotation), x: screenX, y: screenY };
       this.doc.recompose();
     }
   }
 
   pointerUp(): void {
+    this.hud = null;
+    this.dragCursor = null;
     if (this.pbDrag) {
       const before = this.pbBefore;
       this.pbDrag = null;
@@ -814,7 +881,10 @@ export class Tools {
     if (moved && d.mode === 'move-drag') {
       const mk = this.doc.activeLayer()?.mask;
       this.doc.pushManifestHistory(d.before, this.moveMaskOnly && mk?.maskLinked === false ? '移动蒙版' : '移动图层');
-    } else if (moved && d.mode === 'transform') {
+    // a turn (mode 'idle' — it reads the live move events) is a transform
+    // step as much as a scale or a move is: before this it left no undo
+    // entry, so a rotation that was committed could not be taken back
+    } else if (moved && (d.mode === 'transform' || d.mode === 'idle')) {
       this.doc.pushManifestHistory(d.before, '变换图层');
       // text layers re-render glyphs at the new box resolution (crisp
       // scaling) — the bake happens after the history push so undo walks
@@ -926,7 +996,8 @@ export class Tools {
     ctx.strokeStyle = '#1473e6';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    corners.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y)));
+    // the corners come TL, TR, BL, BR: round the sides, not in that order
+    BOX_RING.forEach((k, i) => (i === 0 ? ctx.moveTo(corners[k].x, corners[k].y) : ctx.lineTo(corners[k].x, corners[k].y)));
     ctx.closePath();
     ctx.stroke();
     ctx.fillStyle = '#fff';
@@ -943,6 +1014,8 @@ export class Tools {
    *  With no step in flight there is nothing of the transform to undo —
    *  the global stack must not be touched (it holds unrelated history). */
   undoTransformStep(): void {
+    this.hud = null;
+    this.dragCursor = null;
     if (this.distort) {
       const before = this.distort.before;
       this.distort = null;
