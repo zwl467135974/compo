@@ -5,7 +5,8 @@
  * stack joins it, and a clip the move cut off from its base is released.
  * The pure rule first, then through `applyOps`; engine-rs/src/apply.rs
  * carries the mirror and scripts/rust-ops-parity.mjs (3i) holds the two
- * engines to one answer.
+ * engines to one answer. The Layers panel's drop, delete, Option-click and
+ * copy run the same file; its reading of a gap is here too.
  * Run: npx tsx test/clip-stack.test.ts
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,7 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCanvas } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
-import { adoptClipping, heldClips, settleClipping } from '../src/clip-stack.js';
+import { adoptClipping, dropLayers, heldClips, relinkCopiedClipping, removeLayers, settleClipping, stackUnder, toggleClip } from '../src/clip-stack.js';
 import { loadProject } from '../src/loader.js';
 import type { Layer } from '../src/types.js';
 
@@ -213,6 +214,143 @@ await test('removeLayer: a clip pointing out of its folder is released once its 
   }) + '\n');
   await applyOps(dir, [{ op: 'removeLayer', id: 'base' }]);
   assert(read(dir).join(',') === 'g,inner', read(dir).join(','));
+});
+
+const group = (id: string): Layer => ({ id, kind: 'image', isGroup: true });
+
+await test('stackUnder: a gap over the top of a stack has two sides, one inside it has one', () => {
+  const l = stack([['plain'], ['base'], ['c1', 'base'], ['c2', 'base'], ['top']]);
+  const gap = (anchor: string) => JSON.stringify(stackUnder(l, anchor));
+  assert(gap('c2') === '{"base":"base","inside":false}', 'over the top: ' + gap('c2'));
+  assert(gap('c1') === '{"base":"base","inside":true}', 'between two of its layers: ' + gap('c1'));
+  assert(gap('base') === '{"base":"base","inside":true}', 'right above the base: ' + gap('base'));
+  assert(gap('plain') === 'null' && gap('top') === 'null' && stackUnder(l, 'nowhere') === null, 'off the stack');
+  // a chain: the gap over its top is the base's, and so is the one inside it
+  const chain = stack([['base'], ['c1', 'base'], ['c2', 'c1'], ['plain']]);
+  assert(JSON.stringify(stackUnder(chain, 'c2')) === '{"base":"base","inside":false}', 'over a chain');
+  assert(JSON.stringify(stackUnder(chain, 'c1')) === '{"base":"base","inside":true}', 'inside a chain');
+  // a folder is never a base, and a clip out of another folder holds nothing
+  assert(stackUnder([group('g'), ...stack([['base'], ['c1', 'base']])], 'g') === null, 'a folder row');
+  const foreign = [...stack([['base']]), { id: 'inner', kind: 'image' as const, parentId: 'g', clipTo: 'base' }];
+  assert(stackUnder(foreign, 'base') === null, 'a clip out of its folder is no stack');
+});
+
+await test('dropLayers: a layer dropped over the top of a stack joins it or stays above it, as the side says', () => {
+  const make = () => stack([['plain'], ['base'], ['c1', 'base'], ['drag']]);
+  const join = make();
+  dropLayers(join, ['drag'], 'c1', 'join');
+  assert(clips(join).join(',') === 'plain,base,c1>base,drag>base', clips(join).join(','));
+  const above = make();
+  dropLayers(above, ['drag'], 'c1', 'above');
+  assert(clips(above).join(',') === 'plain,base,c1>base,drag', clips(above).join(','));
+  // dragged out of a stack into an ordinary gap: the move cut its clip
+  const cut = stack([['base'], ['drag', 'base'], ['c1', 'base'], ['top']]);
+  dropLayers(cut, ['drag'], 'top', null);
+  assert(clips(cut).join(',') === 'base,c1>base,top,drag', clips(cut).join(','));
+  // a member dragged to the unclipped side of the gap over its own stack is unclipped there
+  const own = stack([['base'], ['drag', 'base'], ['c1', 'base']]);
+  dropLayers(own, ['drag'], 'c1', 'above');
+  assert(clips(own).join(',') === 'base,c1>base,drag', clips(own).join(','));
+});
+
+await test('dropLayers: the base itself over its own stack stays the base, and a folder never joins', () => {
+  const l = stack([['base'], ['c1', 'base'], ['x']]);
+  dropLayers(l, ['base'], 'c1', 'join');
+  assert(clips(l).join(',') === 'c1,base,x', clips(l).join(','));
+  const g = [...stack([['base'], ['c1', 'base']]), group('g')];
+  dropLayers(g, ['g'], 'c1', 'join');
+  assert(clips(g).join(',') === 'base,c1>base,g', clips(g).join(','));
+  // a layer of another folder dropped over the stack keeps to its own folder's rule
+  const f = [...stack([['base'], ['c1', 'base']]), { id: 'inner', kind: 'image' as const, parentId: 'g' }];
+  dropLayers(f, ['inner'], 'c1', 'join');
+  assert(clips(f).join(',') === 'base,c1>base,inner', clips(f).join(','));
+});
+
+await test('dropLayers: layers dragged together keep their order, and land together or at the bottom', () => {
+  const l = stack([['base'], ['a'], ['b'], ['c'], ['top']]);
+  dropLayers(l, ['c', 'a'], 'top', null);
+  assert(clips(l).join(',') === 'base,b,top,a,c', clips(l).join(','));
+  dropLayers(l, ['c', 'a'], null, null);
+  assert(clips(l).join(',') === 'a,c,base,b,top', clips(l).join(','));
+  dropLayers(l, ['nowhere'], 'base', null);
+  assert(clips(l).join(',') === 'a,c,base,b,top', 'an unknown layer changes nothing');
+});
+
+await test('removeLayers: one call takes several, and releases what they held up', () => {
+  const l = stack([['base'], ['c1', 'base'], ['c2', 'base'], ['plain']]);
+  removeLayers(l, ['plain', 'base']);
+  assert(clips(l).join(',') === 'c1,c2', clips(l).join(','));
+  const kept = stack([['base'], ['c1', 'base'], ['plain']]);
+  removeLayers(kept, ['plain']);
+  assert(clips(kept).join(',') === 'base,c1>base', 'what still holds is left alone');
+});
+
+await test('removeLayers: an id that names no layer throws, and nothing is taken', () => {
+  const l = stack([['base'], ['c1', 'base']]);
+  let message = '';
+  try {
+    removeLayers(l, ['c1', 'nowhere']);
+  } catch (e) {
+    message = e instanceof Error ? e.message : String(e);
+  }
+  assert(message === 'op failed: no layer with id "nowhere"', message);
+  assert(clips(l).join(',') === 'base,c1>base', 'nothing was taken before it threw');
+});
+
+await test('removeLayer: of a layer that is not there fails the batch loudly, and the project is as it was', async () => {
+  const dir = join(TMP, 'no-such-layer');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'a.png'), readFileSync(join(TMP, 'a.png')));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 28, canvas: { width: 16, height: 16 },
+    layers: [
+      { id: 'base', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent' },
+      { id: 'c1', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent', clipTo: 'base' },
+    ],
+  }) + '\n');
+  for (const dryRun of [true, false]) {
+    let message = '';
+    try {
+      await applyOps(dir, [{ op: 'removeLayer', id: 'no-such-layer' }], { dryRun });
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    assert(message.includes('no layer with id "no-such-layer"'), `dryRun ${dryRun}: ${message}`);
+    assert(read(dir).join(',') === 'base,c1>base', `dryRun ${dryRun}: the project is as it was`);
+  }
+});
+
+await test('toggleClip: clips to the layer directly below, sharing its base when that one is clipped', () => {
+  const l = stack([['base'], ['c1', 'base'], ['c2'], ['top']]);
+  assert(toggleClip(l, 'c2') === 'base', 'over a clipped layer: its base');
+  assert(toggleClip(l, 'top') === 'base', 'over the layer just clipped: the same base');
+  assert(clips(l).join(',') === 'base,c1>base,c2>base,top>base', clips(l).join(','));
+  assert(toggleClip(l, 'top') === null && clips(l)[3] === 'top', 'a clipped layer is released');
+  const pair = stack([['base'], ['x']]);
+  assert(toggleClip(pair, 'x') === 'base' && pair[1].clipTo === 'base', 'over a pixel layer: that layer');
+  assert(toggleClip(pair, 'base') === null && pair[0].clipTo === undefined, 'nothing under it');
+});
+
+await test('toggleClip: an adjustment or a folder under it is no base, a solid is', () => {
+  const l: Layer[] = [{ id: 'adj', kind: 'adjustment', adjustment: { type: 'brightness' } as never }, { id: 'x', kind: 'image' }];
+  assert(toggleClip(l, 'x') === null && l[1].clipTo === undefined, 'over an adjustment');
+  const s: Layer[] = [{ id: 's', kind: 'solid', solid: { color: [1, 0, 0] } }, { id: 'y', kind: 'image' }];
+  assert(toggleClip(s, 'y') === 's', 'over a solid');
+  // a root layer over a folder's rows: the folder is the sibling below, and not a base
+  const f: Layer[] = [group('g'), { id: 'in', kind: 'image', parentId: 'g' }, { id: 'out', kind: 'image' }];
+  assert(toggleClip(f, 'out') === null && f[2].clipTo === undefined, 'over a folder');
+  assert(toggleClip(f, 'in') === null, 'the first layer in a folder has nothing under it');
+  const f2: Layer[] = [group('g'), { id: 'fb', kind: 'image', parentId: 'g' }, { id: 'fx', kind: 'image', parentId: 'g' }];
+  assert(toggleClip(f2, 'fx') === 'fb', 'inside a folder the sibling below is the base');
+});
+
+await test('relinkCopiedClipping: copies of a stack stay a stack', () => {
+  const l = stack([['base'], ['c1', 'base'], ['c2', 'c1'], ['base2'], ['c1b', 'base'], ['c2b', 'c1'], ['k', 'base']]);
+  relinkCopiedClipping(l, new Map([['base', 'base2'], ['c1', 'c1b'], ['c2', 'c2b']]));
+  assert(clips(l).join(',') === 'base,c1>base,c2>c1,base2,c1b>base2,c2b>c1b,k>base', clips(l).join(','));
+  const one = stack([['base'], ['c1', 'base'], ['copy', 'base']]);
+  relinkCopiedClipping(one, new Map([['c1', 'copy']]));
+  assert(clips(one).join(',') === 'base,c1>base,copy>base', 'one copy keeps the clip it was given');
 });
 
 rmSync(TMP, { recursive: true, force: true });

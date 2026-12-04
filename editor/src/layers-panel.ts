@@ -2,11 +2,24 @@
  * Layers panel — PS layout: topmost layer first (manifest stores bottom-to-top
  * and the panel renders reversed). Selection, visibility, rename, drag
  * reorder, opacity/blend for the active layer.
+ *
+ * A drag shows the line the rows land on: a gap between two rows, and over the
+ * top of a clipping stack one of its two sides — nearer the row above, above
+ * the stack unclipped; nearer the stack, clipped into it. The rule itself is
+ * src/clip-stack.ts, shared with the op channel.
  */
 import { BLEND_MODES } from '../../src/types.js';
+import { dropLayers, stackUnder } from '../../src/clip-stack.js';
 import { planMergeDown } from '../../src/merge-down.js';
 import { showContextMenu, type MenuItem } from './context-menu.js';
 import type { DocumentModel } from './document.js';
+
+/** Where a drop puts rows: directly above `above` (null: at the bottom of the
+ *  list), and — over a clipping stack — which side of the gap it came down on. */
+export interface DropGap {
+  above: string | null;
+  side: 'join' | 'above' | null;
+}
 
 /** PS blend-mode families (audit ✗34): every engine mode gets its Chinese
  *  label, grouped exactly like Photoshop's dropdown. */
@@ -77,11 +90,18 @@ export class LayersPanel {
   /** thumbnail decodes were queued during the last rebuild */
   private thumbsPending = false;
   private thumbRefreshTimer: number | null = null;
+  /** the line a drag shows, where the dragged rows would land */
+  private readonly dropLine: HTMLElement;
+  /** the rows a drag of this list carries, from `dragstart` to the drop */
+  private dragging: string[] | null = null;
+  /** an eye swipe under way: the state every eye passed gets, the snapshot
+   *  its one undo step returns to, and the last row it reached */
+  private swipe: { visible: boolean; before: string; last: number } | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
-    private readonly onDuplicate: (id: string) => void,
-    private readonly onDelete: (id: string) => void,
+    private readonly onDuplicate: (ids: string[], gap?: DropGap) => void,
+    private readonly onDelete: (ids: string[]) => void,
     private readonly actions: PanelActions,
   ) {
     this.list = document.getElementById('layer-list')!;
@@ -90,6 +110,9 @@ export class LayersPanel {
     this.fillRange = document.getElementById('fill-range') as HTMLInputElement;
     this.fillValue = document.getElementById('fill-value')!;
     this.blendSelect = document.getElementById('blend-select') as HTMLSelectElement;
+    this.dropLine = document.createElement('div');
+    this.dropLine.id = 'layer-drop-line';
+    this.dropLine.hidden = true;
 
     for (const group of BLEND_GROUPS) {
       const og = document.createElement('optgroup');
@@ -132,11 +155,15 @@ export class LayersPanel {
       this.doc.pushManifestHistory(before, '切换混合模式');
     });
 
+    // the selection, or the active layer alone, is what these work on — as
+    // Photoshop's Duplicate and Delete do with layers selected
     document.getElementById('btn-duplicate')!.addEventListener('click', () => {
-      if (this.doc.activeLayerId) onDuplicate(this.doc.activeLayerId);
+      const ids = this.workedIds();
+      if (ids.length) onDuplicate(ids);
     });
     document.getElementById('btn-delete')!.addEventListener('click', () => {
-      if (this.doc.activeLayerId) onDelete(this.doc.activeLayerId);
+      const ids = this.workedIds();
+      if (ids.length) onDelete(ids);
     });
 
     // v2 structure actions
@@ -153,6 +180,153 @@ export class LayersPanel {
     document.getElementById('btn-fx')!.addEventListener('click', () => this.actions.openEffects());
     const maskBtn = document.getElementById('btn-mask-paint')!;
     maskBtn.addEventListener('click', () => this.actions.toggleMaskTarget());
+
+    // a drag of this list's rows: the list follows it and shows the line it lands on
+    this.list.addEventListener('dragover', (e) => this.followDrag(e));
+    this.list.addEventListener('drop', (e) => this.dropAt(e));
+    this.list.addEventListener('dragleave', (e) => {
+      if (!this.list.contains(e.relatedTarget as Node | null)) this.hideDropLine();
+    });
+    window.addEventListener('dragend', () => {
+      this.hideDropLine();
+      this.dragging = null;
+    });
+    // an eye swipe runs on past its own row: every eye the pointer passes takes its state
+    window.addEventListener('pointermove', (e) => this.swipeTo(e));
+    window.addEventListener('pointerup', () => this.endSwipe());
+    window.addEventListener('pointercancel', () => this.endSwipe());
+  }
+
+  /** The layers a panel action works on: the rows selected, or the active one. */
+  private workedIds(): string[] {
+    if (this.doc.selectedIds.size) return [...this.doc.selectedIds];
+    return this.doc.activeLayerId ? [this.doc.activeLayerId] : [];
+  }
+
+  /** The panel's rows, top first. */
+  private rows(): HTMLElement[] {
+    return [...this.list.querySelectorAll(':scope > .layer-row')] as HTMLElement[];
+  }
+
+  /**
+   * Where a release at `clientY` lands. A gap is the one a release nearer
+   * the row under the pointer names — its top half, the gap above it; its
+   * bottom half, the gap under it — and each gap is anchored on the layer the
+   * rows come to lie directly above (`src/clip-stack.ts` reads the stack from
+   * it). Over the top of a stack the gap has two sides, split by height from
+   * the middle of the row above (the top of the first) to the middle of this one.
+   */
+  private dropTarget(clientY: number, ids: string[]): (DropGap & { row: HTMLElement | null }) | null {
+    const rows = this.rows();
+    if (!rows.length) return { above: null, side: null, row: null };
+    const mid = (row: HTMLElement) => {
+      const r = row.getBoundingClientRect();
+      return (r.top + r.bottom) / 2;
+    };
+    if (clientY < rows[0].getBoundingClientRect().top) return { above: rows[0].dataset.id!, side: null, row: rows[0] };
+    const index = rows.findIndex((row) => {
+      const r = row.getBoundingClientRect();
+      return clientY >= r.top && clientY < r.bottom;
+    });
+    const gap = index < 0 ? rows.length : clientY < mid(rows[index]) ? index : index + 1;
+    const row = gap < rows.length ? rows[gap] : null;
+    const anchor = row ? this.doc.layers.find((l) => l.id === row.dataset.id) : undefined;
+    const target: DropGap & { row: HTMLElement | null } = { above: anchor?.id ?? null, side: null, row };
+    if (!anchor) return target;
+    const stack = stackUnder(this.doc.layers, anchor.id);
+    const dragged = ids.map((id) => this.doc.layers.find((l) => l.id === id));
+    // a folder, the stack's own base, or a layer of another folder does not join
+    const joins = !!stack && dragged.length > 0 && dragged.every((l) => !!l && !l.isGroup && l.id !== stack.base && (l.parentId ?? '') === (anchor.parentId ?? ''));
+    if (!stack || !joins) return target;
+    if (stack.inside) return { ...target, side: 'join' };
+    const top = gap > 0 ? mid(rows[gap - 1]) : rows[0].getBoundingClientRect().top;
+    const band = Math.min(1, Math.max(0, Math.floor(((clientY - top) / Math.max(1, mid(rows[gap]) - top)) * 2)));
+    return { ...target, side: band === 1 ? 'join' : 'above' };
+  }
+
+  private followDrag(e: DragEvent): void {
+    const ids = this.dragging;
+    if (!ids?.length) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move';
+    const target = this.dropTarget(e.clientY, ids);
+    if (!target) return this.hideDropLine();
+    const rows = this.rows();
+    if (!target.row && !rows.length) {
+      // an empty list: the line lies in its top padding
+      this.placeDropLine(4, 4, e.altKey);
+      return;
+    }
+    // the line sits in the 2px margin under the row above the gap, and starts
+    // where a layer landing there would: in line with the row's own layers,
+    // one clip's marker further in when it joins the stack
+    const edge = target.row ?? rows[rows.length - 1];
+    const indent = edge.offsetLeft + parseFloat(getComputedStyle(edge).paddingLeft) + (target.side === 'join' ? 14 : 0);
+    this.placeDropLine(target.row ? target.row.offsetTop - 2 : edge.offsetTop + edge.offsetHeight, indent, e.altKey);
+  }
+
+  private placeDropLine(top: number, indent: number, copy: boolean): void {
+    this.dropLine.style.top = `${top}px`;
+    this.dropLine.style.left = `${indent}px`;
+    this.dropLine.style.width = `${Math.max(0, this.list.clientWidth - indent - 4)}px`;
+    this.dropLine.classList.toggle('copy', copy);
+    this.dropLine.hidden = false;
+  }
+
+  private hideDropLine(): void {
+    this.dropLine.hidden = true;
+  }
+
+  private dropAt(e: DragEvent): void {
+    const ids = this.dragging;
+    this.dragging = null;
+    this.hideDropLine();
+    if (!ids?.length) return;
+    e.preventDefault();
+    const target = this.dropTarget(e.clientY, ids);
+    if (!target) return;
+    if (e.altKey) {
+      this.onDuplicate(ids, { above: target.above, side: target.side });
+      return;
+    }
+    const m = this.doc.manifest;
+    if (!m) return;
+    const before = this.doc.snapshot();
+    dropLayers(m.layers, ids, target.above, target.side);
+    if (this.doc.snapshot() !== before) this.doc.pushManifestHistory(before, '重排图层');
+  }
+
+  /** The eye under the pointer, if the swipe has reached another row: every
+   *  row from the last one it set to this one takes the state, so a quick
+   *  swipe leaves none out. */
+  private swipeTo(e: PointerEvent): void {
+    const swipe = this.swipe;
+    const m = this.doc.manifest;
+    if (!swipe || !m) return;
+    const row = document.elementFromPoint(e.clientX, e.clientY)?.closest('.layer-row');
+    if (!(row instanceof HTMLElement) || !this.list.contains(row)) return;
+    const rows = this.rows();
+    const index = rows.indexOf(row);
+    if (index < 0 || index === swipe.last) return;
+    let changed = false;
+    for (const r of rows.slice(Math.min(swipe.last, index), Math.max(swipe.last, index) + 1)) {
+      const layer = m.layers.find((l) => l.id === r.dataset.id);
+      if (!layer || (layer.visible !== false) === swipe.visible) continue;
+      layer.visible = swipe.visible;
+      // the rule the single eye keeps: showing a layer shows what holds it
+      if (swipe.visible) this.doc.revealChain(m, layer.id);
+      changed = true;
+    }
+    swipe.last = index;
+    if (changed) this.render();
+  }
+
+  /** The swipe's end: one undo step for everything it set, if it set anything. */
+  private endSwipe(): void {
+    const swipe = this.swipe;
+    if (!swipe) return;
+    this.swipe = null;
+    if (this.doc.snapshot() !== swipe.before) this.doc.pushManifestHistory(swipe.before, '切换可见性');
   }
 
   private applyOpacity(): void {
@@ -222,21 +396,26 @@ export class LayersPanel {
       // PS leaves an empty, column-aligned slot for hidden layers — the
       // tiny "·" was nearly invisible (audit ✗46)
       eye.textContent = layer.visible === false ? '▢' : '👁';
-      eye.title = '显示/隐藏 · Alt+点击独奏';
-      eye.addEventListener('click', (e) => {
+      eye.title = '显示/隐藏 · 按住拖动可连续切换 · Alt+点击独奏';
+      // Photoshop's eye swipe: pressing an eye shows or hides its layer, and
+      // keeping the button down while moving along the list gives every eye
+      // passed the same state — one undo step (endSwipe). With layers
+      // selected, their eye works on all of them.
+      eye.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.altKey) return;
+        e.preventDefault();
         e.stopPropagation();
-        // PS: Alt+click an eye = solo that layer; clicking the soloed eye
-        // again (Alt still held) shows everything
-        if (e.altKey) {
-          const wasSolo = this.doc.layers.every((l) => (l.id === layer.id ? l.visible !== false : l.visible === false));
-          this.doc.withUndo(wasSolo ? '取消独奏' : '独奏图层', (m) => {
-            for (const l of m.layers) l.visible = wasSolo ? true : l.id === layer.id;
-          });
-          return;
-        }
-        this.doc.withUndo('切换可见性', (m) => {
-          const target = m.layers.find((l) => l.id === layer.id)!;
-          target.visible = target.visible === false;
+        // a rename open elsewhere commits first: the swipe's step starts after it
+        this.commitRename();
+        const m = this.doc.manifest;
+        if (!m) return;
+        const before = this.doc.snapshot();
+        const targets = this.doc.selectedIds.has(layer.id) ? this.workedIds() : [layer.id];
+        const visible = layer.visible === false;
+        for (const id of targets) {
+          const target = m.layers.find((l) => l.id === id);
+          if (!target) continue;
+          target.visible = visible;
           // anchored-PSD linkage: the composite anchor covers the editable
           // stack, so revealing any of the stack must dismiss it — one click.
           // The reverse direction is deliberately NOT automatic: force-
@@ -244,10 +423,34 @@ export class LayersPanel {
           // hidden it on purpose (they toggle it back with its own eye).
           // revealChain (shared with paint targeting) lights the ancestors
           // and drops the anchor.
-          if (target.visible !== false) this.doc.revealChain(m, target.id);
+          if (visible) this.doc.revealChain(m, target.id);
+        }
+        this.swipe = { visible, before, last: this.rows().indexOf(row) };
+        this.render();
+      });
+      eye.addEventListener('click', (e) => {
+        e.stopPropagation();
+        // a plain press was the swipe's first step (pointerdown)
+        if (!e.altKey) return;
+        // PS: Alt+click an eye = solo that layer; clicking the soloed eye
+        // again (Alt still held) shows everything
+        const wasSolo = this.doc.layers.every((l) => (l.id === layer.id ? l.visible !== false : l.visible === false));
+        this.doc.withUndo(wasSolo ? '取消独奏' : '独奏图层', (m) => {
+          for (const l of m.layers) l.visible = wasSolo ? true : l.id === layer.id;
         });
       });
       row.append(eye);
+
+      // PS marks a clipped layer with a bent arrow, one step in: what it is
+      // clipped to, by name
+      if (typeof layer.clipTo === 'string') {
+        const clip = document.createElement('span');
+        clip.className = 'layer-clip';
+        clip.textContent = '↖';
+        const base = this.doc.layers.find((l) => l.id === layer.clipTo);
+        clip.title = `剪贴到 ${base?.name ?? base?.id ?? layer.clipTo}`;
+        row.append(clip);
+      }
 
       const thumb = document.createElement('div');
       thumb.className = 'layer-thumb';
@@ -486,9 +689,16 @@ export class LayersPanel {
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        // Photoshop: the menu on a selected row is the selection's; on any
+        // other row it selects that one
+        if (!this.doc.selectedIds.has(layer.id)) this.doc.selectedIds.clear();
         this.doc.activeLayerId = layer.id;
-        this.doc.selectedIds.clear();
         this.doc.notify();
+        const targets = this.doc.selectedIds.size > 1 ? [...this.doc.selectedIds] : [layer.id];
+        const selected = targets
+          .map((id) => this.doc.layers.find((l) => l.id === id))
+          .filter((l): l is NonNullable<typeof l> => !!l);
+        const allHidden = selected.every((l) => l.visible === false);
         const plainImage = layer.kind === 'image' && !layer.isGroup;
         // a solid carries pixels too: effects and duplicate answer for it
         const pixels = (layer.kind === 'image' || layer.kind === 'solid') && !layer.isGroup;
@@ -517,17 +727,21 @@ export class LayersPanel {
         });
         showContextMenu(e.clientX, e.clientY, [
           {
-            label: layer.visible === false ? '显示图层' : '隐藏图层',
+            // the whole selection, as one step: all hidden, shown; anything else, hidden
+            label: allHidden ? '显示图层' : '隐藏图层',
             run: () => {
               this.doc.withUndo('切换可见性', (m) => {
-                const target = m.layers.find((l) => l.id === layer.id)!;
-                target.visible = target.visible === false;
-                if (target.visible !== false) this.doc.revealChain(m, target.id);
+                for (const id of targets) {
+                  const target = m.layers.find((l) => l.id === id);
+                  if (!target) continue;
+                  target.visible = allHidden;
+                  if (target.visible !== false) this.doc.revealChain(m, target.id);
+                }
               });
             },
           },
-          { label: '复制图层', hint: 'Ctrl+J', run: () => this.onDuplicate(layer.id), disabled: !pixels },
-          { label: '删除图层', danger: true, run: () => this.onDelete(layer.id) },
+          { label: '复制图层', hint: 'Ctrl+J', run: () => this.onDuplicate(targets), disabled: !selected.length || selected.some((l) => l.isGroup) },
+          { label: '删除图层', danger: true, run: () => this.onDelete(targets) },
           // the panel re-renders on this menu's own notify — the row captured
           // above may already be detached, so re-query it at click time or
           // the rename input lands in a detached node (invisible)
@@ -546,32 +760,25 @@ export class LayersPanel {
       });
 
       row.addEventListener('dragstart', (e) => {
-        e.dataTransfer?.setData('text/plain', layer.id);
-      });
-      row.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        row.classList.add('drag-over');
-      });
-      row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
-      row.addEventListener('drop', (e) => {
-        e.preventDefault();
-        row.classList.remove('drag-over');
-        const draggedId = e.dataTransfer?.getData('text/plain');
-        if (!draggedId || draggedId === layer.id) return;
-        // dropping ON a row places the dragged layer right above it (panel order)
-        this.doc.withUndo('重排图层', (m) => {
-          const from = m.layers.findIndex((l) => l.id === draggedId);
-          if (from < 0) return;
-          const [moved] = m.layers.splice(from, 1);
-          let to = m.layers.findIndex((l) => l.id === layer.id);
-          // panel shows reversed: "above layer" in panel = one closer to its top = higher index +1? panel-above = later in array
-          to = to + 1; // insert after the drop target (visually above it in the reversed list)
-          m.layers.splice(to, 0, moved);
-        });
+        // a press on an eye is a swipe, not a drag of the row
+        if (this.swipe) {
+          e.preventDefault();
+          return;
+        }
+        // a row among the selected ones drags them all; the list follows
+        // (followDrag) and names the gap they land in
+        const ids = this.doc.selectedIds.has(layer.id) ? this.workedIds() : [layer.id];
+        this.dragging = ids;
+        if (e.dataTransfer) {
+          e.dataTransfer.setData('text/plain', ids.join('\n'));
+          e.dataTransfer.effectAllowed = 'copyMove';
+        }
       });
 
       this.list.append(row);
     }
+    // the drop line outlives the rows: every rebuild puts it back
+    this.list.append(this.dropLine);
 
     // reveal the active row (PS: selecting on canvas scrolls the panel —
     // audit ✗69); only when it's actually out of view

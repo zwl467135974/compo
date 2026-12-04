@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
-import { adoptClipping, heldClips, settleClipping } from './clip-stack.js';
+import { adoptClipping, heldClips, removeLayers, settleClipping } from './clip-stack.js';
 import { renderInputFiles } from './render.js';
 import { layerReceipts, stampTree, writtenBetween, type LayerReceipt } from './receipt.js';
 import { imageReply } from './image-reply.js';
@@ -2322,14 +2322,11 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       else await applyPortraitInk(m, root, op);
       break;
     }
-    case 'removeLayer': {
-      const was = heldClips(m.layers);
-      m.layers.splice(findIndex(m, op.id), 1);
-      // a clip whose base left with the layer, or that the gap left behind cut off
-      // from its base, is released — and nothing else is touched (src/clip-stack.ts)
-      settleClipping(m.layers, was);
+    case 'removeLayer':
+      // what was clipped to the layer, or cut off by the gap it leaves, is released —
+      // and nothing else is touched; the editor's delete runs this same function
+      removeLayers(m.layers, [op.id]);
       break;
-    }
     case 'reorderLayer': {
       const was = heldClips(m.layers);
       const i = findIndex(m, op.id);

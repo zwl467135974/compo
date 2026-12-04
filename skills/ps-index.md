@@ -54,7 +54,7 @@
 | Lasso and polygonal lasso | Same as Photoshop’s lasso group | lasso |
 | Layer effects | Same as Photoshop’s layer styles | layer-effects |
 | Opacity and fill opacity | Same as Photoshop’s opacity and fill | layer-properties |
-| Layer stack: add, duplicate, delete, reorder | Same as Photoshop’s layer stack | layer-stack |
+| Layer stack: add, duplicate, delete, reorder | Same as Photoshop’s layer stack. A drag shows the line it lands on, Alt makes the drop a copy, an eye can be dragged, and selected rows drag and delete together | layer-stack |
 | Lens distortion and vignetting | Same as Photoshop’s lens correction | lens-fix |
 | Lens correction (lensfun) | Same as Photoshop’s lens correction | lens-profile |
 | Liquify | Same as Photoshop’s liquify | liquify |

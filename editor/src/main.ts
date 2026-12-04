@@ -7,6 +7,7 @@ import './style.css';
 import { detectBackend, withOverwriteGuard, type ImportedFile, type McpClientId, type McpHostInfo } from './backend.js';
 import { buildMcpSnippets, DEFAULT_BRUSH_PREFS, loadBrushPrefs, loadNewDocPrefs, resetEditorPrefs, saveBrushPrefs, saveNewDocPrefs } from './prefs.js';
 import { DocumentModel } from './document.js';
+import { removeLayers, toggleClip } from '../../src/clip-stack.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
@@ -1688,16 +1689,9 @@ function wireActions(): ShortcutActions {
     undo: () => { if (paint?.quickMaskUndo()) { return; } doc.undo(); renderChrome(); },
     redo: () => { doc.redo(); renderChrome(); },
     duplicate: () => {
-      if (doc.activeLayerId) void doc.duplicateLayer(doc.activeLayerId).catch(showError);
+      void doc.duplicateLayers(workedLayerIds()).catch(showError);
     },
-    deleteLayer: () => {
-      const id = doc.activeLayerId;
-      if (!id) return;
-      doc.withUndo('删除图层', (m) => {
-        const i = m.layers.findIndex((l) => l.id === id);
-        if (i >= 0) m.layers.splice(i, 1);
-      });
-    },
+    deleteLayer: () => deleteLayers(workedLayerIds()),
     enterTransform: () => {
       if (doc.activeLayer()?.locked) {
         showToast('图层已锁定——点击图层面板的锁图标解锁');
@@ -1995,6 +1989,33 @@ function wireActions(): ShortcutActions {
 
 function isTypingTargetEvent(e: Event): boolean {
   return isTypingTarget(e);
+}
+
+/** The layers a command works on: the rows selected in the panel, or the active one. */
+function workedLayerIds(): string[] {
+  return doc.selectedIds.size ? [...doc.selectedIds] : doc.activeLayerId ? [doc.activeLayerId] : [];
+}
+
+/** Whether every layer a duplicate works on can be: pixels with a file, a solid, an adjustment — not a folder. */
+function canDuplicate(): boolean {
+  const ids = workedLayerIds();
+  return ids.length > 0 && ids.every((id) => {
+    const l = doc.layers.find((x) => x.id === id);
+    return !!l && !l.isGroup && (l.kind !== 'image' || !!l.imageFile);
+  });
+}
+
+/** Delete, one undo step. What was clipped to a layer taken, or cut off by its going, is released — the same
+ *  function the op channel's `removeLayer` runs (src/clip-stack.ts). An id of a layer that is already gone —
+ *  the active layer after an earlier delete — is not a deletion. */
+function deleteLayers(ids: string[]): void {
+  const gone = ids.filter((id) => doc.layers.some((l) => l.id === id));
+  if (!gone.length) return;
+  if (doc.layers.some((l) => gone.includes(l.id) && l.locked)) {
+    showToast('图层已锁定——点击图层面板的锁图标解锁');
+    return;
+  }
+  doc.withUndo('删除图层', (m) => removeLayers(m.layers, gone));
 }
 
 /** Group the active layer (with any children) under a new group marker. */
@@ -5213,7 +5234,7 @@ function buildMenuBar(): void {
       ['顺着场铺笔触…', () => openFieldStrokesDialog(toneDeps()), undefined, hasDoc],
       ['手绘肖像…', () => openPaintedPortraitDialog(toneDeps()), undefined, hasDoc],
       ['面部绘画…', () => openFacePaintPanel(doc, convRecordsOf(paintState), panelHooks), undefined, hasDoc],
-      ['复制图层', () => actions.duplicate(), 'duplicate', activeImage],
+      ['复制图层', () => actions.duplicate(), 'duplicate', canDuplicate],
       ['删除图层', () => actions.deleteLayer(), undefined, () => !!doc.activeLayer()],
       ['sep', undefined],
       ['成组', () => actions.groupLayers(), 'groupLayers', () => {
@@ -6221,18 +6242,8 @@ async function boot(): Promise<void> {
   tools = new Tools(doc, viewport, (t) => (status.tool.textContent = t), selection);
   panel = new LayersPanel(
     doc,
-    (id) => void doc.duplicateLayer(id).catch(showError),
-    (id) => {
-      const l = doc.layers.find((x) => x.id === id);
-      if (l?.locked) {
-        showToast('图层已锁定——点击图层面板的锁图标解锁');
-        return;
-      }
-      doc.withUndo('删除图层', (m) => {
-        const i = m.layers.findIndex((x) => x.id === id);
-        if (i >= 0) m.layers.splice(i, 1);
-      });
-    },
+    (ids, gap) => void doc.duplicateLayers(ids, gap).catch(showError),
+    deleteLayers,
     {
       openSolidEditor: (layerId) => openSolidColorDialog(doc, { layerId }),
       openRecipe: (layerId) => openRecipeDialog(recipeDeps(), layerId),
@@ -6261,23 +6272,13 @@ async function boot(): Promise<void> {
         const active = doc.activeLayer();
         // adjustments clip just like image layers (PS: 调整层剪贴到下层是
         // 标准的局部调色工作流) — only groups are excluded
-        if (!active || active.isGroup || (active.kind !== 'image' && active.kind !== 'adjustment' && active.kind !== 'solid')) return;
-        doc.withUndo('切换剪贴蒙版', (m) => {
-          const layer = m.layers.find((l) => l.id === active.id)!;
-          if (layer.clipTo) delete layer.clipTo;
-          else {
-            // clip to the nearest non-group layer below at the same level
-            const idx = m.layers.findIndex((l) => l.id === active.id);
-            for (let i = idx - 1; i >= 0; i--) {
-              const cand = m.layers[i];
-              if ((cand.kind === 'image' || cand.kind === 'solid') && !cand.isGroup) {
-                layer.clipTo = cand.id;
-                break;
-              }
-            }
-          }
-        });
-        doc.recompose();
+        if (!active || !doc.manifest || active.isGroup || (active.kind !== 'image' && active.kind !== 'adjustment' && active.kind !== 'solid')) return;
+        // Photoshop's Option-click: clipped to the sibling directly below — that
+        // layer, or the base it is clipped to (src/clip-stack.ts)
+        const before = doc.snapshot();
+        toggleClip(doc.manifest.layers, active.id);
+        if (doc.snapshot() === before) doc.onStatusHint?.('下方没有可以剪贴到的图层');
+        else doc.pushManifestHistory(before, '切换剪贴蒙版');
       },
       openEffects: () => {
         const active = doc.activeLayer();

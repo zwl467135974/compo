@@ -178,7 +178,7 @@
         "removeLayer"
       ],
       "tool": null,
-      "ui": "图层 › 剪贴到下层；面板底部剪贴按钮",
+      "ui": "图层 › 剪贴到下层；面板底部剪贴按钮；Alt+点击图层行；拖动时栈顶之上缩进的那段放置线",
       "when": "Confine the upper layer to the shape below: texture on type, colour on a product.",
       "verify": "compo validate <dir>",
       "file": "clipping-mask.md"
@@ -689,7 +689,7 @@
         "reorderLayer"
       ],
       "tool": null,
-      "ui": "图层 › 新建图层 / 复制图层 / 删除图层；面板里拖拽重排",
+      "ui": "图层 › 新建图层 / 复制图层 / 删除图层；图层面板（拖动放置、眼睛、右键菜单）",
       "when": "The starting point of any multi-layer job. Stack order decides what covers what.",
       "verify": "compo validate <dir>",
       "file": "layer-stack.md"

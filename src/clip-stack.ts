@@ -72,6 +72,132 @@ export function settleClipping(layers: Layer[], was?: Set<string>): string[] {
 }
 
 /**
+ * The base a held clip stands on, following `clipTo` up through the layers
+ * that hold. What holds is clipped to a layer that is there, so this ends.
+ */
+function clipBaseOf(layers: Layer[], held: Set<string>, id: string): string {
+  const byId = new Map(layers.map((l) => [l.id, l]));
+  let cur = byId.get(id);
+  if (!cur) return id;
+  while (held.has(cur.id) && typeof cur.clipTo === 'string') {
+    const next = byId.get(cur.clipTo);
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return cur.id;
+}
+
+/**
+ * The clipping stack a gap sits on: the gap directly above `anchor`, the
+ * layer a dropped row lands on. Over the top of a stack — the layer above it
+ * is not one of its own — the gap has two sides, and `inside` is false;
+ * between a base and its first layer, or between two of its layers, it has
+ * one. A folder is never a base.
+ */
+export function stackUnder(layers: Layer[], anchorId: string): { base: string; inside: boolean } | null {
+  const at = layers.findIndex((l) => l.id === anchorId);
+  if (at < 0) return null;
+  const anchor = layers[at];
+  if (anchor.isGroup) return null;
+  const held = heldClips(layers);
+  const above = layers[at + 1];
+  const sibling = !!above && (above.parentId ?? '') === (anchor.parentId ?? '');
+  if (held.has(anchor.id)) {
+    const base = clipBaseOf(layers, held, anchor.id);
+    const inside = sibling && held.has(above.id) && clipBaseOf(layers, held, above.id) === base;
+    return { base, inside };
+  }
+  if (sibling && held.has(above.id) && above.clipTo === anchor.id) return { base: anchor.id, inside: true };
+  return null;
+}
+
+/**
+ * The panel's drop: the layers `ids`, in their own order, leave the list and
+ * come back directly above `above` (null: at its bottom). `stackUnder` is
+ * read before the move, and says what the two sides of a gap over a stack
+ * mean: 'join' clips what landed to that base, 'above' leaves it unclipped
+ * though it now sits over the stack. Anywhere else the move only settles
+ * what it cut (`settleClipping`), as `reorderLayer` does.
+ */
+export function dropLayers(layers: Layer[], ids: string[], above: string | null, side: 'join' | 'above' | null = null): void {
+  const moved = layers.filter((l) => ids.includes(l.id));
+  if (!moved.length) return;
+  const was = heldClips(layers);
+  const stack = side === 'join' && above != null ? stackUnder(layers, above) : null;
+  for (const layer of moved) layers.splice(layers.indexOf(layer), 1);
+  const at = above == null ? 0 : layers.findIndex((l) => l.id === above) + 1;
+  layers.splice(at < 0 ? 0 : at, 0, ...moved);
+  const anchor = above == null ? undefined : layers.find((l) => l.id === above);
+  for (const layer of moved) {
+    // the base itself dropped over its own stack stays the base
+    if (layer.isGroup || !anchor || layer.id === stack?.base || (layer.parentId ?? '') !== (anchor.parentId ?? '')) continue;
+    if (stack) layer.clipTo = stack.base;
+    else if (side === 'above') delete layer.clipTo;
+  }
+  settleClipping(layers, was);
+}
+
+/**
+ * Takes layers out of the list as `removeLayer` does: what was clipped to a
+ * layer taken, or cut off by its going, is released. An id that names no
+ * layer throws, in the op channel's own words — a batch is never quietly
+ * shortened — so the editor passes only what it shows.
+ */
+export function removeLayers(layers: Layer[], ids: string[]): void {
+  for (const id of ids) {
+    if (!layers.some((l) => l.id === id)) throw new Error(`op failed: no layer with id "${id}"`);
+  }
+  const was = heldClips(layers);
+  for (let i = layers.length - 1; i >= 0; i--) if (ids.includes(layers[i].id)) layers.splice(i, 1);
+  settleClipping(layers, was);
+}
+
+/**
+ * 剪贴到下层 / 释放剪贴蒙版, as Photoshop's Option-click: a clipped layer
+ * is released; otherwise the layer is clipped to the sibling directly below
+ * it — that layer when it can be a base, or the base that layer is clipped
+ * to. A folder is not a base, and neither is an adjustment. Returns the base
+ * it was clipped to, or null.
+ */
+export function toggleClip(layers: Layer[], id: string): string | null {
+  const i = layers.findIndex((l) => l.id === id);
+  if (i < 0) return null;
+  const layer = layers[i];
+  if (layer.isGroup) return null;
+  if (typeof layer.clipTo === 'string') {
+    delete layer.clipTo;
+    return null;
+  }
+  for (let j = i - 1; j >= 0; j--) {
+    const below = layers[j];
+    if ((below.parentId ?? '') !== (layer.parentId ?? '')) continue;
+    if (below.isGroup) return null;
+    const base = typeof below.clipTo === 'string'
+      ? below.clipTo
+      : below.kind === 'image' || below.kind === 'solid' ? below.id : null;
+    if (!base) return null;
+    layer.clipTo = base;
+    return base;
+  }
+  return null;
+}
+
+/**
+ * Layers duplicated together keep their clipping among themselves: a copy
+ * of a layer clipped to another of them is clipped to that one's copy. A
+ * copy clipped to a layer that was not duplicated keeps its clip as written.
+ */
+export function relinkCopiedClipping(layers: Layer[], copiesOf: Map<string, string>): void {
+  if (copiesOf.size < 2) return;
+  const byId = new Map(layers.map((l) => [l.id, l]));
+  for (const [original, copy] of copiesOf) {
+    const source = byId.get(original)?.clipTo;
+    const to = byId.get(copy);
+    if (to && !to.isGroup && source !== undefined && copiesOf.has(source)) to.clipTo = copiesOf.get(source)!;
+  }
+}
+
+/**
  * A layer dropped inside a clipping stack joins it, as in Photoshop: a
  * clipped layer lies right above it, and right below it that layer's base
  * or another layer clipped to the same base. What it was clipped to before

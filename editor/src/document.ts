@@ -8,6 +8,7 @@
  */
 import { compose, hasPixels, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
 import { applyMergeDown, mergeDownSubset, planMergeDown } from '../../src/merge-down.js';
+import { heldClips, relinkCopiedClipping, settleClipping, stackUnder } from '../../src/clip-stack.js';
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { STAMP_WHY, type HandPoint, type HandStroke } from '../../src/paint/hand-strokes.js';
@@ -2327,29 +2328,95 @@ export class DocumentModel {
     return this.dataUrls.get(layer.imageFile)!;
   }
 
-  async duplicateLayer(id: string): Promise<void> {
-    const layer = this.layers.find((l) => l.id === id);
-    if (!layer || !this.manifest || !this.dir || layer.kind !== 'image' || !layer.imageFile) return;
-    const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-dup`).slice(0, 8);
-    const src = layer.imageFile;
-    const dst = `images/${newId}${src.slice(src.lastIndexOf('.'))}`;
-    await this.backend.copyImage(this.dir, src, dst);
-    // load the copy as an asset so redo after undo still renders; a cold
-    // source simply stays lazy — the copy is on disk either way
-    const dataUrl = this.dataUrls.get(src);
-    if (dataUrl) this.dataUrls.set(dst, dataUrl);
-    const srcAsset = this.assets.get(src);
-    if (srcAsset) this.installAsset(dst, srcAsset);
-    const index = this.layers.findIndex((l) => l.id === id);
-    this.withUndo('复制图层', (m) => {
+  /**
+   * Ctrl+J, and the panel's Alt+drop: a copy of each of `ids`, as one step —
+   * one right above its source, several together above the topmost of them,
+   * or, given a gap, together directly above its `above`, in the sources' own
+   * order. A pixel layer's file is copied; a solid or an adjustment is cloned
+   * as it stands; a folder, or pixels that have no file yet, is not
+   * duplicated. Copies of a stack stay a stack (`relinkCopiedClipping`), a
+   * copy right above its source takes over what was clipped to the source,
+   * and over a stack the gap's side says whether the copies join it. The
+   * copies become the selection. Returns their ids.
+   */
+  async duplicateLayers(ids: string[], gap?: { above: string | null; side: 'join' | 'above' | null }): Promise<string[]> {
+    const m = this.manifest;
+    if (!m || !this.dir) return [];
+    const sources = m.layers.filter((l) => ids.includes(l.id) && !l.isGroup && (l.kind !== 'image' || !!l.imageFile));
+    const copiesOf = new Map<string, string>();
+    const copies: Array<{ source: string; layer: Layer }> = [];
+    for (const layer of sources) {
+      const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-dup`).slice(0, 8);
       const copy: Layer = structuredClone(layer);
       copy.id = newId;
       copy.name = `${layer.name} 拷贝`;
-      copy.imageFile = dst;
-      m.layers.splice(index + 1, 0, copy);
+      if (layer.imageFile) {
+        const src = layer.imageFile;
+        const dst = `images/${newId}${src.slice(src.lastIndexOf('.'))}`;
+        await this.backend.copyImage(this.dir, src, dst);
+        // load the copy as an asset so redo after undo still renders; a cold
+        // source simply stays lazy — the copy is on disk either way
+        const dataUrl = this.dataUrls.get(src);
+        if (dataUrl) this.dataUrls.set(dst, dataUrl);
+        const srcAsset = this.assets.get(src);
+        if (srcAsset) this.installAsset(dst, srcAsset);
+        copy.imageFile = dst;
+      }
+      copiesOf.set(layer.id, newId);
+      copies.push({ source: layer.id, layer: copy });
+    }
+    if (!copies.length) return [];
+    const was = heldClips(m.layers);
+    const stack = gap?.side === 'join' && gap.above != null ? stackUnder(m.layers, gap.above) : null;
+    const activeCopy = copies.find((c) => c.source === this.activeLayerId)?.layer.id ?? copies[0].layer.id;
+    this.withUndo('复制图层', (mm) => {
+      const indexOf = (id: string) => mm.layers.findIndex((l) => l.id === id);
+      if (!gap) {
+        // one copy right above its source; several stack together, in their order,
+        // above the topmost of their sources — as Photoshop's do
+        if (copies.length === 1) mm.layers.splice(indexOf(copies[0].source) + 1, 0, copies[0].layer);
+        else mm.layers.splice(Math.max(...copies.map((c) => indexOf(c.source))) + 1, 0, ...copies.map((c) => c.layer));
+      } else {
+        mm.layers.splice((gap.above == null ? -1 : indexOf(gap.above)) + 1, 0, ...copies.map((c) => c.layer));
+      }
+      relinkCopiedClipping(mm.layers, copiesOf);
+      // a copy that lands right above its source steps in for it, as Photoshop's does:
+      // what was clipped to the source is clipped to the copy — alike at this moment,
+      // and every clip still holds
+      for (const { source, layer } of copies) {
+        const i = mm.layers.indexOf(layer);
+        if (i > 0 && mm.layers[i - 1].id === source) {
+          for (const l of mm.layers) if (l.clipTo === source && l !== layer && was.has(l.id)) l.clipTo = layer.id;
+        }
+      }
+      if (!gap) return;
+      const copyIds = new Set(copiesOf.values());
+      if (!gap.side) {
+        // an ordinary gap: a copy of a stack member that no longer sits over its base
+        // comes out unclipped; a clip that was already off its base is copied as written
+        const now = heldClips(mm.layers);
+        for (const { source, layer } of copies) {
+          if (layer.clipTo && was.has(source) && !now.has(layer.id) && !copyIds.has(layer.clipTo)) delete layer.clipTo;
+        }
+        settleClipping(mm.layers, was);
+        return;
+      }
+      // over a stack: joined, every copy is clipped to its base; above it, the
+      // copies are unclipped there — save for the clipping they keep among themselves
+      const under = gap.above == null ? undefined : mm.layers.find((l) => l.id === gap.above);
+      for (const { layer } of copies) {
+        if (!under || (layer.parentId ?? '') !== (under.parentId ?? '')) continue;
+        if (stack) layer.clipTo = stack.base;
+        else if (!copyIds.has(layer.clipTo ?? '')) delete layer.clipTo;
+      }
+      // and what the copies' landing cut, as a move's landing would, is released
+      settleClipping(mm.layers, was);
     });
-    this.activeLayerId = newId;
+    this.selectedIds.clear();
+    if (copies.length > 1) for (const { layer } of copies) this.selectedIds.add(layer.id);
+    this.activeLayerId = activeCopy;
     this.recompose();
+    return copies.map((c) => c.layer.id);
   }
 
   /** Mirror the whole canvas horizontally (PS Flip Canvas): every layer's

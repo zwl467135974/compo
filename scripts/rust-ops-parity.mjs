@@ -909,16 +909,18 @@ try {
 
       // the Rust apply runs the full validator on the project it reads and on what the batch
       // leaves, as the TS engine does: what one refuses, both refuse — and the manifest stays as it was
-      const refusedAlike = (layers, ops, pattern, note) => {
+      const refusedAlike = (layers, ops, pattern, note, label = 'apply validates') => {
         const [t, r] = bothClip(layers, ops);
         check(t.status !== 0 && r.status !== 0 && pattern.test(t.text) && pattern.test(r.text) && t.kept && r.kept,
-          `apply validates: ${note}`,
+          `${label}: ${note}`,
           `ts exit ${t.status} kept=${t.kept}: ${t.text.trim().slice(0, 200)}\n      rust exit ${r.status} kept=${r.kept}: ${r.text.trim().slice(0, 200)}`);
       };
       refusedAlike([base, { id: 'g', isGroup: true, imageFile: 'images/a.png' }], [{ op: 'removeLayer', id: 'base' }],
         /group layers must not carry imageFile/, 'a manifest that would not load is refused before any op runs');
       refusedAlike([base, c1], [{ op: 'updateLayer', id: 'base', patch: { clipTo: 'base' } }],
         /must not reference the layer itself/, 'a batch that would leave a clip pointing at its own layer');
+      refusedAlike([base, c1], [{ op: 'removeLayer', id: 'no-such-layer' }], /no layer/,
+        'removeLayer of a layer that is not there fails the batch on both, and nothing is removed', 'refused alike');
     }
   }
 
