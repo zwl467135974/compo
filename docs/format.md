@@ -1000,7 +1000,12 @@ tilt). Since 2026-12-07 the editor writes a pen's pose as the pen reported it �
 `tiltX`/`tiltY` in −90..90, `rotation` in 0..360, `wheel` in 0..1, an axis at
 its rest value left out — so a hand-drawn stroke replays with its tilt; a
 mouse's or a finger's points carry `x, y, pressure` with the pressure 1, as
-before. The jitter is a pure hash of `(seed, dab index, stream)`, so a record
+before. `timeMs` is a point's time on the stroke in milliseconds; a point
+without one reads as 16 ms after the one before it, through the engine's live
+entry as through its op entries (since 2026-12-07 — the live entry used to read
+0, so with One-Euro, airbrush build-up or speed spacing a stroke that carried no
+times painted live was not the stroke its record replayed to). The jitter is a
+pure hash of `(seed, dab index, stream)`, so a record
 re-paints bit-identically in any point chunking — items 36–38 (the agent
 paints with a human's channels; human strokes replay exactly). Files using
 the field claim `version: 13`.

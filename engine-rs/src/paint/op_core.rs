@@ -44,10 +44,34 @@ pub fn parse_points(points: &serde_json::Value) -> Result<Vec<StrokePoint>, Stri
             tilt_y: f32n("tiltY").unwrap_or(0.0).clamp(-90.0, 90.0),
             rotation: f32n("rotation").unwrap_or(0.0).rem_euclid(360.0),
             wheel: f32n("wheel").unwrap_or(1.0).clamp(0.0, 1.0),
-            time: num("timeMs").unwrap_or((i as f64) * 16.0),
+            time: num("timeMs").unwrap_or(unstamped_time(i)),
         });
     }
     Ok(out)
+}
+
+/// The stroke time of the point at `index` when the input carries none: one
+/// smoothing step a point, the first at 0.
+pub fn unstamped_time(index: usize) -> f64 {
+    index as f64 * super::dynamics::SMOOTHING_STEP_MS
+}
+
+/// Give the points of a live entry the times [`parse_points`] reads into the
+/// same input: a point at 0 takes the time of its place in the stroke. The
+/// live entry reads its points by serde, where a missing time and a `0` are
+/// one value; the op entry has the key to go by. `fed` is how many points the
+/// stroke had before this batch; the return is the new count. Without this a
+/// stroke fed with no timestamps read 0.1 ms a point live (the clamp floor)
+/// and 16 ms replayed, and what the time readers do — One-Euro's speed,
+/// airbrush build-up, speed spacing — painted live another stroke than its
+/// record replayed to.
+pub fn stamp_times(pts: &mut [StrokePoint], fed: usize) -> usize {
+    for (j, p) in pts.iter_mut().enumerate() {
+        if p.time == 0.0 && fed + j > 0 {
+            p.time = unstamped_time(fed + j);
+        }
+    }
+    fed + pts.len()
 }
 
 /// The stroke's seed: the `seed` param, else a hash of the points bytes —
@@ -283,4 +307,35 @@ pub fn stroke_record(
             .ok_or_else(|| "the selection is too large to record".to_string())?;
     }
     Ok(rec)
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+
+    #[test]
+    fn a_live_entry_stamps_what_the_op_entry_reads() {
+        // the op entry: no `timeMs` key, one smoothing step a point
+        let op = parse_points(&json!([{ "x": 0.0, "y": 0.0 }, { "x": 10.0, "y": 0.0 }, { "x": 20.0, "y": 0.0 }, { "x": 30.0, "y": 0.0 }])).unwrap();
+        let expected: Vec<f64> = op.iter().map(|p| p.time).collect();
+        assert_eq!(expected, vec![0.0, 16.0, 32.0, 48.0]);
+        // the live entry: the same points as serde reads them (time 0), in batches
+        let mut live: Vec<StrokePoint> = [0.0, 10.0, 20.0, 30.0].iter().map(|x| StrokePoint { x: *x, y: 0.0, ..StrokePoint::default() }).collect();
+        let mut fed = 0;
+        // in batches of two, one and one
+        fed = stamp_times(&mut live[0..2], fed);
+        fed = stamp_times(&mut live[2..3], fed);
+        fed = stamp_times(&mut live[3..], fed);
+        assert_eq!(fed, 4, "the count of points fed");
+        let got: Vec<f64> = live.iter().map(|p| p.time).collect();
+        assert_eq!(got, vec![0.0, 16.0, 32.0, 48.0], "a point per batch boundary keeps its place in the stroke");
+    }
+
+    #[test]
+    fn a_time_that_is_there_stays() {
+        let mut pts = [0.0, 7.5, 15.0].map(|time| StrokePoint { time, ..StrokePoint::default() });
+        assert_eq!(stamp_times(&mut pts, 0), 3);
+        let got: Vec<f64> = pts.iter().map(|p| p.time).collect();
+        assert_eq!(got, vec![0.0, 7.5, 15.0]);
+    }
 }

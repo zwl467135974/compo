@@ -185,6 +185,9 @@ struct RendererSlot {
     /// so every `wasm_renderer_composite` updates only dirty tiles in place and
     /// copies only the damaged rect back to the host buffer (no full-canvas clone).
     target: Option<Surface>,
+    /// Points fed so far: one without a time takes the time of its place in
+    /// the stroke (`paint::op_core::stamp_times`).
+    fed: usize,
 }
 
 static RENDERERS: StdOnceLock<StdMutex<std::collections::HashMap<i64, RendererSlot>>> = StdOnceLock::new();
@@ -206,7 +209,7 @@ pub extern "C" fn wasm_renderer_new(brush_json: i32, brush_len: i32, w: i32, h: 
     };
     let renderer = paint::StrokeRenderer::new(&brush, if color_channels > 0 { Some(color_channels as usize) } else { None }, 1.0);
     let id = RENDERER_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    renderers().insert(id, RendererSlot { renderer, w, h, ctx: paint::stroke_context::StrokeContext::default(), target: None });
+    renderers().insert(id, RendererSlot { renderer, w, h, ctx: paint::stroke_context::StrokeContext::default(), target: None, fed: 0 });
     id
 }
 
@@ -219,7 +222,9 @@ pub extern "C" fn wasm_renderer_push(handle: i64, points_json: i32, points_len: 
     let mut slots = renderers();
     let Some(slot) = slots.get_mut(&handle) else { return 0 };
     let Ok(points_str) = std::panic::catch_unwind(|| unsafe { read_json(points_json, points_len) }) else { return 0 };
-    let Ok(points) = serde_json::from_str::<Vec<crate::paint::StrokePoint>>(&points_str) else { return 0 };
+    let Ok(mut points) = serde_json::from_str::<Vec<crate::paint::StrokePoint>>(&points_str) else { return 0 };
+    // a point without a time reads as it does through the op entry
+    slot.fed = paint::op_core::stamp_times(&mut points, slot.fed);
     slot.renderer.push(&points);
     1
 }
@@ -273,7 +278,7 @@ pub extern "C" fn wasm_renderer_context(handle: i64, sel: i32, lock_alpha: i32) 
 pub extern "C" fn wasm_renderer_composite(handle: i64, buf: i32) -> i64 {
     let mut slots = renderers();
     let Some(slot) = slots.get_mut(&handle) else { return -1 };
-    let RendererSlot { renderer, w, h, ctx, target } = slot;
+    let RendererSlot { renderer, w, h, ctx, target, .. } = slot;
     let Some(surf) = target.as_mut() else { return -1 };
     let dmg = renderer.composite_incremental(surf, ctx.selection.as_ref(), ctx.lock_alpha);
     let x0 = dmg.x0.clamp(0, *w) as usize;

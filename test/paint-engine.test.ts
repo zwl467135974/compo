@@ -200,6 +200,37 @@ await test('live stroke incremental multi-step composite is byte-identical to on
   assert(diff === 0, `incremental live stroke matches one-shot session byte-for-byte (${diff} differing bytes)`);
 });
 
+await test('a live stroke with no timestamps is byte-identical to one-shot: the readers of the time (One-Euro, airbrush build-up, speed spacing)', () => {
+  // The editor's live path never passes a time. The op entry reads such a point one smoothing step after the previous; the live entry used to read it as 0 — the clamp floor of One-Euro's dt — so what the time readers did live was not what the record replayed to (measured: 488, 436 and 807 differing bytes).
+  const base = new Uint8Array(W * H * 4);
+  const pts = Array.from({ length: 14 }, (_, i) => ({ x: 10 + i * 12, y: 50, pressure: 1 }));
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ['One-Euro', { smoothing: { enabled: true, amount: 0.6, pulledString: false, oneEuro: true, beta: 0.01 } }],
+    ['airbrush build-up', { buildUp: true, buildUpRate: 60 }],
+    ['speed spacing', { spacingEnabled: false }],
+  ];
+  for (const [name, extra] of cases) {
+    const brush = { size: 24, hardness: 0.6, opacity: 0.8, flow: 0.5, spacing: 0.05, color: [0.8, 0.2, 0.3, 1], seed: 11, ...extra };
+    const s = engine!.session(base.slice(), W, H);
+    s.stroke({ brush, points: pts, seed: 11 });
+    const expected = s.bytes.slice();
+    s.free();
+
+    const ls = engine!.liveStroke(base.slice(), W, H, brush, 3);
+    for (const p of pts) {
+      ls.push([p]);
+      ls.composite();
+    }
+    ls.finish();
+    const actual = ls.bytes.slice();
+    ls.free();
+
+    let diff = 0;
+    for (let i = 0; i < expected.length; i++) if (expected[i] !== actual[i]) diff++;
+    assert(diff === 0, `${name}: the live stroke matches the one-shot one byte for byte (${diff} differing bytes)`);
+  }
+});
+
 await test('liveStroke.free() releases its wasm canvas buffer (repeated large strokes do not leak linear memory)', () => {
   const S = 1024;
   const buf = new Uint8Array(S * S * 4);
