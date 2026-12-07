@@ -109,8 +109,11 @@ function harness(opts: { sel?: Uint8Array; size?: number } = {}): { paint: Paint
   return { paint, state, store, maskStore, layers, history, entries, doc };
 }
 
+// a pen's event: since 2026-12-07 only a pen's pressure is followed (a mouse's
+// 0.5 is not — editor/src/pen-input.ts), so an event that carries a pressure
+// has to say it is a pen's
 const ev = (x: number, y: number, pressure: number, buttons: number): PointerEvent =>
-  ({ offsetX: x, offsetY: y, pressure, button: buttons ? 0 : 0, buttons, altKey: false, shiftKey: false }) as unknown as PointerEvent;
+  ({ offsetX: x, offsetY: y, pressure, button: buttons ? 0 : 0, buttons, altKey: false, shiftKey: false, pointerType: 'pen' }) as unknown as PointerEvent;
 
 /** one horizontal stroke at row `y`, left to right, constant pressure */
 function stroke(h: { paint: PaintTools }, y: number, pressure = 0.6): void {

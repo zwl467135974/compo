@@ -41,6 +41,7 @@ import { ANIM_DELAY_MS, LIMITS } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
 import { typedPercent, type DigitBuffer } from './opacity-digits.js';
+import { PenInput, penPressure, watchPenInput } from './pen-input.js';
 import { BOX_RING } from './transform-geometry.js';
 import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
@@ -186,9 +187,30 @@ function syncBrushControlsFromState(): void {
   setVal('opt-flow', String(fl), 'opt-flow-v', `${fl}%`);
   const ps = document.getElementById('opt-pressure-size') as HTMLInputElement | null;
   if (ps) ps.checked = paintState.pressureSize;
+  const po = document.getElementById('opt-pressure-opacity') as HTMLInputElement | null;
+  if (po) po.checked = opacityFollowsPen(paintState.v2Extras as Record<string, unknown> | undefined);
   const sm = Math.round(paintState.smoothing * 100);
   setVal('opt-smoothing', String(sm), 'opt-smoothing-v', `${sm}%`);
   setVal('opt-smoothing-mode', paintState.smoothingMode);
+}
+
+/** Whether the brush takes its opacity from the pen: the 设置 dialog's opacity
+ *  control, or a drawn opacity curve with no control chosen (the curve implies
+ *  its control in translateExtras). */
+function opacityFollowsPen(ex: Record<string, unknown> | undefined): boolean {
+  if (!ex) return false;
+  return ex.opacityControl === 'penPressure' || (ex.opacityControl === undefined && Array.isArray(ex.opacityCurve));
+}
+
+/** The pressure buttons beside Size and Opacity, as Photoshop has them — but
+ *  only for someone with a pen: they stay away until one has been seen since
+ *  the editor loaded (Compositor `BrushControls`, `PenInput`). */
+function syncPenButtons(tool: string = paint.tool): void {
+  const show = PenInput.seen && (tool === 'brush' || tool === 'eraser');
+  for (const id of ['lbl-pressure-size', 'lbl-pressure-opacity'] as const) {
+    const el = $(id) as HTMLElement | null;
+    if (el) el.hidden = !show;
+  }
 }
 
 {
@@ -797,11 +819,13 @@ function setToolUI(tool: string): void {
     ($(id) as HTMLElement).hidden = !bucketShow;
   }
   ($('lbl-persp-snap') as HTMLElement).hidden = tool !== 'brush';
-  // brush engine controls apply to both brush and eraser routes
+  // brush engine controls apply to both brush and eraser routes; the pressure
+  // buttons only once a pen has been seen
   const v2Show = tool === 'brush' || tool === 'eraser';
-  for (const id of ['lbl-flow', 'lbl-pressure-size', 'opt-v2-settings'] as const) {
+  for (const id of ['lbl-flow', 'opt-v2-settings'] as const) {
     ($(id) as HTMLElement).hidden = !v2Show;
   }
+  syncPenButtons(tool);
   $('lbl-opacity-name').textContent = STRENGTH_TOOLS.has(tool) ? '强度' : '不透明度';
   ($('opt-grad') as HTMLElement).hidden = tool !== 'gradient';
   ($('opt-view') as HTMLElement).hidden = !(tool === 'zoom' || tool === 'hand');
@@ -1103,8 +1127,8 @@ function wireCanvas(): void {
     if (paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
-        cloneTools.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
-        doc.handTrailMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        cloneTools.pointerMove(p.x, p.y, penPressure(e));
+        doc.handTrailMove(p.x, p.y, penPressure(e));
       }
       // always redraw: the sampling crosshair follows the pointer
       viewport.draw();
@@ -1121,8 +1145,8 @@ function wireCanvas(): void {
     if (paint.tool === 'color-replace' || paint.tool === 'background-eraser') {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
-        replaceTool.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
-        doc.handTrailMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        replaceTool.pointerMove(p.x, p.y, penPressure(e));
+        doc.handTrailMove(p.x, p.y, penPressure(e));
       }
       viewport.draw();
       return;
@@ -1130,8 +1154,8 @@ function wireCanvas(): void {
     if (paint.tool === 'history') {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
-        historyBrush.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
-        doc.handTrailMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        historyBrush.pointerMove(p.x, p.y, penPressure(e));
+        doc.handTrailMove(p.x, p.y, penPressure(e));
       }
       viewport.draw();
       return;
@@ -1139,8 +1163,8 @@ function wireCanvas(): void {
     if (paint.tool === 'pattern-stamp') {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
-        patternStamp.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
-        doc.handTrailMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        patternStamp.pointerMove(p.x, p.y, penPressure(e));
+        doc.handTrailMove(p.x, p.y, penPressure(e));
       }
       viewport.draw();
       return;
@@ -5717,6 +5741,17 @@ function wireV2BrushOptions(): void {
       saveBrushPrefsNow();
     });
   }
+  const po = document.getElementById('opt-pressure-opacity') as HTMLInputElement | null;
+  if (po) {
+    po.addEventListener('change', () => {
+      // the 设置 dialog's opacity control seen from the options bar: on is pen
+      // pressure; off is written as off, which wins over a drawn curve
+      paintState.v2Extras = { ...currentV2Extras(), opacityControl: po.checked ? 'penPressure' : 'off' };
+      saveBrushPrefsNow();
+    });
+  }
+  // the pressure buttons wait for a pen; a pen coming near the tablet counts
+  watchPenInput(window, () => syncPenButtons());
   const settingsBtn = document.getElementById('opt-v2-settings');
   settingsBtn?.addEventListener('click', () => {
     void import('./v2-brush-dialog.js').then(({ openV2BrushDialog }) => {

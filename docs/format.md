@@ -996,7 +996,11 @@ native engine's `strokePath` v2 op takes (`brush` object = the full paint
 spec: size/hardness/spacing/flow/opacity/shape dynamics/scattering/texture/
 dual brush/color dynamics/transfer/pose/smoothing/wet edges/airbrush, partial
 objects fill from defaults; bare points default to the mouse: pressure 1, no
-tilt). The jitter is a pure hash of `(seed, dab index, stream)`, so a record
+tilt). Since 2026-12-07 the editor writes a pen's pose as the pen reported it —
+`tiltX`/`tiltY` in −90..90, `rotation` in 0..360, `wheel` in 0..1, an axis at
+its rest value left out — so a hand-drawn stroke replays with its tilt; a
+mouse's or a finger's points carry `x, y, pressure` with the pressure 1, as
+before. The jitter is a pure hash of `(seed, dab index, stream)`, so a record
 re-paints bit-identically in any point chunking — items 36–38 (the agent
 paints with a human's channels; human strokes replay exactly). Files using
 the field claim `version: 13`.

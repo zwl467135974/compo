@@ -114,7 +114,7 @@
         "strokePath"
       ],
       "tool": null,
-      "ui": "工具栏「画笔」(B)；选项栏调大小/硬度/不透明度/流量",
+      "ui": "工具栏「画笔」(B)；选项栏调大小/硬度/不透明度/流量，见过笔之后多出「压感尺寸」「压感不透明度」两个勾选框；细调在「v2 设置…」",
       "when": "Add pixels, paint masks, draw freehand. On a mask it changes luminance, not colour.",
       "verify": "compo probe <dir> --at 100,20",
       "file": "brush.md"

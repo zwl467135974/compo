@@ -1,0 +1,85 @@
+/**
+ * Pen input for the paint tools: what a pointer event may tell the brush
+ * engines, and whether a pen has turned up at all.
+ *
+ * Only a pen's pressure is followed. Chromium reports 0.5 for a mouse while its
+ * button is held, and a touch's pressure is the digitizer's guess; both paint
+ * at full pressure, as they do in Photoshop and in the reference (Compositor
+ * v1.8.2 `CanvasView.penPressure` and its `PenPressureTests`).
+ *
+ * Pure functions over the event's fields, so Node tests need no DOM.
+ */
+
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+/** A pointer event's pressure as the engines take it: a pen's own, 1 for
+ *  anything else. A pen sample that carries no reading (0, NaN) keeps the old
+ *  rule and paints at full pressure — no tablet was at hand to say what a
+ *  driver sends for a zero, so that case was left as it was. */
+export function penPressure(e: Pick<PointerEvent, 'pointerType' | 'pressure'>): number {
+  if (e.pointerType !== 'pen') return 1;
+  return e.pressure > 0 && Number.isFinite(e.pressure) ? clamp(e.pressure, 0, 1) : 1;
+}
+
+/** The pen's pose on one sample, in the stroke record's own names (the engine
+ *  reads `tiltX`, `tiltY`, `rotation`, `wheel`; W3C Pointer Events `tiltX`,
+ *  `tiltY` in degrees, `twist` in degrees, `tangentialPressure` 0..1). Only
+ *  what a pen reported and what is not the rest pose, so a mouse's record
+ *  stays what it was. */
+export interface PenPose {
+  tiltX?: number;
+  tiltY?: number;
+  rotation?: number;
+  wheel?: number;
+}
+
+export function penPose(e: Pick<PointerEvent, 'pointerType' | 'tiltX' | 'tiltY' | 'twist' | 'tangentialPressure'>): PenPose | undefined {
+  if (e.pointerType !== 'pen') return undefined;
+  const pose: PenPose = {};
+  // two decimals: a record full of 53-bit floats reads as noise and replays no better;
+  // what rounds to nothing is not a reading
+  const round = (v: number): number => Math.round(v * 100) / 100;
+  const tiltX = round(clamp(e.tiltX, -90, 90));
+  const tiltY = round(clamp(e.tiltY, -90, 90));
+  const rotation = round(((e.twist % 360) + 360) % 360);
+  // the engine's resting wheel is 1 (a mouse's); a pen without a wheel reports 0, which is not a reading
+  const wheel = round(clamp(e.tangentialPressure, 0, 1));
+  if (Number.isFinite(e.tiltX) && tiltX !== 0) pose.tiltX = tiltX;
+  if (Number.isFinite(e.tiltY) && tiltY !== 0) pose.tiltY = tiltY;
+  if (Number.isFinite(e.twist) && rotation !== 0) pose.rotation = rotation;
+  if (Number.isFinite(e.tangentialPressure) && wheel > 0) pose.wheel = wheel;
+  return Object.keys(pose).length > 0 ? pose : undefined;
+}
+
+/** Whether a pen has been seen since the editor loaded, so the Brush's pressure
+ *  buttons show only for someone with one. A pen that comes near the tablet
+ *  counts, before it touches (its hover moves carry `pointerType: "pen"`).
+ *  Nothing is remembered between launches: with the tablet unplugged the
+ *  buttons stay away until a pen turns up again (Compositor `PenInput`). */
+export const PenInput = {
+  seen: false,
+};
+
+/** The surface `watchPenInput` listens on: `Window` in the editor, a plain
+ *  object with the two methods in tests. */
+export interface PenInputSurface {
+  addEventListener(type: string, listener: (e: Event) => void, capture?: boolean): void;
+  removeEventListener(type: string, listener: (e: Event) => void, capture?: boolean): void;
+}
+
+export function watchPenInput(target: PenInputSurface, onSeen?: () => void): void {
+  if (PenInput.seen) return;
+  const found = (e: Event): void => {
+    if ((e as PointerEvent).pointerType !== 'pen' || PenInput.seen) return;
+    PenInput.seen = true;
+    // once seen it stays seen until the page goes: nothing more to listen for
+    for (const kind of ['pointerdown', 'pointermove', 'pointerover']) target.removeEventListener(kind, found, true);
+    onSeen?.();
+  };
+  for (const kind of ['pointerdown', 'pointermove', 'pointerover']) target.addEventListener(kind, found, true);
+}
+
+/** Test support: forget every pen, as a reload does. */
+export function forgetPenInput(): void {
+  PenInput.seen = false;
+}

@@ -17,6 +17,7 @@ import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, shapeSubpaths, flatShapeAnchors, hitSubpathSegment, fittedBox, paintedBox, type PathAnchor } from './shape.js';
 import { evalRamp } from '../../src/paint/ramp.js';
+import { penPose, penPressure } from './pen-input.js';
 import type { Layer, LayerShape, ShapeSubpath } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
@@ -476,7 +477,9 @@ export class PaintTools {
       const diameter = Math.max(1, this.state.size / Math.max(local.scale, 1e-6));
       const params = { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask, selectionWidth: selW };
       const tip = { diameter, hardness: this.state.hardness };
-      const pressure = e.pressure > 0 ? e.pressure : 1;
+      // a pen's pressure and pose, or a mouse's full pressure (pen-input.ts)
+      const pressure = penPressure(e);
+      const pose = penPose(e);
     // 快速蒙版 (T14): brush/eraser paint INTO the mask store (red, doc
     // space) — the legacy Stroke engine, one branch of its own
     if (this.state.quickMask && (t === 'brush' || t === 'eraser') && this.qmStore) {
@@ -489,7 +492,7 @@ export class PaintTools {
       };
       const stroke = new Stroke(this.qmStore, params, { diameter: Math.max(1, this.state.size), hardness: this.state.hardness });
       this.qmStroke = { stroke };
-      const pressure = e.pressure > 0 ? e.pressure : 1;
+      const pressure = penPressure(e);
       stroke.lineTo(p.x, p.y, pressure);
       return true;
     }
@@ -559,7 +562,7 @@ export class PaintTools {
           this.smoothY = null;
           this.snapPrev = null;
           this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
-          v2.lineTo(local.x, local.y, pressure);
+          v2.lineTo(local.x, local.y, pressure, pose);
           return true;
         }
         // engine not loaded yet (or failed) — the legacy TS brush paints
@@ -695,7 +698,7 @@ export class PaintTools {
     const t = this.tool;
     if (this.qmStroke) {
       if ((e.buttons & 1) === 1 && (t === 'brush' || t === 'eraser')) {
-        const pressure = e.pressure > 0 ? e.pressure : 1;
+        const pressure = penPressure(e);
         this.qmStroke.stroke.lineTo(p.x, p.y, pressure);
       }
       return;
@@ -704,7 +707,7 @@ export class PaintTools {
     // 混色笔：只累积点（无实时预览）
     if (this.mixerStroke) {
       if ((e.buttons & 1) === 1 && t === 'brush') {
-        const pressure = e.pressure > 0 ? e.pressure : 1;
+        const pressure = penPressure(e);
         const m = this.doc.docToLocal(this.mixerStroke.layerId, p.x, p.y);
         if (m) this.mixerStroke.pts.push({ x: m.x, y: m.y, pressure });
       }
@@ -746,10 +749,10 @@ export class PaintTools {
             lx = mapped.x;
             ly = mapped.y;
           }
-          const pressure = ev.pressure > 0 ? ev.pressure : 1;
+          const pressure = penPressure(ev);
           this.stroke.points.push({ x: lx, y: ly, p: pressure });
           if (this.stroke.v2) {
-            this.stroke.v2.lineTo(lx, ly, pressure);
+            this.stroke.v2.lineTo(lx, ly, pressure, penPose(ev));
             continue;
           }
           this.applyStale(this.stroke.stroke.lineTo(lx, ly, pressure));

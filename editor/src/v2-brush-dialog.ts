@@ -1,16 +1,42 @@
 /**
  * v2 笔刷设置 dialog (T12): the paint-engine brush spec's dynamics sections
  * as editor controls — spacing, scattering (jitter/axes), shape dynamics
- * (size/angle jitter), per-channel response curves (size/opacity/flow, the
- * owner's item 1), taper, texture + image tips, dual brush, color dynamics,
- * wet edges, noise, and the built-in preset picker. Controls edit the
- * caller-owned extras object (paintState.v2Extras) in flat keys; tools2d
- * hands them to V2StrokeEngine, whose translateExtras reshapes them into the
- * engine's section-shaped brush JSON at stroke time.
+ * (size/angle jitter, minimum diameter, tilt scale, brush projection), Brush
+ * Pose, per-channel response curves (size/opacity/flow, the owner's item 1)
+ * each with its control (pen pressure / tilt / rotation / wheel, fade), taper,
+ * texture + image tips, dual brush, color dynamics, wet edges, noise, and the
+ * built-in preset picker. Controls edit the caller-owned extras object
+ * (paintState.v2Extras) in flat keys; tools2d hands them to V2StrokeEngine,
+ * whose translateExtras reshapes them into the engine's section-shaped brush
+ * JSON at stroke time.
  */
 
 import { openShell } from './dialogs.js';
 import { fcSample } from './v2-brush.js';
+
+/** 画笔姿态（引擎 brush.rs 的 `Pose`，serde camelCase）：固定的倾斜 / 笔杆角度 / 压力。 */
+export interface BrushPose {
+  enabled: boolean;
+  tiltX?: number;
+  tiltY?: number;
+  rotation?: number;
+  pressure?: number;
+  overrideTiltX?: boolean;
+  overrideTiltY?: boolean;
+  overrideRotation?: boolean;
+  overridePressure?: boolean;
+}
+
+/** 驱动一个通道的控制（引擎 `Control`，去掉只属于角度的两个方向控制）。 */
+const CONTROLS = ['off', 'fade', 'penPressure', 'penTilt', 'stylusWheel', 'rotation'] as const;
+const SIZE_CONTROLS: ReadonlyArray<readonly [string, string]> = [
+  ['off', '关'], ['penPressure', '笔压力'], ['fade', '渐隐（出锋）'], ['penTilt', '笔倾斜'], ['rotation', '笔杆旋转'], ['stylusWheel', '滚轮'],
+];
+const CHANNEL_CONTROLS: ReadonlyArray<readonly [string, string]> = [
+  ['off', '关'], ['penPressure', '笔压力'], ['penTilt', '笔倾斜'], ['rotation', '笔杆旋转'], ['stylusWheel', '滚轮'],
+];
+/** 一份预设里的控制值；不认识的按没选处理。 */
+const controlOf = (v: unknown): string | undefined => (typeof v === 'string' && (CONTROLS as readonly string[]).includes(v) ? v : undefined);
 
 export interface V2Extras {
   spacing?: number;
@@ -24,11 +50,20 @@ export interface V2Extras {
   sizeCurve?: [number, number][];
   opacityCurve?: [number, number][];
   flowCurve?: [number, number][];
-  /** 'off' | 'penPressure' | 'fade'（Fade = 渐隐出锋） */
+  /** 驱动该通道的控制：'off' | 'penPressure' | 'penTilt' | 'stylusWheel' | 'rotation'，
+   *  尺寸另有 'fade'（渐隐出锋）。倾斜、笔杆旋转、滚轮只有笔才有（pen-input.ts）。 */
   sizeControl?: string;
   opacityControl?: string;
   flowControl?: string;
   fadeSteps?: number;
+  /** Photoshop 的最小直径（0..1）：控制与抖动最多把笔尖收到这个比例 */
+  sizeMinimum?: number;
+  /** 倾斜缩放 0..2（0–200 %）：尺寸控制取「笔倾斜」时，笔越平笔尖越扁 */
+  tiltScale?: number;
+  /** 画笔投影：笔尖顺着倾斜方向透视缩短、跟着笔杆转动 */
+  brushProjection?: boolean;
+  /** 画笔姿态：用固定值代替数位板的输入，每个轴一个替代开关（引擎 `pose`，原样透传） */
+  pose?: BrushPose;
   hueJitter?: number;
   saturationJitter?: number;
   /** 对数空间间距 (T19)：按半径计步（大笔尖步数减半） */
@@ -249,7 +284,8 @@ export function openV2BrushDialog(
   const { body, close } = openShell('v2 笔刷设置');
   const ex: V2Extras = { ...extras };
   const syncs: Array<() => void> = []; // control refresh after a preset pick
-  const pct = (v: number): string => `${Math.round(v * 100)}%`;
+  // a slider's readout: every percent slider here already works in percent (10, not 0.1)
+  const pct = (v: number): string => `${Math.round(v)}%`;
 
   const checkbox = (label: string, get: () => boolean, set: (v: boolean) => void, parent: HTMLElement = body): HTMLInputElement => {
     const row = document.createElement('label');
@@ -346,15 +382,20 @@ export function openV2BrushDialog(
     const sdAngle = (sd.angle ?? {}) as Record<string, unknown>;
     ex.sizeJitter = typeof sdSize.jitter === 'number' ? sdSize.jitter : 0;
     ex.angleJitter = typeof sdAngle.jitter === 'number' ? sdAngle.jitter : 0;
-    ex.sizeControl = sdSize.control === 'fade' ? 'fade' : sdSize.control === 'penPressure' || b.pressureSize === true ? 'penPressure' : 'off';
+    // the controls as the engine wrote them; a size row with no control reads as the pressureSize shortcut's answer
+    ex.sizeControl = controlOf(sdSize.control) ?? (b.pressureSize === true ? 'penPressure' : 'off');
     ex.fadeSteps = typeof sdSize.fadeSteps === 'number' ? sdSize.fadeSteps : 60;
     ex.sizeCurve = Array.isArray(sdSize.curve) ? (sdSize.curve as [number, number][]) : undefined;
+    ex.sizeMinimum = typeof sdSize.minimum === 'number' ? sdSize.minimum : 0;
+    ex.tiltScale = typeof sd.tiltScale === 'number' ? sd.tiltScale : 0;
+    ex.brushProjection = sd.brushProjection === true;
+    ex.pose = typeof b.pose === 'object' && b.pose !== null ? { ...(b.pose as BrushPose) } : undefined;
     const tr = sec('transfer');
     const trOp = (tr.opacity ?? {}) as Record<string, unknown>;
     const trFlow = (tr.flow ?? {}) as Record<string, unknown>;
-    ex.opacityControl = trOp.control === 'penPressure' ? 'penPressure' : 'off';
+    ex.opacityControl = controlOf(trOp.control) ?? 'off';
     ex.opacityCurve = Array.isArray(trOp.curve) ? (trOp.curve as [number, number][]) : undefined;
-    ex.flowControl = trFlow.control === 'penPressure' ? 'penPressure' : 'off';
+    ex.flowControl = controlOf(trFlow.control) ?? 'off';
     ex.flowCurve = Array.isArray(trFlow.curve) ? (trFlow.curve as [number, number][]) : undefined;
     const cdy = sec('colorDynamics');
     ex.hueJitter = typeof cdy.hueJitter === 'number' ? cdy.hueJitter : 0;
@@ -562,7 +603,11 @@ export function openV2BrushDialog(
   });
 
   // ---- 出锋（渐隐）：尺寸控制 Fade + 步数 ----
-  select('尺寸控制', [['off', '关'], ['penPressure', '笔压力'], ['fade', '渐隐（出锋）']], () => ex.sizeControl ?? 'off', (v) => { ex.sizeControl = v; });
+  // the same key as the 尺寸曲线 row's own select below: one change refreshes both reads
+  select('尺寸控制', SIZE_CONTROLS, () => ex.sizeControl ?? 'off', (v) => {
+    ex.sizeControl = v;
+    syncs.forEach((f) => f());
+  });
   const fadeRow = document.createElement('label');
   fadeRow.className = 'dlg-row';
   fadeRow.innerHTML = '<span>出锋长度（步）</span>';
@@ -579,10 +624,15 @@ export function openV2BrushDialog(
   syncs.push(() => {
     fadeSteps.value = String(ex.fadeSteps ?? 60);
   });
+  // ---- 形状动态里跟控制一起读的三项（引擎 Shape Dynamics）：最小直径、倾斜缩放、画笔投影 ----
+  hint('最小直径：控制与抖动最多把笔尖收到这个比例。倾斜缩放与画笔投影在尺寸控制取「笔倾斜」时起作用：笔越平笔尖越扁；投影让笔尖顺着倾斜方向缩短、跟着笔杆转动。');
+  slider('最小直径 %', 0, 100, () => Math.round((ex.sizeMinimum ?? 0) * 100), (v) => { ex.sizeMinimum = v / 100; });
+  slider('倾斜缩放 %', 0, 200, () => Math.round((ex.tiltScale ?? 0) * 100), (v) => { ex.tiltScale = v / 100; });
+  checkbox('画笔投影（笔尖随倾斜透视缩短、跟笔杆转动）', () => ex.brushProjection === true, (v) => { ex.brushProjection = v; });
 
   // ---- 逐通道响应曲线（第 1 条：每通道一条可编辑映射曲线）----
   const curveSection = details('逐通道曲线');
-  hint('曲线把控制输入（笔压力 / 渐隐）映射到该通道的输出；控制为关时曲线不生效。拖点编辑，空白处点击加点，双击去点。', curveSection);
+  hint('曲线把控制输入（笔压力 / 笔倾斜 / 笔杆旋转 / 滚轮 / 渐隐）映射到该通道的输出；控制为关时曲线不生效。拖点编辑，空白处点击加点，双击去点。只有笔带笔压与姿态：鼠标、触摸照常落满。', curveSection);
   const curveRow = (label: string, keyCurve: 'sizeCurve' | 'opacityCurve' | 'flowCurve', ctrlOpts: ReadonlyArray<readonly [string, string]>, keyCtrl: 'sizeControl' | 'opacityControl' | 'flowControl'): void => {
     const head = document.createElement('div');
     head.className = 'dlg-row';
@@ -597,6 +647,8 @@ export function openV2BrushDialog(
     sel.value = (ex[keyCtrl] as string | undefined) ?? 'off';
     sel.addEventListener('change', () => {
       (ex[keyCtrl] as string | undefined) = sel.value;
+      // 尺寸控制 above is the same key when this is the size row: refresh every read
+      syncs.forEach((f) => f());
     });
     const reset = document.createElement('button');
     reset.textContent = '线性';
@@ -618,9 +670,64 @@ export function openV2BrushDialog(
       sel.value = (ex[keyCtrl] as string | undefined) ?? 'off';
     });
   };
-  curveRow('尺寸曲线', 'sizeCurve', [['off', '关'], ['penPressure', '笔压力'], ['fade', '渐隐']], 'sizeControl');
-  curveRow('不透明度曲线', 'opacityCurve', [['off', '关'], ['penPressure', '笔压力']], 'opacityControl');
-  curveRow('流量曲线', 'flowCurve', [['off', '关'], ['penPressure', '笔压力']], 'flowControl');
+  curveRow('尺寸曲线', 'sizeCurve', SIZE_CONTROLS, 'sizeControl');
+  curveRow('不透明度曲线', 'opacityCurve', CHANNEL_CONTROLS, 'opacityControl');
+  curveRow('流量曲线', 'flowCurve', CHANNEL_CONTROLS, 'flowControl');
+
+  // ---- 画笔姿态：固定的倾斜 / 笔杆角度 / 压力代替数位板的输入（引擎 Brush Pose）----
+  const poseSection = details('画笔姿态');
+  hint('没有数位板也能试笔的姿态：每个轴勾上「替代」就用这里的固定值，不勾用笔的实时值。这是笔刷规格的一部分，由引擎施加——回放与落笔一致。', poseSection);
+  const pose = (): Record<string, unknown> => (ex.pose ?? {}) as unknown as Record<string, unknown>;
+  const setPose = (patch: Partial<BrushPose>): void => {
+    ex.pose = { ...pose(), ...patch } as BrushPose;
+  };
+  const deg = (v: number): string => `${Math.round(v)}°`;
+  const poseAxis = (
+    label: string,
+    key: 'tiltX' | 'tiltY' | 'rotation' | 'pressure',
+    flag: 'overrideTiltX' | 'overrideTiltY' | 'overrideRotation' | 'overridePressure',
+    min: number,
+    max: number,
+    dflt: number,
+    toSlider: (stored: number) => number,
+    toStored: (slider: number) => number,
+    fmt: (v: number) => string,
+  ): void => {
+    const stored = (): number => {
+      const v = pose()[key];
+      return typeof v === 'number' && Number.isFinite(v) ? (v as number) : dflt;
+    };
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.title = '替代：用这个固定值，不用笔的实时值';
+    box.addEventListener('change', () => setPose({ [flag]: box.checked }));
+    const name = document.createElement('span');
+    name.textContent = label;
+    const range = document.createElement('input');
+    range.type = 'range';
+    range.min = String(min);
+    range.max = String(max);
+    const out = document.createElement('span');
+    range.addEventListener('input', () => {
+      out.textContent = fmt(Number(range.value));
+      // a value set by hand is meant to be used: the axis is overridden and the pose is on
+      setPose({ [key]: toStored(Number(range.value)), [flag]: true, enabled: true });
+    });
+    row.append(box, name, range, out);
+    poseSection.append(row);
+    syncs.push(() => {
+      box.checked = pose()[flag] === true;
+      range.value = String(Math.round(toSlider(stored())));
+      out.textContent = fmt(Number(range.value));
+    });
+  };
+  checkbox('启用', () => pose().enabled === true, (v) => setPose({ enabled: v }), poseSection);
+  poseAxis('倾斜 X', 'tiltX', 'overrideTiltX', -90, 90, 0, (v) => v, (v) => v, deg);
+  poseAxis('倾斜 Y', 'tiltY', 'overrideTiltY', -90, 90, 0, (v) => v, (v) => v, deg);
+  poseAxis('笔杆旋转', 'rotation', 'overrideRotation', 0, 359, 0, (v) => v, (v) => v, deg);
+  poseAxis('压力', 'pressure', 'overridePressure', 0, 100, 100, (v) => Math.round(v * 100), (v) => v / 100, (v) => `${Math.round(v)}%`);
 
   // ---- 间距 / 散布 / 抖动 / 湿边 / 噪点 ----
   checkbox('间距（关 = 速度间距）', () => ex.spacingEnabled !== false, (v) => { ex.spacingEnabled = v; });

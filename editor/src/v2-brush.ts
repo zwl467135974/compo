@@ -25,6 +25,7 @@
  */
 import { RasterStore, TILE, tileKey } from '../../src/paint/tiles.js';
 import { loadPaintEngine, type PaintEngine, type PaintSession, type PaintDamage, type LiveStroke } from './paint-engine.js';
+import { type PenPose } from './pen-input.js';
 import { maskPlane, type SelectionRle } from '../../src/paint/stroke-context.js';
 
 /** Pre-warmed at editor boot; null until resolved (or on failure). */
@@ -63,6 +64,11 @@ export interface V2BrushSpec {
 }
 
 const clamp01 = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+
+/** What may drive a dynamic (the engine's `Control`, minus the two direction
+ *  controls, which are angle's alone). */
+const CONTROLS = new Set(['off', 'fade', 'penPressure', 'penTilt', 'stylusWheel', 'rotation']);
+const isControl = (v: unknown): v is string => typeof v === 'string' && CONTROLS.has(v);
 
 /**
  * Sample the engine's monotone cubic (Fritsch–Carlson) through `raw` —
@@ -133,7 +139,8 @@ export function fcSample(raw: [number, number][], steps: number): [number, numbe
  * The dialog's flat extras keys → the engine's section-shaped brush JSON
  * (serde camelCase). Every dynamics section carries `enabled: true` when
  * written — the engine gates each section on it. A drawn curve implies its
- * control (pen pressure), since a curve without a control never applies.
+ * control (pen pressure), since a curve without a control never applies —
+ * unless the control was set to off, which is written as such and wins.
  * Exported for the tests.
  */
 export function translateExtras(ex: Record<string, unknown>): Record<string, unknown> {
@@ -146,21 +153,24 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
   }
   if (ex.spacingEnabled === false) out.spacingEnabled = false;
 
-  // Shape dynamics: size/angle jitter, size control (fade / pen pressure), size curve
+  // Shape dynamics: size/angle jitter, size control (fade / pen pressure / pen
+  // tilt / barrel rotation / wheel), size curve, minimum, tilt scale, projection
   const sizeDyn: Record<string, unknown> = {};
   const sd: Record<string, unknown> = {};
   if (num('sizeJitter') !== undefined) sizeDyn.jitter = clamp01(ex.sizeJitter);
-  if (ex.sizeControl === 'fade') {
-    sizeDyn.control = 'fade';
-    sizeDyn.fadeSteps = Math.round(num('fadeSteps') ?? 60);
-  } else if (ex.sizeControl === 'penPressure') {
-    // the full Shape Dynamics row, not the pressureSize shortcut — it wins
-    // over it in the engine and carries the curve
-    sizeDyn.control = 'penPressure';
-  }
+  // the control as chosen, written as chosen: an explicit 'off' must win over
+  // "a drawn curve implies its control" below
+  if (isControl(ex.sizeControl)) sizeDyn.control = ex.sizeControl;
+  if (ex.sizeControl === 'fade') sizeDyn.fadeSteps = Math.round(num('fadeSteps') ?? 60);
+  // Photoshop's Minimum Diameter: how far the control and the jitter may thin the tip
+  if (num('sizeMinimum') !== undefined) sizeDyn.minimum = clamp01(ex.sizeMinimum);
   if (Array.isArray(ex.sizeCurve) && ex.sizeCurve.length >= 2) {
     sizeDyn.curve = ex.sizeCurve;
-    if (!sizeDyn.control) sizeDyn.control = 'penPressure';
+    if (!sizeDyn.control) {
+      // the full Shape Dynamics row, not the pressureSize shortcut — it wins
+      // over it in the engine and carries the curve
+      sizeDyn.control = 'penPressure';
+    }
   }
   if (Object.keys(sizeDyn).length > 0) {
     sd.enabled = true;
@@ -169,6 +179,16 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
   if (num('angleJitter') !== undefined) {
     sd.enabled = true;
     sd.angle = { jitter: clamp01(ex.angleJitter) };
+  }
+  // Tilt Scale (0..2 = 0–200 %) and Brush Projection: the engine reads them
+  // when a tilt is in play — a pen's, or Brush Pose's
+  if (num('tiltScale') !== undefined) {
+    sd.enabled = true;
+    sd.tiltScale = Math.min(2, Math.max(0, ex.tiltScale as number));
+  }
+  if (ex.brushProjection === true) {
+    sd.enabled = true;
+    sd.brushProjection = true;
   }
   if (Object.keys(sd).length > 0) out.shapeDynamics = sd;
 
@@ -188,7 +208,7 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
   // Transfer: opacity/flow controls + curves
   const dyn = (ctrlKey: string, curveKey: string): Record<string, unknown> | null => {
     const d: Record<string, unknown> = {};
-    if (ex[ctrlKey] === 'penPressure') d.control = 'penPressure';
+    if (isControl(ex[ctrlKey])) d.control = ex[ctrlKey];
     if (Array.isArray(ex[curveKey]) && (ex[curveKey] as unknown[]).length >= 2) {
       d.curve = ex[curveKey];
       if (!d.control) d.control = 'penPressure';
@@ -257,11 +277,25 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
   return out;
 }
 
+/** One sample as the engine was fed it. `pressure` is always there; the pose
+ *  fields are written only when a pen reported them and they are not the rest
+ *  pose, so a mouse's record reads exactly as it did before (the record's
+ *  point shape has carried them since format v13). */
+export interface V2StrokePoint {
+  x: number;
+  y: number;
+  pressure: number;
+  tiltX?: number;
+  tiltY?: number;
+  rotation?: number;
+  wheel?: number;
+}
+
 /** One stroke's replay record (v13 strokes-as-data): the exact brush JSON
  *  the engine ran (seed pinned) + the points fed. */
 export interface V2StrokeRecord {
   brush: Record<string, unknown>;
-  points: Array<{ x: number; y: number; pressure: number }>;
+  points: V2StrokePoint[];
   seed: number;
   /** Present when the stroke painted with symmetry — a replay without it
    *  would render only one side. */
@@ -313,19 +347,17 @@ function unionDmg(a: PaintDamage, b: PaintDamage): PaintDamage {
 /** All reflected point sets — port of PresetSymmetry::reflected_passes:
  *  one per axis direction, plus the central inversion for dual. Pass i of
  *  the live mirrors corresponds to entry i. */
-export function mirrorPasses(
-  points: Array<{ x: number; y: number; pressure: number }>,
-  sym: V2Symmetry,
-): Array<Array<{ x: number; y: number; pressure: number }>> {
-  const reflect = (p: { x: number; y: number; pressure: number }, d: [number, number]) => {
+export function mirrorPasses(points: V2StrokePoint[], sym: V2Symmetry): V2StrokePoint[][] {
+  // the position is reflected; the pressure and the pose ride along unchanged
+  const reflect = (p: V2StrokePoint, d: [number, number]): V2StrokePoint => {
     const dx = p.x - sym.center[0];
     const dy = p.y - sym.center[1];
     const along = dx * d[0] + dy * d[1];
-    return { x: sym.center[0] + 2 * along * d[0] - dx, y: sym.center[1] + 2 * along * d[1] - dy, pressure: p.pressure };
+    return { ...p, x: sym.center[0] + 2 * along * d[0] - dx, y: sym.center[1] + 2 * along * d[1] - dy };
   };
   const copies = symmetryDirections(sym.mode, sym.rotation).map((d) => points.map((p) => reflect(p, d)));
   if (sym.mode === 'dual') {
-    copies.push(points.map((p) => ({ x: 2 * sym.center[0] - p.x, y: 2 * sym.center[1] - p.y, pressure: p.pressure })));
+    copies.push(points.map((p) => ({ ...p, x: 2 * sym.center[0] - p.x, y: 2 * sym.center[1] - p.y })));
   }
   return copies;
 }
@@ -461,7 +493,7 @@ export class V2StrokeEngine {
   private readonly mirrors: LiveStroke[];
   /** The exact union re-render's tiles (filled at finish by commitExact). */
   private exactTiles: Map<string, Uint8ClampedArray> | null = null;
-  private readonly pts: Array<{ x: number; y: number; pressure: number }> = [];
+  private readonly pts: V2StrokePoint[] = [];
   private readonly baselines = new Map<string, Uint8ClampedArray>();
   private readonly touched = new Set<string>();
   private lastX: number | null = null;
@@ -526,12 +558,15 @@ export class V2StrokeEngine {
 
 
   /** Feed one pointer sample; composites the changed tiles and hands them to
-   *  `onTiles`. Mirrors GpuStrokeEngine.lineTo. */
-  lineTo(x: number, y: number, pressure = 1): void {
+   *  `onTiles`. Mirrors GpuStrokeEngine.lineTo. `pose` is what a pen reported
+   *  (`penPose`); it reaches the live renderers and the record alike, so a
+   *  replay sees the stroke the engine saw. */
+  lineTo(x: number, y: number, pressure = 1, pose?: PenPose): void {
     if (this.broken) return;
     try {
-      const pts = [{ x, y, pressure }];
-      this.pts.push({ x, y, pressure });
+      const sample: V2StrokePoint = pose ? { x, y, pressure, ...pose } : { x, y, pressure };
+      const pts = [sample];
+      this.pts.push(sample);
       this.ls.push(pts);
       // the mirror passes get their reflected feed (each pass's own Smoother
       // smooths it — replay-exact again)
