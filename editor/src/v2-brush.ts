@@ -20,8 +20,8 @@
  * 'mask'`) seeds from the normalized opaque gray mask plane (`maskPlane`),
  * paints under the transparency lock with the colour's luma (the eraser a
  * black brush), and carries `target: 'mask'` without `lockAlpha`. Only a
- * mask stroke with mixer/grain enabled, or a selection too large to carry,
- * falls back to the TS engine. The buffer seeds from store.peek tiles.
+ * mask stroke with mixer/grain enabled, or a selection too large for both
+ * delta1 and zlib, falls back to the TS engine. The buffer seeds from store.peek tiles.
  */
 import { RasterStore, TILE, tileKey } from '../../src/paint/tiles.js';
 import { loadPaintEngine, type PaintEngine, type PaintSession, type PaintDamage, type LiveStroke } from './paint-engine.js';

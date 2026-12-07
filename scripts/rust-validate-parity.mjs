@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas } from '@napi-rs/canvas';
+import { deflateSync } from 'node:zlib';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const RUST = join(repo, 'engine-rs', 'target', 'release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
@@ -101,7 +102,11 @@ refuse(make('lock-false', { version: 27, layers: [{ ...image, strokes: [{ ...loc
 // a record's selection by its shape (2026-12-01): both validators read it as the TS loader does
 const plainStroke = { brush: { size: 8, hardness: 1 }, points: [{ x: 4, y: 4 }], seed: 1 };
 const selection = { w: 4, h: 4, enc: 'delta1', data: 'A/8AAwAAAA==' }; // a 4×4 plane, every pixel selected
+const zlibSelection = { w: 4, h: 4, enc: 'zlib', data: deflateSync(Buffer.alloc(16, 255)).toString('base64') };
 agree(make('v27-sel', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection }] }] }), 'a v27 document with a stroke record carrying a selection');
+agree(make('v29-zlib-sel', { version: 29, layers: [{ ...image, strokes: [{ ...plainStroke, selection: zlibSelection }] }] }), 'a v29 document with a zlib selection');
+refuse(make('v28-zlib-sel', { version: 28, layers: [{ ...image, strokes: [{ ...plainStroke, selection: zlibSelection }] }] }), 'a zlib selection at v28', /needs version 29/);
+refuse(make('zlib-sel-garbage', { version: 29, layers: [{ ...image, strokes: [{ ...plainStroke, selection: { ...zlibSelection, data: '!!!!' } }] }] }), 'a zlib selection that is not base64', /zlib plane/);
 refuse(make('sel-enc', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection: { ...selection, enc: 'zip' } }] }] }), 'a stroke record whose selection is in an encoding this build cannot read', /not known here/);
 refuse(make('sel-garbage', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection: { ...selection, data: '!!!!' } }] }] }), 'a stroke record whose selection is not base64', /delta1 plane/);
 refuse(make('sel-torn', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection: { ...selection, data: 'A/8AAwAA' } }] }] }), 'a stroke record whose selection is a torn plane', /delta1 plane/);
@@ -116,8 +121,9 @@ refuse(make('solid-bare', { version: 26, layers: [{ id: 'flat', kind: 'solid' }]
 refuse(make('solid-colour', { version: 26, layers: [{ id: 'flat', kind: 'solid', solid: { color: [1, 2, 300] } }] }), 'a solid layer with a colour past 255', /solid/);
 // where both must agree on the ceiling, and on a mask stroke's record's place
 agree(make('v28', { version: 28, layers: [image] }), 'a v28 document');
-refuse(make('v29', { version: 29, layers: [image] }), 'a version past the current one', /version must be 1\.\.28/);
-refuse(make('v0', { version: 0, layers: [image] }), 'no version at all worth the name', /version must be 1\.\.28/);
+agree(make('v29', { version: 29, layers: [image] }), 'a v29 document');
+refuse(make('v30', { version: 30, layers: [image] }), 'a version past the current one', /version must be 1\.\.29/);
+refuse(make('v0', { version: 0, layers: [image] }), 'no version at all worth the name', /version must be 1\.\.29/);
 agree(make('mask-in-strokes-v28', { version: 28, layers: [{ ...image, strokes: [{ ...plainStroke, target: 'mask' }] }] }), "a mask stroke's record inside a layer's strokes at v28");
 refuse(make('mask-in-strokes-v27', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, target: 'mask' }] }] }), "a mask stroke's record inside a layer's strokes at v27", /needs version 28/);
 refuse(make('missing-file', { version: 26, layers: [{ ...image, imageFile: 'images/none.png' }] }), 'a layer whose file is not there', /none\.png/);

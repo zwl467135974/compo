@@ -725,13 +725,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                             ro.insert("by".into(), serde_json::json!("agent"));
                         }
                     }
-                    let want = if crate::paint::stroke_context::is_mask_record(&record) {
-                        crate::paint::stroke_context::MASK_VERSION
-                    } else if crate::paint::stroke_context::carries_context(&record) {
-                        crate::paint::stroke_context::CONTEXT_VERSION
-                    } else {
-                        13
-                    };
+                    let want = crate::paint::stroke_context::record_version_required(&record).max(13);
                     let li2 = find_idx(layers_mut(m), &id);
                     let lobj = layers_mut(m)[li2].as_object_mut().unwrap();
                     let strokes = lobj.entry("strokes".to_string()).or_insert_with(|| serde_json::Value::Array(vec![]));
@@ -1223,14 +1217,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     // the lock written only as true, the selection a plane the engine reads, target only "mask"
                     for p in crate::paint::stroke_context::context_problems(st, &format!("setStrokes: strokes[{si}]")) { fail(&p); }
                 }
-                // 28 for mask records, 27 for context, else 13
-                let want = if arr.iter().any(crate::paint::stroke_context::is_mask_record) {
-                    crate::paint::stroke_context::MASK_VERSION
-                } else if arr.iter().any(crate::paint::stroke_context::carries_context) {
-                    crate::paint::stroke_context::CONTEXT_VERSION
-                } else {
-                    13
-                };
+                // 29 for a zlib selection, 28 for mask records, 27 for context, else 13
+                let want = crate::paint::stroke_context::records_version_required(arr.iter()).max(13);
                 let li2 = find_idx(layers_mut(m), &id);
                 layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(arr.clone()));
                 let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -1293,14 +1281,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 }
                 for p in crate::paint::stroke_context::context_problems(st, &format!("addStrokes: strokes[{si}]")) { fail(&p); }
             }
-            // 28 for mask records, 27 for context, else 13
-            let want = if arr.iter().any(crate::paint::stroke_context::is_mask_record) {
-                crate::paint::stroke_context::MASK_VERSION
-            } else if arr.iter().any(crate::paint::stroke_context::carries_context) {
-                crate::paint::stroke_context::CONTEXT_VERSION
-            } else {
-                13
-            };
+            // 29 for a zlib selection, 28 for mask records, 27 for context, else 13
+            let want = crate::paint::stroke_context::records_version_required(arr.iter()).max(13);
             let li2 = find_idx(layers_mut(m), &id);
             let mut combined = layers_mut(m)[li].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
             combined.extend(arr.iter().cloned());
@@ -1361,13 +1343,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 }
                 for p in crate::paint::stroke_context::context_problems(st, &format!("replayRevision: strokes[{si}]")) { fail(&p); }
             }
-            let want = if arr.iter().any(crate::paint::stroke_context::is_mask_record) {
-                crate::paint::stroke_context::MASK_VERSION
-            } else if arr.iter().any(crate::paint::stroke_context::carries_context) {
-                crate::paint::stroke_context::CONTEXT_VERSION
-            } else {
-                13
-            };
+            let want = crate::paint::stroke_context::records_version_required(arr.iter()).max(13);
             let mut combined = existing;
             combined.extend(arr.iter().cloned());
             let li2 = find_idx(layers_mut(m), &id);

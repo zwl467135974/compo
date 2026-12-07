@@ -153,7 +153,7 @@ await test('an engine record may carry its context; a broken one is refused nami
   const good = { brush: {}, points: [{ x: 1, y: 2 }], seed: 1, lockAlpha: true, selection: encodeSelection(half, 4, 4) };
   assert(handStrokeProblem(good) === null, `a carried context: ${handStrokeProblem(good)}`);
   assert(/lockAlpha must be true/.test(handStrokeProblem({ ...good, lockAlpha: false }) ?? ''), 'lockAlpha is written only as true');
-  assert(/enc "zlib" is not known here/.test(handStrokeProblem({ ...good, selection: { w: 4, h: 4, enc: 'zlib', data: 'AAAA' } }) ?? ''), 'an encoding this build cannot read');
+  assert(/enc "brotli" is not known here/.test(handStrokeProblem({ ...good, selection: { w: 4, h: 4, enc: 'brotli', data: 'AAAA' } }) ?? ''), 'an encoding this build cannot read');
   const sel = good.selection!;
   assert(/selection\.data/.test(handStrokeProblem({ ...good, selection: { ...sel, data: sel.data.slice(0, 3) } }) ?? ''), 'a torn plane');
 });

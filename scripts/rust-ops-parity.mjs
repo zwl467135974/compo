@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { deflateSync } from 'node:zlib';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const RUST = join(repo, 'engine-rs', 'target', 'release', 'compo-rs.exe');
@@ -271,6 +272,7 @@ try {
     const red8 = { brush: { size: 16, hardness: 1, spacing: 0.02, color: [220, 40, 90] }, points: [{ x: 15, y: 65 }, { x: 105, y: 65 }], seed: 7 };
     // a 120×90 plane, every pixel selected: the record form src/paint/stroke-context.ts gives
     const selected = { ...plain, selection: { w: 120, h: 90, enc: 'delta1', data: 'A/8AdwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' } };
+    const selectedZlib = { ...plain, selection: { w: 120, h: 90, enc: 'zlib', data: deflateSync(Buffer.alloc(120 * 90, 255)).toString('base64') } };
     /** both engines on one batch over a fresh `version` document: what each wrote, or said */
     const both = (ops, version) => ['ts', 'rs'].map((engine) => {
       const dir = join(T, `lib-${engine}-${n++}`);
@@ -287,6 +289,13 @@ try {
     });
     const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
     const shape = (r) => `exit ${r.status}, version ${r.version}, png ${r.png?.length ?? 'none'}B, strokes ${JSON.stringify(r.strokes)}`;
+    {
+      const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [selectedZlib] }], 13);
+      check(t.status === 0 && r.status === 0 && t.version === 29 && r.version === 29 && t.strokes?.[0]?.selection?.enc === 'zlib' && r.strokes?.[0]?.selection?.enc === 'zlib',
+        'addStrokes: a zlib selection takes a v13 document to 29 on both engines', `${shape(t)}\n      rust: ${shape(r)}`);
+      check(Boolean(t.png && r.png && t.png.equals(r.png)),
+        'addStrokes: zlib selection replays to byte-identical PNG across the engines', `ts ${t.png?.length}B, rust ${r.png?.length}B`);
+    }
     {
       const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [{ ...plain, lockAlpha: true }] }], 13);
       check(t.status === 0 && r.status === 0 && t.version === 27 && r.version === 27 && t.strokes?.[0]?.lockAlpha === true && r.strokes?.[0]?.lockAlpha === true,

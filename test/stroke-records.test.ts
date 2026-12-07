@@ -26,6 +26,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { PaintTools, type SessionStrokeRecord } from '../editor/src/tools2d.js';
 import { replayDensity } from '../src/paint/hand-strokes.js';
@@ -309,9 +310,9 @@ await test('the records that carry a context — lock, selection, both, eraser, 
 
 await test('a selection too large to carry is the density brush\'s, and its record says so', () => {
   const S = 600;
-  // noise over half the plane: delta1 cannot run-length it under the cap
-  const sel = new Uint8Array(S * S);
-  for (let i = 0; i < sel.length; i++) sel[i] = ((i * 1103515245 + 12345) >>> 0) % 100 < 50 ? 255 : 0;
+  // full-entropy bytes: delta1 and zlib both stay over the cap (a patterned noise does
+  // not — zlib carries the LCG's 0/255 in about 1 % of its size)
+  const sel = new Uint8Array(randomBytes(S * S));
   assert(encodeSelection(sel, S, S) === null, 'the fixture: this selection is over the cap');
   const h = harness({ sel, size: S });
   h.paint.setTool('brush');

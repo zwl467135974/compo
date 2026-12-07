@@ -9,7 +9,7 @@ use std::path::Path;
 pub const CANVAS_SIDE: f64 = 30000.0;
 /// The newest format this validator knows — the TS validator's ceiling
 /// (`FORMAT_VERSION` in src/types.ts): a bump is one edit there and one here.
-const FORMAT_VERSION: u64 = 28;
+const FORMAT_VERSION: u64 = 29;
 const MAX_LAYERS: usize = 10_000;
 const MAX_CURVE_POINTS: usize = 32;
 const ANIM_MAX_FRAMES: usize = 1024;
@@ -644,6 +644,11 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                 };
                 // the lock written only as true, the selection a plane this build reads, and a mask record needs v28 (as the TS loader checks them)
                 issues.extend(crate::paint::stroke_context::context_problems(st, &sl));
+                if st.get("selection").map(crate::paint::stroke_context::selection_is_zlib).unwrap_or(false)
+                    && version < crate::paint::stroke_context::ZLIB_VERSION
+                {
+                    issues.push(format!("{sl}: a zlib selection on a stroke record needs version 29 (a reader before it would not know how to decode the selection)"));
+                }
                 if crate::paint::stroke_context::carries_context(st) && version < crate::paint::stroke_context::CONTEXT_VERSION {
                     issues.push(format!("{sl}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)"));
                 }
@@ -1757,6 +1762,13 @@ fn validate_revisions(
                     } else {
                         for p in crate::paint::stroke_context::context_problems(st, &sw) {
                             issues.push(p);
+                        }
+                        if st.get("selection").map(crate::paint::stroke_context::selection_is_zlib).unwrap_or(false)
+                            && doc_version < crate::paint::stroke_context::ZLIB_VERSION as i64
+                        {
+                            issues.push(format!(
+                                "{sw}: a zlib selection on a stroke record needs version 29 (a reader before it would not know how to decode the selection)"
+                            ));
                         }
                         if crate::paint::stroke_context::carries_context(st)
                             && doc_version < crate::paint::stroke_context::CONTEXT_VERSION as i64

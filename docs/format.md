@@ -7,7 +7,7 @@ masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images);
 v6 adds the pattern-overlay blend field; v7 adds frame animation (GIF
 timelines); v12 adds the document timeline (keyframe animation — the
 Genesis track's 时间维, docs/genesis.md); v25 adds solid-colour layers; v26
-adds a raster transform's recipe `input`; v27 lets a stroke record carry the selection and the transparency lock it was painted under; v28 lets an engine record say it painted a layer mask (`target: "mask"`) — all optional fields. v1 documents remain readable and older readers reject newer versions
+adds a raster transform's recipe `input`; v27 lets a stroke record carry the selection and the transparency lock it was painted under; v28 lets an engine record say it painted a layer mask (`target: "mask"`); v29 lets a stroke record carry a zlib-compressed selection — all optional fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
 A `.compo` project is a **directory**:
@@ -1038,18 +1038,22 @@ the field claim `version: 13`.
   double-darken. A record carries the field when the stroke painted with it
   (a replay without it renders one side only). Radial/mandala modes are a
   DEFERRED self-built item and refused by name.
-- **What a stroke was painted under (v27)**: a record may carry
-  `lockAlpha: true` and `selection: { w, h, enc: "delta1", data }` — the
+- **What a stroke was painted under (v27, zlib selection v29)**: a record may carry
+  `lockAlpha: true` and `selection: { w, h, enc, data }` — the
   layer-local selection plane it was clipped to, `w`×`h` bytes 0..255, `data`
   its base64 under `enc`. `delta1` goes row by row: a row's header is its
   body's length as a LEB128 varint, `0` for a row equal to the one above (the
   row above the first is zero); a body is the row's first value, then tokens
   giving the row's `w − 1` deltas in order — `0x00, varint k` for `k` zero
   deltas, `c` (1..127) followed by `c` zigzag varints for `c` deltas as they
-  come. A plane that encodes to more than 262,144 bytes is not carried
+  come. When those bytes exceed 262,144, the encoder writes `enc: "zlib"`,
+  a zlib stream of the same plane; a document holding that record needs v29.
+  A plane whose zlib stream is longer than the larger of 262,144 bytes and an
+  eighth of the plane is not carried
   (`src/paint/stroke-context.ts` and `engine-rs/src/paint/stroke_context.rs`
-  are the two encoders, held to the same vectors; the editor paints such a
-  stroke with the legacy brush). A replay reads the context off the record
+  are the two encoders; the editor paints such a stroke with the legacy brush).
+  A reader inflates the stream under the plane's `w`×`h` and refuses one that
+  comes out at any other size. A replay reads the context off the record
   when the caller passes none (`compo-rs paint-strokes`, the wasm shell's
   one-shot entry); `strokePath`'s own `selection` rectangle and the layer's
   `lockAlpha` are recorded with it. Under the lock the eraser does not remove

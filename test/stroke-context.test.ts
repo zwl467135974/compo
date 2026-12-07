@@ -9,11 +9,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { zlibSync } from 'fflate';
 import { applyOps, type Op } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
-import { carriesContext, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, isMaskRecord, maskPlane, MASK_VERSION, recordContextProblem, SELECTION_MAX_BYTES, versionToCarry, type SelectionRle } from '../src/paint/stroke-context.js';
+import { carriesContext, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, isMaskRecord, maskPlane, MASK_VERSION, recordContextProblem, SELECTION_MAX_BYTES, selectionProblem, selectionZlibMaxBytes, versionToCarry, ZLIB_VERSION, type SelectionRle } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -58,16 +60,60 @@ await test('the TS encoder gives the vectors, and its decoder gives the planes b
 });
 
 await test('the cap: a plane that encodes over the limit is not carried — and the walk stops at the row that crosses it', () => {
-  const noise = plane(600, 600, (x, y) => (x * 7 + y * 3 + ((x * y) % 13)) % 256);
+  const noise = randomBytes(600 * 600);
   assert(encodeSelectionPlane(noise, 600, 600).length > SELECTION_MAX_BYTES, 'the noise encodes over the cap');
-  assert(encodeSelection(noise, 600, 600) === null, 'and is not carried');
+  assert(encodeSelection(noise, 600, 600) === null, 'and zlib cannot carry it either');
   // the boundary, exactly: a column of one value is one byte a row (each row the row above)
-  assert(encodeSelection(new Uint8Array(SELECTION_MAX_BYTES), 1, SELECTION_MAX_BYTES) !== null, 'a plane of exactly the cap is carried');
-  assert(encodeSelection(new Uint8Array(SELECTION_MAX_BYTES + 1), 1, SELECTION_MAX_BYTES + 1) === null, 'one byte more is not');
+  assert(encodeSelectionPlane(new Uint8Array(SELECTION_MAX_BYTES), 1, SELECTION_MAX_BYTES).length === SELECTION_MAX_BYTES, 'a plane of exactly the cap is carried by delta1');
+  assert(encodeSelectionPlane(new Uint8Array(SELECTION_MAX_BYTES + 1), 1, SELECTION_MAX_BYTES + 1).length === SELECTION_MAX_BYTES + 1, 'one byte more is one byte more');
+  assert(encodeSelection(randomBytes(SELECTION_MAX_BYTES + 1), 1, SELECTION_MAX_BYTES + 1) === null, 'incompressible data is not carried even as zlib');
   // the capped walk gives the same bytes as the uncapped one wherever it gives any
   for (const [name, w, h, p, gold] of VECTORS) {
     assert(encodeSelection(p, w, h)?.data === gold, `${name}: the capped walk's bytes`);
   }
+});
+
+await test('a soft selection that delta1 cannot carry rides as zlib and needs v29', () => {
+  const W = 2000, H = 1500;
+  const soft = plane(W, H, (x, y) => {
+    const u = Math.hypot(x - 900, (y - 750) * 1.3);
+    return Math.round(Math.max(0, Math.min(1, (520 - u) / 60)) * (0.6 + 0.4 * Math.abs(Math.sin(x / 37.3) * Math.cos(y / 51.7))) * 255);
+  });
+  assert(encodeSelectionPlane(soft, W, H).length > SELECTION_MAX_BYTES, 'the fixture: delta1 is over the cap');
+  const sel = encodeSelection(soft, W, H)!;
+  assert(sel.enc === 'zlib', `the soft selection uses ${sel.enc}`);
+  assert(Buffer.from(sel.data, 'base64').length <= SELECTION_MAX_BYTES, 'zlib fits the cap');
+  assert(Buffer.from(decodeSelection(sel, W, H)!).equals(Buffer.from(soft)), 'zlib round trip is exact');
+  assert(selectionProblem(sel) === null, 'the record shape reads');
+  assert(versionToCarry(28, { selection: sel }) === ZLIB_VERSION, 'a zlib selection takes the document to 29');
+  assert(/needs version 29/.test(recordContextProblem({ selection: sel }, 'r.strokes[0]', 28) ?? ''), 'v28 refuses the zlib selection');
+  assert(recordContextProblem({ selection: sel }, 'r.strokes[0]', 29) === null, 'v29 reads it');
+});
+
+await test('the zlib ceiling grows with the plane — and the reader inflates under the plane size, as the Rust one does', () => {
+  assert(selectionZlibMaxBytes(1, 1) === SELECTION_MAX_BYTES, 'a small plane keeps the fixed cap');
+  assert(selectionZlibMaxBytes(2000, 1500) === 375000 && selectionZlibMaxBytes(3000, 2000) === 750000, 'a larger one may carry an eighth of itself');
+  // the round-trip fixture's ellipse on three times the area: past the fixed cap, inside the eighth
+  const W = 3000, H = 2000;
+  const soft = plane(W, H, (x, y) => {
+    const u = Math.hypot(x - 1350, (y - 1000) * 1.3);
+    return Math.round(Math.max(0, Math.min(1, (780 - u) / 60)) * (0.6 + 0.4 * Math.abs(Math.sin(x / 37.3) * Math.cos(y / 51.7))) * 255);
+  });
+  const sel = encodeSelection(soft, W, H);
+  assert(sel?.enc === 'zlib', `on a 3000×2000 layer the soft selection is ${sel ? sel.enc : 'not carried'}`);
+  const len = Buffer.from(sel.data, 'base64').length;
+  assert(len > SELECTION_MAX_BYTES && len <= selectionZlibMaxBytes(W, H), `${len} bytes of zlib`);
+  assert(Buffer.from(decodeSelection(sel, W, H)!).equals(Buffer.from(soft)), 'zlib round trip is exact');
+  // noise past an eighth of its plane is still not carried
+  assert(encodeSelection(randomBytes(W * H), W, H) === null, 'noise of 3000×2000 is not carried');
+  // the reader: a stream has to come out at the plane's size, whichever side it misses
+  const small = plane(4, 4, (x) => (x < 2 ? 255 : 0));
+  const z = (bytes: Uint8Array): SelectionRle => ({ w: 4, h: 4, enc: 'zlib', data: Buffer.from(zlibSync(bytes)).toString('base64') });
+  assert(Buffer.from(decodeSelection(z(small), 4, 4)!).equals(Buffer.from(small)), 'a 4×4 plane reads');
+  assert(/not a zlib plane: the zlib plane has the wrong size/.test(selectionProblem(z(new Uint8Array(17))) ?? ''), 'seventeen bytes for a 4×4 plane');
+  assert(/not a zlib plane: the zlib plane has the wrong size/.test(selectionProblem(z(new Uint8Array(15))) ?? ''), 'fifteen bytes for a 4×4 plane');
+  assert(/not a zlib plane: the zlib plane has the wrong size/.test(selectionProblem(z(new Uint8Array(4 * 1024 * 1024))) ?? ''), 'a short stream that would inflate to 4 MB for a 4×4 plane');
+  assert(/not a zlib plane/.test(selectionProblem({ ...z(small), data: z(small).data.slice(0, 6) }, 'selection') ?? ''), 'a torn stream');
 });
 
 await test('every wrong way of the bytes is refused', () => {
@@ -105,7 +151,7 @@ await test('the record field: well-formed passes, the rest is refused naming the
   assert(recordContextProblem({ lockAlpha: true, selection: good }, 'r.strokes[0]', 27) === null, 'a carried context at v27');
   assert(/need version 27/.test(recordContextProblem({ lockAlpha: true }, 'r.strokes[0]', 26) ?? ''), 'at v26 it needs 27');
   assert(/lockAlpha must be true/.test(recordContextProblem({ lockAlpha: false }, 'r.strokes[0]', 27) ?? ''), 'lockAlpha is written only as true');
-  assert(/enc "zlib" is not known here/.test(recordContextProblem({ selection: { ...good, enc: 'zlib' } }, 'r.strokes[0]', 27) ?? ''), 'an encoding this build cannot read');
+  assert(/enc "brotli" is not known here/.test(recordContextProblem({ selection: { ...good, enc: 'brotli' } }, 'r.strokes[0]', 27) ?? ''), 'an encoding this build cannot read');
   assert(/not a delta1 plane/.test(recordContextProblem({ selection: { ...good, data: '!!!!' } }, 'r.strokes[0]', 27) ?? ''), 'not base64');
   assert(/not a delta1 plane/.test(recordContextProblem({ selection: { ...good, data: good.data.slice(0, 4) } }, 'r.strokes[0]', 27) ?? ''), 'a torn plane');
   assert(decodeSelection({ ...good, w: good.w + 1 }, good.w, good.h) === null, "a plane of another size is not this layer's");
@@ -161,6 +207,33 @@ await test('across the languages: the native engine replays a plane the TS encod
     const W = 100, H = 100;
     const left = plane(W, H, (x) => (x < 50 ? 255 : 0));
     const record = { brush: { size: 20, hardness: 1, spacing: 0.02 }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 5, selection: encodeSelection(left, W, H) };
+    const png = join(dir, 'layer.png');
+    writeFileSync(png, createCanvas(W, H).toBuffer('image/png'));
+    const list = join(dir, 'records.json');
+    writeFileSync(list, JSON.stringify([record]));
+    const run = spawnSync(exe, ['paint-strokes', png, list], { encoding: 'utf8' });
+    assert(run.status === 0, `paint-strokes: ${run.stderr}`);
+    const out = createCanvas(W, H);
+    const o = out.getContext('2d');
+    o.drawImage(await loadImage(readFileSync(png)), 0, 0);
+    const d = o.getImageData(0, 0, W, H).data;
+    const alpha = (x: number): number => d[(50 * W + x) * 4 + 3];
+    assert(alpha(25) > 200 && alpha(75) === 0, `inside painted, outside untouched (${alpha(25)} / ${alpha(75)})`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('across the languages: the native engine replays a zlib selection the TS encoded', async () => {
+  const exe = resolve('engine-rs', 'target', 'release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
+  const dir = mkdtempSync(join(tmpdir(), 'compo-ctx-zlib-'));
+  try {
+    const W = 100, H = 100;
+    const left = plane(W, H, (x) => (x < 50 ? 255 : 0));
+    const record = {
+      brush: { size: 20, hardness: 1, spacing: 0.02 }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 5,
+      selection: { w: W, h: H, enc: 'zlib', data: Buffer.from(zlibSync(left)).toString('base64') },
+    };
     const png = join(dir, 'layer.png');
     writeFileSync(png, createCanvas(W, H).toBuffer('image/png'));
     const list = join(dir, 'records.json');

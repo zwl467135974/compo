@@ -17,13 +17,24 @@ use crate::paint::surface::GraySelection;
 use crate::paint::tile::{b64_decode, b64_encode};
 
 pub const SELECTION_ENC: &str = "delta1";
+pub const SELECTION_ZLIB_ENC: &str = "zlib";
 /// A plane that encodes to more than this is not carried: the caller paints the
 /// stroke another way (the editor falls back to the legacy brush).
 pub const SELECTION_MAX_BYTES: usize = 262_144;
+/// The ceiling on a plane's zlib stream: the larger of [`SELECTION_MAX_BYTES`]
+/// and an eighth of the plane — the twin of `selectionZlibMaxBytes` in
+/// `src/paint/stroke-context.ts`. The fixed cap alone stopped at about a 2 MP
+/// document; a stream past an eighth of its plane is noise no encoding carries
+/// at a record's size.
+pub fn selection_zlib_max_bytes(w: usize, h: usize) -> usize {
+    SELECTION_MAX_BYTES.max((w * h + 7) / 8)
+}
 /// The format version a document needs to hold a record with a context.
 pub const CONTEXT_VERSION: u64 = 27;
 /// …and to hold a mask stroke's record (`target: "mask"`).
 pub const MASK_VERSION: u64 = 28;
+/// …and to hold a zlib-compressed selection plane.
+pub const ZLIB_VERSION: u64 = 29;
 
 /// A plane as the engine reads it: 0..1 per pixel.
 pub fn from_plane(mask: &[u8], w: i32, h: i32) -> GraySelection {
@@ -153,6 +164,20 @@ pub fn encode_plane(mask: &[u8], w: usize, h: usize) -> Vec<u8> {
     out
 }
 
+/// The plane under `enc: "zlib"`: a zlib stream, decoded with an output limit
+/// one byte past the expected plane so an expanding stream is refused.
+fn decode_zlib_plane(data: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
+    if w == 0 || h == 0 {
+        return Err("selection: w and h must be positive".to_string());
+    }
+    let plane = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, w * h + 1)
+        .map_err(|e| format!("selection: the zlib stream is invalid: {e:?}"))?;
+    if plane.len() != w * h {
+        return Err("selection: the zlib plane has the wrong size".to_string());
+    }
+    Ok(plane)
+}
+
 /// [`encode_plane`]'s inverse. Every way the bytes can be wrong is an error that
 /// says which.
 pub fn decode_plane(data: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
@@ -212,13 +237,21 @@ pub fn decode_plane(data: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> 
     Ok(plane)
 }
 
-/// The plane as a record carries it; `None` over [`SELECTION_MAX_BYTES`].
+/// The plane as a record carries it; `None` over [`SELECTION_MAX_BYTES`] as
+/// delta1 and over [`selection_zlib_max_bytes`] as zlib. Delta1 stays the
+/// compact form for small planes; zlib is tried when delta1 passes the cap,
+/// before the caller has to fall back to another brush.
 pub fn selection_json(mask: &[u8], w: i32, h: i32) -> Option<serde_json::Value> {
-    let data = encode_plane(mask, w as usize, h as usize);
+    let mut data = encode_plane(mask, w as usize, h as usize);
+    let mut enc = SELECTION_ENC;
     if data.len() > SELECTION_MAX_BYTES {
+        data = miniz_oxide::deflate::compress_to_vec_zlib(mask, 6);
+        enc = SELECTION_ZLIB_ENC;
+    }
+    if data.len() > selection_zlib_max_bytes(w as usize, h as usize) {
         return None;
     }
-    Some(serde_json::json!({ "w": w, "h": h, "enc": SELECTION_ENC, "data": b64_encode(&data) }))
+    Some(serde_json::json!({ "w": w, "h": h, "enc": enc, "data": b64_encode(&data) }))
 }
 
 /// The selection behind a record's `selection`, for a `w`×`h` layer. An `enc`
@@ -231,12 +264,13 @@ pub fn selection_from_json(v: &serde_json::Value, w: i32, h: i32) -> Result<Gray
         return Err(format!("selection: it is {gw}x{gh}; the layer is {w}x{h}"));
     }
     let enc = obj.get("enc").and_then(|q| q.as_str()).ok_or("selection: enc must be a string")?;
-    if enc != SELECTION_ENC {
-        return Err(format!("selection: enc {enc:?} is not known here — this record needs a newer compo ({SELECTION_ENC} is what it can read)"));
-    }
     let data = obj.get("data").and_then(|q| q.as_str()).ok_or("selection: data must be a base64 string")?;
     let bytes = b64_decode(data).ok_or("selection: data is not base64")?;
-    let plane = decode_plane(&bytes, w as usize, h as usize)?;
+    let plane = match enc {
+        SELECTION_ENC => decode_plane(&bytes, w as usize, h as usize)?,
+        SELECTION_ZLIB_ENC => decode_zlib_plane(&bytes, w as usize, h as usize)?,
+        _ => return Err(format!("selection: enc {enc:?} is not known here — this record needs a newer compo ({SELECTION_ENC} and {SELECTION_ZLIB_ENC} are what it can read)")),
+    };
     Ok(from_plane(&plane, w, h))
 }
 
@@ -281,6 +315,31 @@ pub fn is_mask_record(v: &serde_json::Value) -> bool {
     v.get("kind").is_none() && v.get("target").and_then(|q| q.as_str()) == Some("mask")
 }
 
+/// A zlib selection is the one context field an older reader cannot decode.
+pub fn selection_is_zlib(v: &serde_json::Value) -> bool {
+    v.get("enc").and_then(|q| q.as_str()) == Some(SELECTION_ZLIB_ENC)
+}
+
+/// The highest format version one record needs: zlib selection 29, mask target
+/// 28, other context 27, or 0 when it carries none of them.
+pub fn record_version_required(v: &serde_json::Value) -> u64 {
+    let mut need = 0;
+    if v.get("selection").map(selection_is_zlib).unwrap_or(false) {
+        need = ZLIB_VERSION;
+    }
+    if is_mask_record(v) {
+        need = need.max(MASK_VERSION);
+    }
+    if carries_context(v) {
+        need = need.max(CONTEXT_VERSION);
+    }
+    need
+}
+
+pub fn records_version_required<'a>(recs: impl IntoIterator<Item = &'a serde_json::Value>) -> u64 {
+    recs.into_iter().map(record_version_required).max().unwrap_or(0)
+}
+
 /// A record's `selection` by its shape alone — no layer to be the plane of:
 /// an object with positive integer `w` and `h`, an `enc` this build knows, and
 /// `data` that decodes to `w`×`h`. `None` when it would read; else the
@@ -294,21 +353,27 @@ pub fn selection_shape_problem(v: &serde_json::Value, what: &str) -> Option<Stri
     let (Some(w), Some(h)) = (dim("w"), dim("h")) else {
         return Some(format!("{what}.w and .h must be positive integers"));
     };
-    let unknown = |e: String| Some(format!("{what}.enc {e} is not known here — this record needs a newer compo ({SELECTION_ENC} is what it can read)"));
-    match obj.get("enc").and_then(|q| q.as_str()) {
-        Some(e) if e == SELECTION_ENC => {}
+    let unknown = |e: String| Some(format!("{what}.enc {e} is not known here — this record needs a newer compo ({SELECTION_ENC} and {SELECTION_ZLIB_ENC} are what it can read)"));
+    let enc = match obj.get("enc").and_then(|q| q.as_str()) {
+        Some(e) if e == SELECTION_ENC => SELECTION_ENC,
+        Some(e) if e == SELECTION_ZLIB_ENC => SELECTION_ZLIB_ENC,
         Some(e) => return unknown(serde_json::to_string(e).unwrap_or_default()),
         None => return unknown("null".to_string()),
-    }
+    };
     let data = match obj.get("data").and_then(|q| q.as_str()) {
         Some(d) => d,
         None => return Some(format!("{what}.data must be a base64 string")),
     };
     let bytes = match b64_decode(data) {
         Some(b) => b,
-        None => return Some(format!("{what}.data is not a {SELECTION_ENC} plane: Invalid character")),
+        None => return Some(format!("{what}.data is not a {enc} plane: Invalid character")),
     };
-    decode_plane(&bytes, w as usize, h as usize).err().map(|e| format!("{what}.data is not a {SELECTION_ENC} plane: {e}"))
+    let decoded = if enc == SELECTION_ZLIB_ENC {
+        decode_zlib_plane(&bytes, w as usize, h as usize)
+    } else {
+        decode_plane(&bytes, w as usize, h as usize)
+    };
+    decoded.err().map(|e| format!("{what}.data is not a {enc} plane: {e}"))
 }
 
 /// A stroke record's two context fields, their shape — what the validator and
@@ -399,15 +464,66 @@ mod tests {
         assert_eq!(to_plane(&selection_from_json(&v, 8, 6).unwrap()), p);
         assert!(selection_from_json(&v, 9, 6).unwrap_err().contains("the layer is 9x6"));
         let mut unknown = v.clone();
-        unknown["enc"] = serde_json::json!("zlib");
+        unknown["enc"] = serde_json::json!("brotli");
         assert!(selection_from_json(&unknown, 8, 6).unwrap_err().contains("needs a newer compo"));
         let mut broken = v.clone();
         broken["data"] = serde_json::json!("!!!!");
         assert!(selection_from_json(&broken, 8, 6).unwrap_err().contains("base64"));
-        // the cap: a plane of noise is not carried
-        let noise: Vec<u8> = (0..600 * 600).map(|i| (i * 7 + i / 3) as u8).collect();
+        // the cap: incompressible noise is not carried by delta1 or zlib
+        let mut seed = 0x1234_5678u32;
+        let noise: Vec<u8> = (0..600 * 600).map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        }).collect();
         assert!(encode_plane(&noise, 600, 600).len() > SELECTION_MAX_BYTES, "the noise encodes over the cap");
         assert!(selection_json(&noise, 600, 600).is_none());
+    }
+
+    #[test]
+    fn the_zlib_cap_grows_with_the_plane() {
+        assert_eq!(selection_zlib_max_bytes(1, 1), SELECTION_MAX_BYTES);
+        assert_eq!(selection_zlib_max_bytes(2000, 1500), 375_000);
+        assert_eq!(selection_zlib_max_bytes(3000, 2000), 750_000);
+        // the round-trip fixture's ellipse on three times the area: past the
+        // fixed cap, inside the plane's eighth
+        let p = plane(3000, 2000, |x, y| {
+            let u = ((x as f64 - 1350.0).powi(2) + ((y as f64 - 1000.0) * 1.3).powi(2)).sqrt();
+            let v = ((780.0 - u) / 60.0).max(0.0).min(1.0);
+            (v * (0.6 + 0.4 * (x as f64 / 37.3).sin().abs() * (y as f64 / 51.7).cos().abs()) * 255.0) as u8
+        });
+        let v = selection_json(&p, 3000, 2000).unwrap();
+        assert_eq!(v["enc"], SELECTION_ZLIB_ENC);
+        let len = b64_decode(v["data"].as_str().unwrap()).unwrap().len();
+        assert!(len > SELECTION_MAX_BYTES && len <= selection_zlib_max_bytes(3000, 2000), "{len} bytes of zlib");
+        assert_eq!(to_plane(&selection_from_json(&v, 3000, 2000).unwrap()), p);
+        // noise past an eighth of its plane is not carried
+        let mut seed = 0x1234_5678u32;
+        let noise: Vec<u8> = (0..3000 * 2000).map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        }).collect();
+        assert!(selection_json(&noise, 3000, 2000).is_none());
+    }
+
+    #[test]
+    fn zlib_selection_round_trips_and_needs_v29() {
+        let p = plane(2000, 1500, |x, y| {
+            let u = ((x as f64 - 900.0).powi(2) + ((y as f64 - 750.0) * 1.3).powi(2)).sqrt();
+            let v = ((520.0 - u) / 60.0).max(0.0).min(1.0);
+            (v * (0.6 + 0.4 * (x as f64 / 37.3).sin().abs() * (y as f64 / 51.7).cos().abs()) * 255.0) as u8
+        });
+        let v = selection_json(&p, 2000, 1500).unwrap();
+        assert_eq!(v["enc"], SELECTION_ZLIB_ENC);
+        assert!(b64_decode(v["data"].as_str().unwrap()).unwrap().len() <= SELECTION_MAX_BYTES);
+        assert_eq!(to_plane(&selection_from_json(&v, 2000, 1500).unwrap()), p);
+        assert!(selection_shape_problem(&v, "selection").is_none());
+        let rec = serde_json::json!({ "selection": v });
+        assert_eq!(record_version_required(&rec), ZLIB_VERSION);
+        assert_eq!(records_version_required([&rec]), ZLIB_VERSION);
     }
 
     #[test]

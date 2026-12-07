@@ -6,26 +6,45 @@
  * shared by the loader, the review listing and the editor.
  *
  * The selection is a layer-local plane, one byte 0..255 per pixel. On a record
- * it rides as `{ w, h, enc: "delta1", data }`, `data` the base64 of the plane
- * under `encodeSelectionPlane`. `engine-rs/src/paint/stroke_context.rs` states
- * the format and is the other encoder; `test/stroke-context.test.ts` holds the
- * two to the same vectors.
+ * it rides as `{ w, h, enc, data }`: small planes use `enc: "delta1"`, the
+ * row-delta format stated by `engine-rs/src/paint/stroke_context.rs`; a plane
+ * whose delta1 bytes pass the cap uses `enc: "zlib"` (format v29), the base64 of
+ * a zlib stream. `test/stroke-context.test.ts` holds the two engines to the same
+ * planes.
  *
  * Dual-target: no host imports — `btoa` and `atob` are globals on both.
  */
+import { zlibSync, Unzlib } from 'fflate';
+
 export const SELECTION_ENC = 'delta1';
+export const SELECTION_ZLIB_ENC = 'zlib';
 /** a plane that encodes to more than this many bytes is not carried — the editor paints that stroke with the legacy brush */
 export const SELECTION_MAX_BYTES = 262144;
+
+/**
+ * The ceiling on a plane's zlib stream: the larger of `SELECTION_MAX_BYTES`
+ * and an eighth of the plane. The fixed cap alone stopped at about a 2 MP
+ * document — the same feathered ellipse is 163 KB of zlib on 2000×1500 and
+ * about 490 KB on 3000×2000, and fell to the legacy brush there. A stream
+ * past an eighth of its plane is noise no encoding carries at a record's size.
+ * `selection_zlib_max_bytes` in `engine-rs/src/paint/stroke_context.rs` is
+ * the same rule.
+ */
+export function selectionZlibMaxBytes(w: number, h: number): number {
+  return Math.max(SELECTION_MAX_BYTES, Math.ceil((w * h) / 8));
+}
 /** the format version a document needs to hold a record with a context */
 export const CONTEXT_VERSION = 27;
 /** …and to hold a mask stroke's record (`target: "mask"`) */
 export const MASK_VERSION = 28;
+/** …and to hold a zlib-compressed selection plane. */
+export const ZLIB_VERSION = 29;
 
 export interface SelectionRle {
   w: number;
   h: number;
-  enc: typeof SELECTION_ENC;
-  /** base64 of the plane under `encodeSelectionPlane` */
+  enc: typeof SELECTION_ENC | typeof SELECTION_ZLIB_ENC;
+  /** base64 of the plane under `encodeSelectionPlane`, or of its zlib stream */
   data: string;
 }
 
@@ -181,6 +200,28 @@ export function decodeSelectionPlane(bytes: Uint8Array, w: number, h: number): U
   return plane;
 }
 
+/** Decode either selection encoding. */
+export function decodeSelectionBytes(bytes: Uint8Array, w: number, h: number, enc: string): Uint8Array {
+  if (enc === SELECTION_ENC) return decodeSelectionPlane(bytes, w, h);
+  if (enc !== SELECTION_ZLIB_ENC) throw new Error(`unknown selection encoding ${JSON.stringify(enc)}`);
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1) throw new Error('w and h must be positive integers');
+  // The stream is fed in slices and the plane fills under a limit, as the Rust
+  // reader's does: one push inflates all the input it is given, and a zlib
+  // stream can grow a thousandfold, so a short record must not be free to
+  // ask for the memory of a huge plane before its size is known to be wrong.
+  const plane = new Uint8Array(w * h);
+  let filled = 0;
+  const inflate = new Unzlib();
+  inflate.ondata = (chunk) => {
+    if (filled + chunk.length > plane.length) throw new Error('the zlib plane has the wrong size');
+    plane.set(chunk, filled);
+    filled += chunk.length;
+  };
+  for (let at = 0; at < bytes.length; at += 2048) inflate.push(bytes.subarray(at, at + 2048), at + 2048 >= bytes.length);
+  if (filled !== plane.length) throw new Error('the zlib plane has the wrong size');
+  return plane;
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -191,18 +232,21 @@ function base64ToBytes(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 }
 
-/** The plane as a record carries it; null over `SELECTION_MAX_BYTES`. */
+/** The plane as a record carries it. Delta1 stays the compact form for small
+ *  planes; when it passes the cap, zlib is tried before the legacy fallback. */
 export function encodeSelection(mask: Uint8Array, w: number, h: number): SelectionRle | null {
-  const bytes = encodeRows(mask, w, h, SELECTION_MAX_BYTES);
-  if (!bytes) return null;
-  return { w, h, enc: SELECTION_ENC, data: bytesToBase64(bytes) };
+  const delta = encodeRows(mask, w, h, SELECTION_MAX_BYTES);
+  if (delta) return { w, h, enc: SELECTION_ENC, data: bytesToBase64(delta) };
+  const zlib = zlibSync(mask, { level: 6 });
+  if (zlib.length > selectionZlibMaxBytes(w, h)) return null;
+  return { w, h, enc: SELECTION_ZLIB_ENC, data: bytesToBase64(zlib) };
 }
 
 /** The plane behind a record's `selection`; null when it cannot be read. `w` and `h`, when given, must be the plane's. */
 export function decodeSelection(sel: SelectionRle, w?: number, h?: number): Uint8Array | null {
   try {
     if (w !== undefined && (sel.w !== w || sel.h !== h)) return null;
-    return decodeSelectionPlane(base64ToBytes(sel.data), sel.w, sel.h);
+    return decodeSelectionBytes(base64ToBytes(sel.data), sel.w, sel.h, sel.enc);
   } catch {
     return null;
   }
@@ -213,13 +257,13 @@ export function selectionProblem(v: unknown, what = 'selection'): string | null 
   if (!v || typeof v !== 'object' || Array.isArray(v)) return `${what} must be an object { w, h, enc, data }`;
   const s = v as Record<string, unknown>;
   if (!Number.isInteger(s.w) || !Number.isInteger(s.h) || (s.w as number) < 1 || (s.h as number) < 1) return `${what}.w and .h must be positive integers`;
-  if (s.enc !== SELECTION_ENC) return `${what}.enc ${JSON.stringify(s.enc)} is not known here — this record needs a newer compo (${SELECTION_ENC} is what it can read)`;
+  if (s.enc !== SELECTION_ENC && s.enc !== SELECTION_ZLIB_ENC) return `${what}.enc ${JSON.stringify(s.enc)} is not known here — this record needs a newer compo (${SELECTION_ENC} and ${SELECTION_ZLIB_ENC} are what it can read)`;
   if (typeof s.data !== 'string') return `${what}.data must be a base64 string`;
   try {
-    decodeSelectionPlane(base64ToBytes(s.data), s.w as number, s.h as number);
+    decodeSelectionBytes(base64ToBytes(s.data), s.w as number, s.h as number, s.enc as string);
     return null;
   } catch (e) {
-    return `${what}.data is not a ${SELECTION_ENC} plane: ${e instanceof Error ? e.message : String(e)}`;
+    return `${what}.data is not a ${s.enc} plane: ${e instanceof Error ? e.message : String(e)}`;
   }
 }
 
@@ -242,15 +286,28 @@ export function isMaskRecord(rec: unknown): boolean {
   return r.kind === undefined && r.target === 'mask';
 }
 
+/** A zlib selection is the one context field an older reader cannot even
+ *  decode; it takes the document to v29. */
+export function selectionIsZlib(v: unknown): boolean {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && (v as Record<string, unknown>).enc === SELECTION_ZLIB_ENC;
+}
+
 /**
- * The format a document moves to before it holds these records: 28 when one
- * of them is a mask stroke's, 27 when one carries a context and the document
- * is older, else null (it stays as it is). What a submitted correction writes
- * — one rule.
+ * The format a document moves to before it holds these records: 29 when one
+ * carries a zlib selection, 28 when one is a mask stroke's, 27 when one carries
+ * a context and the document is older, else null (it stays as it is). What a
+ * submitted correction writes — one rule.
  */
-export function versionToCarry(version: number, ...recs: unknown[]): 27 | 28 | null {
-  if (recs.some(isMaskRecord)) return version < MASK_VERSION ? MASK_VERSION : null;
-  return version < CONTEXT_VERSION && recs.some(carriesContext) ? CONTEXT_VERSION : null;
+export function versionToCarry(version: number, ...recs: unknown[]): 27 | 28 | 29 | null {
+  let need = 0;
+  for (const rec of recs) {
+    if (!rec || typeof rec !== 'object') continue;
+    const r = rec as Record<string, unknown>;
+    if (selectionIsZlib(r.selection)) need = 29;
+    else if (isMaskRecord(r)) need = Math.max(need, MASK_VERSION);
+    else if (carriesContext(r)) need = Math.max(need, CONTEXT_VERSION);
+  }
+  return need > version ? need as 27 | 28 | 29 : null;
 }
 
 /**
@@ -302,7 +359,8 @@ export function maskPlane(px: Uint8Array | Uint8ClampedArray): void {
 export function recordContextProblem(rec: Record<string, unknown>, what: string, version: number): string | null {
   const shape = contextProblem(rec, what);
   if (shape) return shape;
-  if (carriesContext(rec) && version < CONTEXT_VERSION) return `${what}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)`;
+  if (selectionIsZlib(rec.selection) && version < ZLIB_VERSION) return `${what}: a zlib selection on a stroke record needs version 29 (a reader before it would not know how to decode the selection)`;
   if (isMaskRecord(rec) && version < MASK_VERSION) return `${what}: a mask stroke's record (target "mask") needs version 28 (a reader before it would paint the stroke onto the layer's pixels)`;
+  if (carriesContext(rec) && version < CONTEXT_VERSION) return `${what}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)`;
   return null;
 }

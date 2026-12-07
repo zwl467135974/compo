@@ -9,7 +9,8 @@ import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles
 import { V2StrokeEngine, buildV2Brush, v2SessionFor, type V2BrushSpec } from './v2-brush.js';
 import { journalAppend, journalStrokeOf } from './journal.js';
 import type { ConvStrokeRecord, DensityStroke, EngineStroke, HandStroke, StampStroke } from '../../src/paint/hand-strokes.js';
-import { encodeSelection, type SelectionRle } from '../../src/paint/stroke-context.js';
+import type { SelectionRle } from '../../src/paint/stroke-context.js';
+import { SelectionRecordCache } from './sel-record-cache.js';
 import { snapToAssistant } from './perspective.js';
 import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
 import { rasterizeSubpathsCoverage, powerStrokeCoverage, splitSubpathAtRadius, snapAngle } from '../../src/paint/pathfill.js';
@@ -393,6 +394,8 @@ export class PaintTools {
   private qmUndoStack: Array<{ before: Map<string, Uint8ClampedArray>; after: Map<string, Uint8ClampedArray> }> = [];
   private qmVersion = -1;
   private qmCanvas: HTMLCanvasElement | null = null;
+  /** the record form of the selection the last stroke started under (sel-record-cache.ts) */
+  private selRecord = new SelectionRecordCache();
 
   constructor(
     private readonly doc: DocumentModel,
@@ -514,14 +517,18 @@ export class PaintTools {
     // 混色语义，抬笔经会话一次落定（v1 无实时预览，文档化）
     const ex2 = this.state.v2Extras as { mixer?: { enabled?: boolean }; grainEnabled?: boolean } | undefined;
     // what the stroke is painted under (format v27): the layer's lock, and the
-    // selection in its record form. A selection too large to carry encodes to
-    // null (src/paint/stroke-context.ts): such a stroke falls back to the TS
-    // density brush. Mask strokes ride the engine too (format v28) as an
-    // opaque gray plane painted under the lock — only mixer and canvas grain
-    // on a mask fall back to the density brush.
+    // selection in its record form. Delta1 handles small planes; a plane whose
+    // delta1 bytes pass the cap is stored as zlib (format v29) — up to the
+    // larger of the cap and an eighth of the plane. Only a selection that also
+    // fails that ceiling falls back to the TS density brush. Mask strokes
+    // ride the engine too (format v28) as an opaque gray plane painted under the
+    // lock — only mixer and canvas grain on a mask fall back to the density brush.
     const lockAlpha = isMask ? false : this.lockAlphaOn(layerId);
     const maskUnsupported = isMask && t === 'brush' && (ex2?.mixer?.enabled === true || ex2?.grainEnabled === true);
-    const selection = selMask && !maskUnsupported ? encodeSelection(selMask, selW, store.height) : null;
+    // the plane is the same from one stroke to the next while the selection
+    // stands: its record form is kept, not deflated again at every pen-down
+    const selRecord = selMask ? this.selRecord.encode(selMask, selW, store.height) : null;
+    const selection = selMask && !maskUnsupported ? selRecord : null;
     const engineRoute = !maskUnsupported && (!selMask || selection !== null);
     const mixerOn = engineRoute && !isMask && t === 'brush' && ex2?.mixer?.enabled === true;
     const grainOn = engineRoute && !isMask && t === 'brush' && ex2?.grainEnabled === true;

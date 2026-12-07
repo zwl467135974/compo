@@ -12,6 +12,8 @@ license = "MIT"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 wide = "1"
+# Stroke-context zlib must build on wasm as well as native.
+miniz_oxide = "0.8"
 
 # T11 (docs/paint-port-checklist.md): the wasm shell (paint cdylib) builds
 # WITHOUT the native stack — every non-paint dep is host-gated, so
@@ -24,8 +26,6 @@ flate2 = "1"
 ctrlc = "3"
 # jpg render output (the encoder half; the decoder is the ported libjpeg path)
 jpeg-encoder = "0.6"
-# R4.2: gzip inflate for the embedded camera-raw tables (same crate png rides)
-miniz_oxide = "0.8"
 # R4.5: DirectWrite text rasterization (the same font stack Skia-on-Windows resolves)
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_DirectWrite"] }
 windows-core = "0.61"
