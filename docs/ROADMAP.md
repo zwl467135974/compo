@@ -8247,3 +8247,16 @@ The soft-brush performance candidate. A 4000×4000 one-shot stroke, 800 px tip, 
 - **Run here.** `cargo test --lib` 127 passed / 0 failed / 1 ignored; both wasm and native engines rebuilt; all five Rust parity gates green (ops PASS, refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 99/0); `npm run typecheck` green; the full `npm test` completed with 0 failures.
 - **Limits.** This unit changes neither the soft-tip profile, nor spacing, nor the coverage model, and it does not turn the 800 px / 2% one-shot stroke into a real-time one: 1427 ms remains a one-shot cost, while the interactive path works on dirty tiles. A Compositor-style continuous density-integrated tip is a separate design; bit-identical SIMD sqrt is not this unit's target.
 - **Under the split.** Per the owner's 2026-12-07 instruction, this unit landed directly on the current model, without the `executor` subagent.
+
+## 2026-12-07 — Unit 7: Free Transform on an unlinked mask
+
+Move and the arrow keys already moved an unlinked mask, but Ctrl+T still knew only `layer.transform`: a layer without a transform could not enter Free Transform, and `maskPlacement` could be translated but not scaled. This unit makes Free Transform edit the mask's own document-space rect while the mask target is selected.
+
+- **What landed.**
+  - `editor/src/tools.ts`: new `maskTransformTarget()` / `transformBox()`; under the mask target `enterTransform` no longer requires a layer transform and does not take the multi-select or distort paths. The box, hit test, cursor and overlay all read the current transform rect. An unlinked mask is axis-aligned: move and corner scale only; the rotate zone moves the rect.
+  - A drag writes only `mask.maskPlacement` x/y/width/height. Corner scaling keeps the layer-transform rules: opposite-corner anchor, Alt scales from the centre, Shift keeps the aspect. The layer transform and text/shape re-rasterization are untouched. History says 「变换蒙版」; Esc restores the snapshot from before transform mode.
+  - The exact-values dialog and the options bar read/write `maskPlacement` too; angle is disabled for a mask. A linked mask, or one without its own placement, never falls through to a layer transform.
+  - `test/mask-transform.test.ts`: 6 tests — enter without a layer transform; handles on the mask rect rather than the layer rect; move changes only placement; corner scale changes only placement; cancel restores; a linked mask does not enter transform.
+- **Run here.** `npx tsx test/mask-transform.test.ts` 6 passed, 0 failed; `npm run typecheck` green; the full `npm test` completed with 0 failures.
+- **Limits.** `maskPlacement` is an axis-aligned rect: this unit adds no rotation, distort or perspective. The mask pixels are unchanged; only their document-space placement moves. A live browser pass over mask target → Ctrl+T → move/scale → Enter/Esc is still recommended.
+- **Under the split.** Per the owner's 2026-12-07 instruction, this unit landed directly on the current model, without the `executor` subagent.

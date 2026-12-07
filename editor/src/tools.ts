@@ -35,6 +35,8 @@ interface DragState {
    *  (present only when this drag moves the mask, not the layer) */
   maskX?: number;
   maskY?: number;
+  /** this transform drag edits maskPlacement, not layer.transform */
+  maskTransform?: boolean;
   /** PS corner-anchored scale (✗50): the OPPOSITE corner stays fixed unless
    *  Alt switches to center-scaling. Signs of the dragged corner. */
   anchorDocX?: number;
@@ -173,6 +175,20 @@ export class Tools {
   }
 
   enterTransform(): void {
+    // Mask-target transform owns the unlinked mask's document-space rect. It
+    // works even when the layer itself has no transform, and never falls
+    // through to moving the layer by accident.
+    if (this.moveMaskOnly) {
+      if (!this.maskTransformTarget()) {
+        this.onStatus('先选择一个未链接且有独立位置的蒙版');
+        return;
+      }
+      this.mode = 'transform';
+      this.inTransform = true;
+      this.drag = null;
+      this.doc.notify();
+      return;
+    }
     // a layer without a transform (brush-painted, full-canvas import) is
     // dropped by selectionTargets below — bound its ink first (PS shows a
     // boundary box for any content), then run the normal path
@@ -319,9 +335,10 @@ export class Tools {
 
   /** Exact transform values dialog (position/size/angle). */
   openExactValues(): void {
+    const mask = this.maskTransformTarget();
     const layer = this.doc.activeLayer();
-    if (!layer || layer.kind !== 'image' || !layer.transform) return;
-    const t = layer.transform;
+    if (!mask && (!layer || layer.kind !== 'image' || !layer.transform)) return;
+    const t = mask ?? layer!.transform!;
     const before = this.doc.snapshot();
     const wrap = document.createElement('div');
     wrap.className = 'dialog-wrap';
@@ -354,9 +371,9 @@ export class Tools {
     num('Y', t.y ?? 0, 1, (v) => (t.y = v));
     num('宽', t.width ?? 0, 1, (v) => (t.width = v));
     num('高', t.height ?? 0, 1, (v) => (t.height = v));
-    num('角度', t.rotation ?? 0, 0.1, (v) => (t.rotation = v));
+    if (!mask) num('角度', (t as { rotation?: number }).rotation ?? 0, 0.1, (v) => ((t as { rotation?: number }).rotation = v));
     box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
-      this.doc.pushManifestHistory(before, '变换精确值');
+      this.doc.pushManifestHistory(before, mask ? '变换蒙版（精确值）' : '变换精确值');
       wrap.remove();
     });
     box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
@@ -376,6 +393,31 @@ export class Tools {
     return { w, h, cx: (t.x ?? 0) + w / 2, cy: (t.y ?? 0) + h / 2 };
   }
 
+  /** The active unlinked mask's document-space rect while the mask target is
+   *  selected. Free Transform uses this instead of the layer box. */
+  maskTransformTarget(): { x: number; y: number; width: number; height: number } | null {
+    const layer = this.doc.activeLayer();
+    if (!this.moveMaskOnly || layer?.mask?.maskLinked !== false) return null;
+    return layer.mask.maskPlacement ?? null;
+  }
+
+  /** The rect Free Transform is currently editing. `mask` is true for an
+   *  unlinked mask; those are axis-aligned and cannot rotate. */
+  private transformBox(): { x: number; y: number; w: number; h: number; cx: number; cy: number; rotation: number; mask: boolean } | null {
+    const mask = this.maskTransformTarget();
+    if (this.moveMaskOnly) {
+      if (!mask) return null;
+      return { x: mask.x, y: mask.y, w: mask.width, h: mask.height, cx: mask.x + mask.width / 2, cy: mask.y + mask.height / 2, rotation: 0, mask: true };
+    }
+    const layer = this.doc.activeLayer();
+    if (!layer || layer.kind !== 'image' || !layer.transform) return null;
+    const asset = this.doc.assets.get(layer.imageFile ?? '');
+    const t = layer.transform;
+    const w = t.width ?? asset?.width ?? 0;
+    const h = t.height ?? asset?.height ?? 0;
+    return { x: t.x ?? 0, y: t.y ?? 0, w, h, cx: (t.x ?? 0) + w / 2, cy: (t.y ?? 0) + h / 2, rotation: t.rotation ?? 0, mask: false };
+  }
+
   /** The transform box's corners in screen space, TL, TR, BL, BR: the active
    *  layer's, turned as it is, or the upright union round a multi-selection. */
   private boxCorners(): Pt[] | null {
@@ -384,12 +426,12 @@ export class Tools {
       const at = (x: number, y: number): Pt => this.viewport.toScreen(x, y);
       return [at(box.x0, box.y0), at(box.x1, box.y0), at(box.x0, box.y1), at(box.x1, box.y1)];
     }
-    const g = this.layerGeometry();
-    if (!g) return null;
-    const a = ((this.doc.activeLayer()!.transform!.rotation ?? 0) * Math.PI) / 180;
+    const box = this.transformBox();
+    if (!box) return null;
+    const a = (box.rotation * Math.PI) / 180;
     const cos = Math.cos(a), sin = Math.sin(a);
     return [-1, 1].flatMap((sy) => [-1, 1].map((sx) =>
-      this.viewport.toScreen(g.cx + (sx * g.w * cos - sy * g.h * sin) / 2, g.cy + (sx * g.w * sin + sy * g.h * cos) / 2)));
+      this.viewport.toScreen(box.cx + (sx * box.w * cos - sy * box.h * sin) / 2, box.cy + (sx * box.w * sin + sy * box.h * cos) / 2)));
   }
 
   /** The pointer over the transform box: the one its press fixed while a
@@ -403,7 +445,7 @@ export class Tools {
     const at = { x: screenX, y: screenY };
     const hit = transformHit(corners, at);
     if (hit?.kind === 'resize') return resizeCursor(corners, hit.index);
-    if (hit?.kind === 'rotate') return rotateCursor(rotateFacing(corners, at));
+    if (hit?.kind === 'rotate') return this.transformBox()?.mask ? 'move' : rotateCursor(rotateFacing(corners, at));
     return 'move';
   }
 
@@ -630,20 +672,45 @@ export class Tools {
         this.dragCursor = this.cursorAt(screenX, screenY);
         return;
       }
-      const g = this.layerGeometry();
-      if (!g) return;
-      const corners = this.doc.activeLayer()!.transform!;
+      const box = this.transformBox();
+      if (!box) return;
       const before = this.drag?.before ?? this.doc.snapshot();
-      const a = ((corners.rotation ?? 0) * Math.PI) / 180;
-      const cos = Math.cos(a), sin = Math.sin(a);
+      const cos = Math.cos((box.rotation * Math.PI) / 180), sin = Math.sin((box.rotation * Math.PI) / 180);
       // the gesture the press starts: a corner's handle, the rotate zone
       // just outside one, or a move
       const hit = transformHit(this.boxCorners()!, { x: screenX, y: screenY });
-      const handle = hit?.kind === 'resize' ? hit.index : null;
-      // Ctrl-drag a corner: free distortion (PS 变换→扭曲). The base layer
-      // hides while the warped preview is live; pixels bake on commit.
+      let handle = hit?.kind === 'resize' ? hit.index : null;
+      if (box.mask) {
+        // maskPlacement is an axis-aligned rect: translate + scale only.
+        // A press in the rotate zone moves the rect, never the layer.
+        handle = hit?.kind === 'resize' ? hit.index : null;
+        this.drag = {
+          mode: 'transform',
+          startX: docP.x,
+          startY: docP.y,
+          originX: box.x,
+          originY: box.y,
+          originW: box.w,
+          originH: box.h,
+          originRotation: 0,
+          centerDocX: box.cx,
+          centerDocY: box.cy,
+          startAngle: 0,
+          before,
+          handle,
+          maskTransform: true,
+          ...(handle !== null ? (() => {
+            const hsx = handle! % 2 === 1 ? 1 : -1;
+            const hsy = handle! >= 2 ? 1 : -1;
+            return { anchorDocX: box.cx - hsx * box.w / 2, anchorDocY: box.cy - hsy * box.h / 2, handleSx: hsx, handleSy: hsy };
+          })() : {}),
+        };
+        this.dragCursor = this.cursorAt(screenX, screenY);
+        return;
+      }
       const active = this.doc.activeLayer()!;
       if (handle !== null && mods?.ctrl && active.kind === 'image') {
+        const g = { w: box.w, h: box.h, cx: box.cx, cy: box.cy };
         const docCorners = [-1, 1].flatMap((sy) => [-1, 1].map((sx) => {
           const lx = (sx * g.w * cos - sy * g.h * sin) / 2;
           const ly = (sx * g.w * sin + sy * g.h * cos) / 2;
@@ -661,23 +728,23 @@ export class Tools {
         mode: 'transform',
         startX: docP.x,
         startY: docP.y,
-        originX: corners.x ?? 0,
-        originY: corners.y ?? 0,
-        originW: corners.width ?? g.w,
-        originH: corners.height ?? g.h,
-        originRotation: corners.rotation ?? 0,
-        centerDocX: g.cx,
-        centerDocY: g.cy,
-        startAngle: Math.atan2(docP.y - g.cy, docP.x - g.cx),
+        originX: box.x,
+        originY: box.y,
+        originW: box.w,
+        originH: box.h,
+        originRotation: box.rotation,
+        centerDocX: box.cx,
+        centerDocY: box.cy,
+        startAngle: Math.atan2(docP.y - box.cy, docP.x - box.cx),
         before,
         handle,
         // PS scale anchors the OPPOSITE corner (✗50): compute its doc pos
         ...(handle !== null ? (() => {
-          const hsx = handle % 2 === 1 ? 1 : -1;
-          const hsy = handle >= 2 ? 1 : -1;
-          const lx = (-hsx * g.w * cos - -hsy * g.h * sin) / 2;
-          const ly = (-hsx * g.w * sin + -hsy * g.h * cos) / 2;
-          return { anchorDocX: g.cx + lx, anchorDocY: g.cy + ly, handleSx: hsx, handleSy: hsy };
+          const hsx = handle! % 2 === 1 ? 1 : -1;
+          const hsy = handle! >= 2 ? 1 : -1;
+          const lx = (-hsx * box.w * cos - -hsy * box.h * sin) / 2;
+          const ly = (-hsx * box.w * sin + -hsy * box.h * cos) / 2;
+          return { anchorDocX: box.cx + lx, anchorDocY: box.cy + ly, handleSx: hsx, handleSy: hsy };
         })() : {}),
       };
       // a press that misses the handles moves the layer — inside the box and
@@ -775,6 +842,37 @@ export class Tools {
       const h = layer.transform.height ?? asset?.height ?? 0;
       layer.transform.x = Math.round(this.snapMove(rawX, w, 'x'));
       layer.transform.y = Math.round(this.snapMove(rawY, h, 'y'));
+      this.doc.recompose();
+      return;
+    }
+
+    if (d.maskTransform && d.mode === 'transform') {
+      const p = this.maskTransformTarget();
+      if (!p) return;
+      if (d.handle !== null) {
+        const sx = d.handleSx ?? 1;
+        const sy = d.handleSy ?? 1;
+        const useCenter = mods?.alt === true;
+        const ax = useCenter ? d.centerDocX : (d.anchorDocX ?? d.centerDocX);
+        const ay = useCenter ? d.centerDocY : (d.anchorDocY ?? d.centerDocY);
+        let w = Math.max(8, Math.round(Math.abs(docP.x - ax) * (useCenter ? 2 : 1)));
+        let h = Math.max(8, Math.round(Math.abs(docP.y - ay) * (useCenter ? 2 : 1)));
+        if (mods?.shift) {
+          const s = Math.max(w / d.originW, h / d.originH);
+          w = Math.max(8, Math.round(d.originW * s));
+          h = Math.max(8, Math.round(d.originH * s));
+        }
+        p.width = w;
+        p.height = h;
+        p.x = Math.round(ax + sx * w / 2 - w / 2);
+        p.y = Math.round(ay + sy * h / 2 - h / 2);
+        this.hud = { text: hudSize(w, h), x: screenX, y: screenY };
+      } else {
+        const x = d.originX + docP.x - d.startX;
+        const y = d.originY + docP.y - d.startY;
+        p.x = Math.round(this.snapMove(x, d.originW, 'x'));
+        p.y = Math.round(this.snapMove(y, d.originH, 'y'));
+      }
       this.doc.recompose();
       return;
     }
@@ -885,16 +983,17 @@ export class Tools {
     // step as much as a scale or a move is: before this it left no undo
     // entry, so a rotation that was committed could not be taken back
     } else if (moved && (d.mode === 'transform' || d.mode === 'idle')) {
-      this.doc.pushManifestHistory(d.before, '变换图层');
+      const layer = this.doc.activeLayer();
+      const maskTransform = this.moveMaskOnly && layer?.mask?.maskLinked === false && !!layer.mask.maskPlacement;
+      this.doc.pushManifestHistory(d.before, maskTransform ? '变换蒙版' : '变换图层');
       // text layers re-render glyphs at the new box resolution (crisp
       // scaling) — the bake happens after the history push so undo walks
       // back to the pre-transform state cleanly. Shape layers do the same
       // with their geometry instead of baked-pixel resampling.
-      const layer = this.doc.activeLayer();
-      if (layer?.text && layer.transform) {
+      if (!maskTransform && layer?.text && layer.transform) {
         void this.doc.rerasterizeTextAt(layer.id, { x: d.originX, y: d.originY, width: d.originW, height: d.originH }).catch(() => {});
       }
-      if (layer?.shape && layer.transform) {
+      if (!maskTransform && layer?.shape && layer.transform) {
         void this.doc.rerasterizeShapeAt(layer.id, { x: d.originX, y: d.originY, width: d.originW, height: d.originH }).catch(() => {});
       }
     } else if (!moved && this.mode === 'move') {
@@ -990,7 +1089,7 @@ export class Tools {
       return;
     }
     if (this.mode !== 'transform') return;
-    const corners = this.viewport.layerCornersScreen();
+    const corners = this.boxCorners();
     if (!corners || corners.length !== 4) return;
     ctx.save();
     ctx.strokeStyle = '#1473e6';

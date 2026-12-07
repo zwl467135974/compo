@@ -5613,3 +5613,16 @@ Unit 7 的软笔刷性能项。4000×4000、800 px、硬度 0、2% 间距、3332
 - **在这里跑过的。** `cargo test --lib` 127 过 / 0 败 / 1 ignored；wasm 与原生引擎均重建；Rust 五项对拍全绿（ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 99/0）；`npm run typecheck` 过；完整 `npm test` 跑完 0 失败。
 - **限度。** 这一单不改软笔尖的轮廓、间距或覆盖模型，也不把 2% 间距的 800 px 笔画变成实时：1427 ms 仍是一次性路径，交互路径靠脏 tile 增量。要达到 Compositor 那种连续密度积分笔尖是另一项设计；逐位一致的 SIMD sqrt 也不是本单目标。
 - **分工之下。** 按 owner 2026-12-07 的指示，在当前模型上直接落地，未走 `executor` 子代理。
+
+## 2026-12-07——Unit 7：未链接蒙版的 Free Transform
+
+Move 与方向键已经能移动未链接蒙版，但 Ctrl+T 仍只认 `layer.transform`；没有图层 transform 的图层进不了自由变换，`maskPlacement` 也只有平移、没有缩放。这一单让蒙版目标状态下的 Free Transform 直接编辑蒙版自己的文档空间矩形。
+
+- **落了什么。**
+  - `editor/src/tools.ts`：新增 `maskTransformTarget()` / `transformBox()`；蒙版目标下 `enterTransform` 不再要求图层有 transform，也不走多选/扭曲路径。变换框、命中测试、光标与 overlay 都改用当前变换框；未链接蒙版是轴对齐矩形，只允许移动与角点缩放，旋转区域按移动处理。
+  - 拖动时只写 `mask.maskPlacement` 的 x/y/width/height；角点缩放沿用图层变换的反向角锚定、Alt 中心缩放、Shift 等比规则。图层 transform、文字/形状重栅格化都不碰。历史标签为「变换蒙版」，Esc 恢复进入变换前的快照。
+  - 精确值对话框与选项栏也读/写 `maskPlacement`；蒙版模式下角度输入禁用。链接蒙版或没有独立位置的蒙版不会误变成图层变换。
+  - `test/mask-transform.test.ts`：6 项——无图层 transform 也能进入；手柄在蒙版框而不在图层框；移动只改 placement；角点缩放只改 placement；取消还原；链接蒙版不进变换。
+- **在这里跑过的。** `npx tsx test/mask-transform.test.ts` 6 过 0 败；`npm run typecheck` 过；完整 `npm test` 跑完 0 失败。
+- **限度。** `maskPlacement` 是轴对齐矩形，这一单不支持旋转、扭曲或透视；蒙版像素文件不变，改的是它的文档空间摆放。交互验收仍建议在真实浏览器里走一遍蒙版目标 → Ctrl+T → 移动/缩放 → Enter/Esc。
+- **分工之下。** 按 owner 2026-12-07 的指示，在当前模型上直接落地，未走 `executor` 子代理。

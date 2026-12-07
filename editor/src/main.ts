@@ -910,17 +910,20 @@ function setToolUI(tool: string): void {
   ($('opt-crop') as HTMLElement | null)!.hidden = tool !== 'crop';
 }
 
-/** fills the transform bar from the active layer's transform */
+/** fills the transform bar from the active layer's transform, or from the
+ *  unlinked mask's placement while the mask target is selected */
 function syncTransformBar(): void {
   const l = doc.activeLayer();
-  const t = l?.transform;
-  if (!l || !t) return;
+  const mask = tools.maskTransformTarget();
+  const t = mask ?? l?.transform;
+  if (!t) return;
   ($('tf-x') as HTMLInputElement).value = String(Math.round((t.x ?? 0) * 10) / 10);
   ($('tf-y') as HTMLInputElement).value = String(Math.round((t.y ?? 0) * 10) / 10);
-  const asset = doc.assets.get(l.imageFile ?? '');
+  const asset = doc.assets.get(l?.imageFile ?? '');
   ($('tf-w') as HTMLInputElement).value = String(Math.round((t.width ?? asset?.width ?? 0) * 10) / 10);
   ($('tf-h') as HTMLInputElement).value = String(Math.round((t.height ?? asset?.height ?? 0) * 10) / 10);
-  ($('tf-r') as HTMLInputElement).value = String(Math.round((t.rotation ?? 0) * 10) / 10);
+  ($('tf-r') as HTMLInputElement).value = String(Math.round(((t as { rotation?: number }).rotation ?? 0) * 10) / 10);
+  ($('tf-r') as HTMLInputElement).disabled = !!mask;
 }
 
 /** The cursor a live transform set on the canvas, '' when it set none. */
@@ -6831,9 +6834,12 @@ async function boot(): Promise<void> {
   // transform options bar: live numeric editing + visible ✓/✗ (✗35)
   const tfApply = (key: 'x' | 'y' | 'width' | 'height' | 'rotation', raw: string): void => {
     const l = doc.activeLayer();
+    const mask = tools.maskTransformTarget();
+    const t = mask ?? l?.transform;
     const v = Number(raw);
-    if (!l || !l.transform || !Number.isFinite(v)) return;
-    l.transform[key] = key === 'rotation' ? v : Math.round(v);
+    if (!t || !Number.isFinite(v) || (mask && key === 'rotation')) return;
+    if (key === 'rotation') (t as { rotation?: number }).rotation = v;
+    else t[key] = Math.round(v);
     doc.dirty = true;
     doc.recompose();
   };
