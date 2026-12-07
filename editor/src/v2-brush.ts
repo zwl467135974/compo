@@ -69,6 +69,10 @@ const clamp01 = (v: unknown): number => (typeof v === 'number' && Number.isFinit
  *  controls, which are angle's alone). */
 const CONTROLS = new Set(['off', 'fade', 'penPressure', 'penTilt', 'stylusWheel', 'rotation']);
 const isControl = (v: unknown): v is string => typeof v === 'string' && CONTROLS.has(v);
+/** Angle takes the two direction controls as well: the first segment's, and
+ *  the stroke's current one. */
+const ANGLE_CONTROLS = new Set([...CONTROLS, 'initialDirection', 'direction']);
+const isAngleControl = (v: unknown): v is string => typeof v === 'string' && ANGLE_CONTROLS.has(v);
 
 /**
  * Sample the engine's monotone cubic (Fritsch–Carlson) through `raw` —
@@ -153,15 +157,18 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
   }
   if (ex.spacingEnabled === false) out.spacingEnabled = false;
 
-  // Shape dynamics: size/angle jitter, size control (fade / pen pressure / pen
-  // tilt / barrel rotation / wheel), size curve, minimum, tilt scale, projection
+  // Shape dynamics: size/angle/roundness jitter, their controls (fade / pen
+  // pressure / pen tilt / barrel rotation / wheel; angle also the two direction
+  // controls), the size curve, the minimums, flip jitter, tilt scale, projection.
+  // One fade length for every channel that fades (Photoshop has one per row).
+  const fadeSteps = (): number => Math.round(num('fadeSteps') ?? 60);
   const sizeDyn: Record<string, unknown> = {};
   const sd: Record<string, unknown> = {};
   if (num('sizeJitter') !== undefined) sizeDyn.jitter = clamp01(ex.sizeJitter);
   // the control as chosen, written as chosen: an explicit 'off' must win over
   // "a drawn curve implies its control" below
   if (isControl(ex.sizeControl)) sizeDyn.control = ex.sizeControl;
-  if (ex.sizeControl === 'fade') sizeDyn.fadeSteps = Math.round(num('fadeSteps') ?? 60);
+  if (ex.sizeControl === 'fade') sizeDyn.fadeSteps = fadeSteps();
   // Photoshop's Minimum Diameter: how far the control and the jitter may thin the tip
   if (num('sizeMinimum') !== undefined) sizeDyn.minimum = clamp01(ex.sizeMinimum);
   if (Array.isArray(ex.sizeCurve) && ex.sizeCurve.length >= 2) {
@@ -176,9 +183,38 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
     sd.enabled = true;
     sd.size = sizeDyn;
   }
-  if (num('angleJitter') !== undefined) {
+  // Angle Jitter: the engine adds the control's angle and the jitter's share of
+  // ±180° (an angle control ignores a response curve, so none is carried)
+  const angleDyn: Record<string, unknown> = {};
+  if (num('angleJitter') !== undefined) angleDyn.jitter = clamp01(ex.angleJitter);
+  if (isAngleControl(ex.angleControl)) {
+    angleDyn.control = ex.angleControl;
+    if (ex.angleControl === 'fade') angleDyn.fadeSteps = fadeSteps();
+  }
+  if (Object.keys(angleDyn).length > 0) {
     sd.enabled = true;
-    sd.angle = { jitter: clamp01(ex.angleJitter) };
+    sd.angle = angleDyn;
+  }
+  // Roundness Jitter: the control runs from Minimum Roundness up to the tip's own
+  const roundDyn: Record<string, unknown> = {};
+  if (num('roundnessJitter') !== undefined) roundDyn.jitter = clamp01(ex.roundnessJitter);
+  if (isControl(ex.roundnessControl)) {
+    roundDyn.control = ex.roundnessControl;
+    if (ex.roundnessControl === 'fade') roundDyn.fadeSteps = fadeSteps();
+  }
+  if (num('roundnessMinimum') !== undefined) roundDyn.minimum = clamp01(ex.roundnessMinimum);
+  if (Object.keys(roundDyn).length > 0) {
+    sd.enabled = true;
+    sd.roundness = roundDyn;
+  }
+  // Flip Jitter: every dab takes the tip mirrored or not, at random
+  if (ex.flipXJitter === true) {
+    sd.enabled = true;
+    sd.flipXJitter = true;
+  }
+  if (ex.flipYJitter === true) {
+    sd.enabled = true;
+    sd.flipYJitter = true;
   }
   // Tilt Scale (0..2 = 0–200 %) and Brush Projection: the engine reads them
   // when a tilt is in play — a pen's, or Brush Pose's
@@ -205,10 +241,13 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
   if (num('saturationJitter') !== undefined) cd.saturationJitter = clamp01(ex.saturationJitter);
   if (Object.keys(cd).length > 0) out.colorDynamics = { enabled: true, ...cd };
 
-  // Transfer: opacity/flow controls + curves
+  // Transfer: opacity/flow controls + curves (fade rides the same fade length)
   const dyn = (ctrlKey: string, curveKey: string): Record<string, unknown> | null => {
     const d: Record<string, unknown> = {};
-    if (isControl(ex[ctrlKey])) d.control = ex[ctrlKey];
+    if (isControl(ex[ctrlKey])) {
+      d.control = ex[ctrlKey];
+      if (ex[ctrlKey] === 'fade') d.fadeSteps = fadeSteps();
+    }
     if (Array.isArray(ex[curveKey]) && (ex[curveKey] as unknown[]).length >= 2) {
       d.curve = ex[curveKey];
       if (!d.control) d.control = 'penPressure';
@@ -593,16 +632,19 @@ export class V2StrokeEngine {
     }
   }
 
-  /** End of stroke: the smoothing tail lands; with symmetry the EXACT union
-   *  re-render replaces the approximate live merge. Returns touched keys. */
+  /** End of stroke: the dabs that ending adds land — a lone first point
+   *  above all; with symmetry the EXACT union re-render replaces the
+   *  approximate live merge. Returns touched keys. */
   finish(): string[] {
     if (this.broken) return [...this.touched];
     try {
-      this.ls.finish();
-      for (const m of this.mirrors) m.finish();
-      let dmg = this.ls.composite();
+      // finish() composites what ending the stroke adds and says where. That
+      // lands here and only here: a composite() after it reports nothing new,
+      // so a click with no drag left no dot (measured: a stroke with moves adds
+      // nothing at finish — off, ease, pulled string and One-Euro alike)
+      let dmg = this.ls.finish();
       for (const m of this.mirrors) {
-        dmg = unionDmg(dmg, m.composite());
+        dmg = unionDmg(dmg, m.finish());
       }
       if (dmg.x1 > dmg.x0 || dmg.y1 > dmg.y0) this.landDamage(dmg.x0, dmg.y0, dmg.x1, dmg.y1);
       if (this.sym) this.commitExact();
@@ -776,7 +818,6 @@ export class V2StrokeEngine {
   }
 
   private landDamage(x0: number, y0: number, x1: number, y1: number): void {
-    if (!this.onTiles) return;
     const tiles: Array<{ key: string; tile: Uint8ClampedArray }> = [];
     const x0i = Math.max(0, Math.floor(x0 / TILE));
     const y0i = Math.max(0, Math.floor(y0 / TILE));
@@ -786,10 +827,12 @@ export class V2StrokeEngine {
       for (let tx = x0i; tx <= x1i; tx++) {
         const key = tileKey(tx, ty);
         this.touched.add(key);
-        tiles.push({ key, tile: this.tilePixels(key) });
+        // at finish nobody is shown tiles (onTiles is null); the tile is touched
+        // all the same, and finish() names it for the caller to land
+        if (this.onTiles) tiles.push({ key, tile: this.tilePixels(key) });
       }
     }
-    if (tiles.length) this.onTiles(tiles);
+    if (this.onTiles && tiles.length) this.onTiles(tiles);
   }
 }
 

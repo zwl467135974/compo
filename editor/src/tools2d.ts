@@ -17,7 +17,7 @@ import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, shapeSubpaths, flatShapeAnchors, hitSubpathSegment, fittedBox, paintedBox, type PathAnchor } from './shape.js';
 import { evalRamp } from '../../src/paint/ramp.js';
-import { penPose, penPressure } from './pen-input.js';
+import { penEraserEnd, penPose, penPressure } from './pen-input.js';
 import type { Layer, LayerShape, ShapeSubpath } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
@@ -75,12 +75,11 @@ export interface PaintState {
   }>;
   /** brush flow (0..1): per-dab build-up — flow ≠ opacity */
   flow: number;
-  /** v2 brush: pressure drives the tip size (the item-1 shortcut) */
-  pressureSize: boolean;
   /** v2 brush extra spec fields the 设置 dialog edits (spacing, scatter,
    *  dynamics jitters + curves, texture, tips) — translateExtras reshapes
    *  them into the engine's brush JSON at stroke time; absent fields ride
-   *  the engine defaults */
+   *  the engine defaults. The dialog's size control (`sizeControl`) is the
+   *  one source of pressure size: the options bar's 压感尺寸 box writes it too */
   v2Extras: Record<string, unknown>;
   /** every stroke made this session, one record each, whichever engine
    *  painted it (item 37, human→data; src/paint/hand-strokes.ts): the paint
@@ -185,6 +184,10 @@ export class PaintTools {
   private conv: ActiveConvolution | null = null;
   private rotateDrag: { startX: number; startRotation: number } | null = null;
   private strokeIsMask = false;
+  /** the stroke in flight was started by the pen's eraser end while the brush
+   *  or the eraser was active: it erases, and its moves carry the eraser's
+   *  button bit, not the primary one (`strokeHeld`) */
+  private strokeEraserEnd = false;
   private dragStart: { x: number; y: number } | null = null;
   private lassoPoints: Array<{ x: number; y: number }> = [];
   /** pen-tool vertices in doc space — click to add, close on first vertex /
@@ -415,6 +418,12 @@ export class PaintTools {
     return this.viewport.toDoc(e.offsetX, e.offsetY);
   }
 
+  /** Whether the pointer is still down on the stroke in flight: the primary
+   *  button, or the eraser's bit when the pen's eraser end started it */
+  private strokeHeld(e: PointerEvent): boolean {
+    return (e.buttons & 1) === 1 || (this.strokeEraserEnd && penEraserEnd(e));
+  }
+
   pointerDown(e: PointerEvent): boolean {
     // returns true when the paint system consumed the event
     const p = this.docPoint(e);
@@ -425,7 +434,12 @@ export class PaintTools {
       return true;
     }
 
-    const t = this.tool;
+    // the pen's eraser end erases under the brush or the eraser: the stroke is
+    // the eraser's and the tool stays as it was, so the tip paints again next
+    // touch. Its moves carry the eraser's bit, so the eraser tool needs this
+    // too — without it the press erases and the moves read as released
+    this.strokeEraserEnd = (this.tool === 'brush' || this.tool === 'eraser') && penEraserEnd(e);
+    const t = this.strokeEraserEnd ? 'eraser' : this.tool;
 
     if (t === 'eyedropper') {
       return this.pick(p.x, p.y, e.altKey ? 'bg' : 'fg');
@@ -528,7 +542,10 @@ export class PaintTools {
           flow: this.state.flow,
           color: isMask && t === 'eraser' ? [0, 0, 0] : color,
           erase: isMask ? false : t === 'eraser',
-          pressureSize: this.state.pressureSize,
+          // the engine's pressure_size shortcut is never set from here: pressure
+          // size has one source, the dialog's size control in the extras
+          // (`sizeControl: 'penPressure'`), which the options bar's box writes too
+          pressureSize: false,
           // the 设置 dialog's extras (spacing, scatter, dynamics jitters and
           // curves, texture, tips) — translateExtras reshapes them into the
           // engine's section-shaped brush JSON
@@ -697,7 +714,7 @@ export class PaintTools {
     this.cursorPos = p;
     const t = this.tool;
     if (this.qmStroke) {
-      if ((e.buttons & 1) === 1 && (t === 'brush' || t === 'eraser')) {
+      if (this.strokeHeld(e) && (t === 'brush' || t === 'eraser')) {
         const pressure = penPressure(e);
         this.qmStroke.stroke.lineTo(p.x, p.y, pressure);
       }
@@ -715,7 +732,7 @@ export class PaintTools {
     }
 
     if (t === 'brush' || t === 'eraser') {
-      if (this.stroke && (e.buttons & 1) === 1) {
+      if (this.stroke && this.strokeHeld(e)) {
         // P1.1: consume every hardware sample between frames — Chromium
         // batches pointermove samples into coalesced events; the live
         // stroke takes them all so fast strokes keep their pressure profile
@@ -835,7 +852,7 @@ export class PaintTools {
     this.handLast = null;
 
     if (this.stroke && (t === 'brush' || t === 'eraser')) {
-      this.finishStroke(t === 'eraser' ? '橡皮' : '笔刷');
+      this.finishStroke(t === 'eraser' || this.strokeEraserEnd ? '橡皮' : '笔刷');
       return;
     }
 
@@ -886,7 +903,7 @@ export class PaintTools {
           flow: this.state.flow,
           color: this.state.fg,
           erase: false,
-          pressureSize: this.state.pressureSize,
+          pressureSize: false,
           extras: this.state.v2Extras,
         };
         const brush = buildV2Brush(spec);
@@ -1077,6 +1094,7 @@ export class PaintTools {
     const active = this.stroke;
     const wasMask = this.strokeIsMask;
     this.stroke = null;
+    this.strokeEraserEnd = false;
     const densityEntry = (tiles: { before: Map<string, Uint8ClampedArray>; after: Map<string, Uint8ClampedArray>; keys: string[] }, mask: boolean): void => {
       this.doc.pushPaintHistory(active.layerId, label, tiles.before, tiles.after, tiles.keys, mask, [this.registerStrokeRecord(active.layerId, this.densityRecord(active, mask))]);
     };

@@ -94,7 +94,7 @@ function harness(opts: { sel?: Uint8Array; size?: number } = {}): { paint: Paint
   };
   const state: Record<string, unknown> = {
     fg: [0, 0, 0], bg: [255, 255, 255], size: 16, hardness: 0.8, opacity: 1, flow: 1,
-    pressureSize: false, v2Extras: {},
+    v2Extras: {},
     strokeRecords: [] as Rec[],
     recentColors: [], smoothing: 0, smoothingMode: 'off', symmetryMode: 'off', perspectiveSnap: false, quickMask: false,
   };

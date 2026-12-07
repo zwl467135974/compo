@@ -7,7 +7,7 @@
  * v1.8.2's (`CanvasView.penPressure`, `PenPressureTests`, `PenInput`).
  * Run: npx tsx test/pen-input.test.ts
  */
-import { PenInput, forgetPenInput, penPose, penPressure, watchPenInput, type PenInputSurface } from '../editor/src/pen-input.js';
+import { PenInput, forgetPenInput, penEraserEnd, penPose, penPressure, watchPenInput, type PenInputSurface } from '../editor/src/pen-input.js';
 import { mirrorPasses, translateExtras } from '../editor/src/v2-brush.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -40,6 +40,21 @@ await test('penPressure: a pen is followed, clamped to 0..1, and a sample with n
   assert(penPressure(pen(0.3)) === 0.3 && penPressure(pen(1)) === 1 && penPressure(pen(0.05)) === 0.05, "the pen's own pressure");
   assert(penPressure(pen(1.7)) === 1, 'above 1 clamps to 1');
   assert(penPressure(pen(0)) === 1 && penPressure(pen(Number.NaN)) === 1, 'a pen sample with no reading keeps the old rule: full pressure');
+  assert(penPressure({ pointerType: 'eraser', pressure: 0.4 }) === 0.4, 'a browser that gives the eraser end its own pointer type is still a pen: its pressure is followed');
+});
+
+type EndEvent = Pick<PointerEvent, 'pointerType' | 'button' | 'buttons'>;
+const end = (pointerType: string, button: number, buttons: number): EndEvent =>
+  ({ pointerType: pointerType as PointerEvent['pointerType'], button: button as number, buttons });
+
+await test('penEraserEnd: the eraser end is button 5 or the eraser bit on a pen — never a barrel button, never a mouse', () => {
+  assert(penEraserEnd(end('pen', 5, 32)), 'the press: button 5 and the eraser bit');
+  assert(penEraserEnd(end('pen', -1, 32)), 'a move while it touches: no button changed, the eraser bit still set');
+  assert(penEraserEnd(end('eraser', 0, 1)), 'a browser that gives the end its own pointer type');
+  assert(!penEraserEnd(end('pen', 0, 1)), 'the tip is not the eraser end');
+  // PhotoCraft: "an eraser button on the barrel is not the eraser end" — the barrel's buttons are the secondary and auxiliary ones
+  assert(!penEraserEnd(end('pen', 2, 2)) && !penEraserEnd(end('pen', 1, 4)), 'a barrel button is not the eraser end');
+  assert(!penEraserEnd(end('mouse', 5, 32)) && !penEraserEnd(end('touch', 0, 1)), 'a mouse or a touch never is, whatever its buttons say');
 });
 
 type PoseEvent = Pick<PointerEvent, 'pointerType' | 'tiltX' | 'tiltY' | 'twist' | 'tangentialPressure'>;
@@ -141,6 +156,33 @@ await test('translateExtras: the pen\'s tilt, rotation and wheel drive a channel
   assert(clamp.shapeDynamics.tiltScale === 2 && clamp.shapeDynamics.enabled === true, 'tilt scale is 0..2');
   const none = translateExtras({ sizeControl: 'nonsense' }) as Record<string, unknown>;
   assert(none.shapeDynamics === undefined, 'a control the engine does not know is not passed on');
+});
+
+/** translateExtras's output two levels deep: a section's leaves are `unknown`, its rows are read through `row` */
+type Sections = Record<string, Record<string, unknown>>;
+const row = (section: Record<string, unknown>, name: string): Record<string, unknown> => section[name] as Record<string, unknown>;
+
+await test('translateExtras: angle takes the two direction controls too; roundness, the flips and one fade length ride along', () => {
+  const out = translateExtras({ angleJitter: 0.2, angleControl: 'direction', roundnessJitter: 0.3, roundnessControl: 'penTilt', roundnessMinimum: 0.25, flipXJitter: true, opacityControl: 'fade', flowControl: 'fade', fadeSteps: 12 }) as Sections;
+  const sd = out.shapeDynamics;
+  assert(sd.enabled === true && row(sd, 'angle').jitter === 0.2 && row(sd, 'angle').control === 'direction', 'angle jitter, with the stroke\'s direction as its control');
+  assert(row(sd, 'roundness').jitter === 0.3 && row(sd, 'roundness').control === 'penTilt' && row(sd, 'roundness').minimum === 0.25, 'roundness ← pen tilt, floored at a quarter');
+  assert(sd.flipXJitter === true && sd.flipYJitter === undefined, 'a ticked flip is written; an unticked one is not');
+  const tr = out.transfer;
+  assert(row(tr, 'opacity').control === 'fade' && row(tr, 'opacity').fadeSteps === 12 && row(tr, 'flow').control === 'fade' && row(tr, 'flow').fadeSteps === 12, 'opacity and flow fade over the one fade length');
+  const faded = translateExtras({ sizeControl: 'fade', angleControl: 'fade', fadeSteps: 7 }) as Sections;
+  assert(row(faded.shapeDynamics, 'size').fadeSteps === 7 && row(faded.shapeDynamics, 'angle').fadeSteps === 7, 'so do size and angle');
+  const wrong = translateExtras({ sizeControl: 'direction', opacityControl: 'initialDirection' }) as Record<string, unknown>;
+  assert(wrong.shapeDynamics === undefined && wrong.transfer === undefined, "a direction control is angle's alone: nowhere else is it passed on");
+});
+
+await test('translateExtras: pressure size is the dialog\'s control alone — the row a ticked box writes paints what the old shortcut did', () => {
+  const on = translateExtras({ sizeControl: 'penPressure' }) as Sections;
+  assert(on.shapeDynamics.enabled === true && row(on.shapeDynamics, 'size').control === 'penPressure', 'tick on: the size row with pen pressure');
+  const off = translateExtras({ sizeControl: 'off' }) as Sections;
+  assert(row(off.shapeDynamics, 'size').control === 'off', 'tick off: the control is written as off — there is no second setting left to fall back to');
+  const none = translateExtras({}) as Record<string, unknown>;
+  assert(none.shapeDynamics === undefined, 'untouched: no shape dynamics at all');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -1,7 +1,8 @@
 /**
  * v2 笔刷设置 dialog (T12): the paint-engine brush spec's dynamics sections
  * as editor controls — spacing, scattering (jitter/axes), shape dynamics
- * (size/angle jitter, minimum diameter, tilt scale, brush projection), Brush
+ * (size/angle/roundness jitter, their controls, minimum diameter, minimum
+ * roundness, tilt scale, brush projection, flip jitter), Brush
  * Pose, per-channel response curves (size/opacity/flow, the owner's item 1)
  * each with its control (pen pressure / tilt / rotation / wheel, fade), taper,
  * texture + image tips, dual brush, color dynamics, wet edges, noise, and the
@@ -32,11 +33,14 @@ const CONTROLS = ['off', 'fade', 'penPressure', 'penTilt', 'stylusWheel', 'rotat
 const SIZE_CONTROLS: ReadonlyArray<readonly [string, string]> = [
   ['off', '关'], ['penPressure', '笔压力'], ['fade', '渐隐（出锋）'], ['penTilt', '笔倾斜'], ['rotation', '笔杆旋转'], ['stylusWheel', '滚轮'],
 ];
-const CHANNEL_CONTROLS: ReadonlyArray<readonly [string, string]> = [
-  ['off', '关'], ['penPressure', '笔压力'], ['penTilt', '笔倾斜'], ['rotation', '笔杆旋转'], ['stylusWheel', '滚轮'],
-];
+/** 不透明度、流量与圆度的控制：与尺寸同一张表（渐隐共用「出锋长度」那一步数）。 */
+const CHANNEL_CONTROLS: ReadonlyArray<readonly [string, string]> = SIZE_CONTROLS;
+/** 角度另有两个方向控制（引擎 `Control::InitialDirection` / `Direction`）。 */
+const ANGLE_CONTROLS: ReadonlyArray<readonly [string, string]> = [...SIZE_CONTROLS, ['initialDirection', '初始方向'], ['direction', '方向']];
 /** 一份预设里的控制值；不认识的按没选处理。 */
 const controlOf = (v: unknown): string | undefined => (typeof v === 'string' && (CONTROLS as readonly string[]).includes(v) ? v : undefined);
+const angleControlOf = (v: unknown): string | undefined =>
+  (typeof v === 'string' && (['initialDirection', 'direction'] as const).includes(v as 'initialDirection' | 'direction') ? v : controlOf(v));
 
 export interface V2Extras {
   spacing?: number;
@@ -50,14 +54,24 @@ export interface V2Extras {
   sizeCurve?: [number, number][];
   opacityCurve?: [number, number][];
   flowCurve?: [number, number][];
-  /** 驱动该通道的控制：'off' | 'penPressure' | 'penTilt' | 'stylusWheel' | 'rotation'，
-   *  尺寸另有 'fade'（渐隐出锋）。倾斜、笔杆旋转、滚轮只有笔才有（pen-input.ts）。 */
+  /** 驱动该通道的控制：'off' | 'penPressure' | 'penTilt' | 'stylusWheel' | 'rotation' | 'fade'，
+   *  渐隐共用 `fadeSteps`。倾斜、笔杆旋转、滚轮只有笔才有（pen-input.ts）。
+   *  尺寸控制是压感尺寸的唯一来源：选项栏的「压感尺寸」勾选框读写的也是它。 */
   sizeControl?: string;
   opacityControl?: string;
   flowControl?: string;
+  /** 角度控制：上列六项之外，另有两个只属于角度的方向控制。 */
+  angleControl?: string;
+  roundnessControl?: string;
   fadeSteps?: number;
   /** Photoshop 的最小直径（0..1）：控制与抖动最多把笔尖收到这个比例 */
   sizeMinimum?: number;
+  /** 圆度抖动 0..1，与 Photoshop 的最小圆度（0..1）：控制与抖动最多把笔尖压到这个圆度 */
+  roundnessJitter?: number;
+  roundnessMinimum?: number;
+  /** 翻转抖动：每个 dab 随机把笔尖镜像（笔尖不对称时才看得出） */
+  flipXJitter?: boolean;
+  flipYJitter?: boolean;
   /** 倾斜缩放 0..2（0–200 %）：尺寸控制取「笔倾斜」时，笔越平笔尖越扁 */
   tiltScale?: number;
   /** 画笔投影：笔尖顺着倾斜方向透视缩短、跟着笔杆转动 */
@@ -380,8 +394,15 @@ export function openV2BrushDialog(
     const sd = sec('shapeDynamics');
     const sdSize = (sd.size ?? {}) as Record<string, unknown>;
     const sdAngle = (sd.angle ?? {}) as Record<string, unknown>;
+    const sdRoundness = (sd.roundness ?? {}) as Record<string, unknown>;
     ex.sizeJitter = typeof sdSize.jitter === 'number' ? sdSize.jitter : 0;
     ex.angleJitter = typeof sdAngle.jitter === 'number' ? sdAngle.jitter : 0;
+    ex.angleControl = angleControlOf(sdAngle.control) ?? 'off';
+    ex.roundnessJitter = typeof sdRoundness.jitter === 'number' ? sdRoundness.jitter : 0;
+    ex.roundnessControl = controlOf(sdRoundness.control) ?? 'off';
+    ex.roundnessMinimum = typeof sdRoundness.minimum === 'number' ? sdRoundness.minimum : 0;
+    ex.flipXJitter = sd.flipXJitter === true;
+    ex.flipYJitter = sd.flipYJitter === true;
     // the controls as the engine wrote them; a size row with no control reads as the pressureSize shortcut's answer
     ex.sizeControl = controlOf(sdSize.control) ?? (b.pressureSize === true ? 'penPressure' : 'off');
     ex.fadeSteps = typeof sdSize.fadeSteps === 'number' ? sdSize.fadeSteps : 60;
@@ -630,6 +651,18 @@ export function openV2BrushDialog(
   slider('倾斜缩放 %', 0, 200, () => Math.round((ex.tiltScale ?? 0) * 100), (v) => { ex.tiltScale = v / 100; });
   checkbox('画笔投影（笔尖随倾斜透视缩短、跟笔杆转动）', () => ex.brushProjection === true, (v) => { ex.brushProjection = v; });
 
+  // ---- 形状动态的角度与圆度（引擎 Shape Dynamics 的 angle / roundness / flip）：角度控制、
+  // 圆度抖动 / 控制 / 最小圆度、翻转抖动 ----
+  const sdSection = details('角度与圆度');
+  hint('角度控制：笔压力、笔倾斜、笔杆旋转、滚轮、渐隐，以及只属于角度的「初始方向」（第一段的方向）与「方向」（笔画当前的方向）。圆度控制从最小圆度跑到笔尖自己的圆度：笔越平，笔尖越扁。没有数位板时用「画笔姿态」给鼠标一个倾斜或笔杆角度。翻转抖动每个 dab 随机镜像笔尖——笔尖不对称时才看得出（圆度不到 100 %、带了图像笔尖或纹理）。', sdSection);
+  select('角度控制', ANGLE_CONTROLS, () => ex.angleControl ?? 'off', (v) => { ex.angleControl = v; }, sdSection);
+  slider('角度抖动 %', 0, 100, () => Math.round((ex.angleJitter ?? 0) * 100), (v) => { ex.angleJitter = v / 100; }, pct, sdSection);
+  slider('圆度抖动 %', 0, 100, () => Math.round((ex.roundnessJitter ?? 0) * 100), (v) => { ex.roundnessJitter = v / 100; }, pct, sdSection);
+  select('圆度控制', CHANNEL_CONTROLS, () => ex.roundnessControl ?? 'off', (v) => { ex.roundnessControl = v; }, sdSection);
+  slider('最小圆度 %', 0, 100, () => Math.round((ex.roundnessMinimum ?? 0) * 100), (v) => { ex.roundnessMinimum = v / 100; }, pct, sdSection);
+  checkbox('翻转 X 抖动', () => ex.flipXJitter === true, (v) => { ex.flipXJitter = v; }, sdSection);
+  checkbox('翻转 Y 抖动', () => ex.flipYJitter === true, (v) => { ex.flipYJitter = v; }, sdSection);
+
   // ---- 逐通道响应曲线（第 1 条：每通道一条可编辑映射曲线）----
   const curveSection = details('逐通道曲线');
   hint('曲线把控制输入（笔压力 / 笔倾斜 / 笔杆旋转 / 滚轮 / 渐隐）映射到该通道的输出；控制为关时曲线不生效。拖点编辑，空白处点击加点，双击去点。只有笔带笔压与姿态：鼠标、触摸照常落满。', curveSection);
@@ -737,7 +770,6 @@ export function openV2BrushDialog(
   slider('散布量 %', 0, 100, () => Math.round((ex.scatterJitter ?? 0) * 100), (v) => { ex.scatterJitter = v / 100; ex.scatterEnabled = true; });
   checkbox('双轴散布', () => ex.scatterBothAxes === true, (v) => { ex.scatterBothAxes = v; ex.scatterEnabled = true; });
   slider('尺寸抖动 %', 0, 100, () => Math.round((ex.sizeJitter ?? 0) * 100), (v) => { ex.sizeJitter = v / 100; });
-  slider('角度抖动 %', 0, 100, () => Math.round((ex.angleJitter ?? 0) * 100), (v) => { ex.angleJitter = v / 100; });
   slider('色相抖动 %', 0, 100, () => Math.round((ex.hueJitter ?? 0) * 100), (v) => { ex.hueJitter = v / 100; });
   slider('饱和抖动 %', 0, 100, () => Math.round((ex.saturationJitter ?? 0) * 100), (v) => { ex.saturationJitter = v / 100; });
   slider('湿度抖动 %', 0, 100, () => Math.round((ex.wetnessJitter ?? 0) * 100), (v) => { ex.wetnessJitter = v / 100; });

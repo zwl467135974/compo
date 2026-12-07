@@ -41,7 +41,7 @@ import { ANIM_DELAY_MS, LIMITS } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
 import { typedPercent, type DigitBuffer } from './opacity-digits.js';
-import { PenInput, penPressure, watchPenInput } from './pen-input.js';
+import { PenInput, penEraserEnd, penPressure, watchPenInput } from './pen-input.js';
 import { BOX_RING } from './transform-geometry.js';
 import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
@@ -141,7 +141,6 @@ const paintState: PaintState = {
   recentColors: [],
   importedPresets: [],
   flow: 0.5,
-  pressureSize: false,
   v2Extras: {},
   strokeRecords: [],
   selectionMode: 0,
@@ -162,7 +161,8 @@ function saveBrushPrefsNow(): void {
     hardness: paintState.hardness,
     opacity: paintState.opacity,
     flow: paintState.flow,
-    pressureSize: paintState.pressureSize,
+    // the stored field older builds read; its one source is the dialog's size control
+    pressureSize: sizeFollowsPen(paintState.v2Extras as Record<string, unknown>),
     smoothing: paintState.smoothing,
     smoothingMode: paintState.smoothingMode,
     v2Extras: (paintState.v2Extras ?? {}) as Record<string, unknown>,
@@ -186,12 +186,21 @@ function syncBrushControlsFromState(): void {
   const fl = Math.round(paintState.flow * 100);
   setVal('opt-flow', String(fl), 'opt-flow-v', `${fl}%`);
   const ps = document.getElementById('opt-pressure-size') as HTMLInputElement | null;
-  if (ps) ps.checked = paintState.pressureSize;
+  if (ps) ps.checked = sizeFollowsPen(paintState.v2Extras as Record<string, unknown>);
   const po = document.getElementById('opt-pressure-opacity') as HTMLInputElement | null;
   if (po) po.checked = opacityFollowsPen(paintState.v2Extras as Record<string, unknown> | undefined);
   const sm = Math.round(paintState.smoothing * 100);
   setVal('opt-smoothing', String(sm), 'opt-smoothing-v', `${sm}%`);
   setVal('opt-smoothing-mode', paintState.smoothingMode);
+}
+
+/** Whether the brush takes its size from the pen: the 设置 dialog's size
+ *  control — which the options bar's 压感尺寸 box reads and writes too, so
+ *  there is one setting — or a drawn size curve with no control chosen (the
+ *  curve implies its control in translateExtras). */
+function sizeFollowsPen(ex: Record<string, unknown> | undefined): boolean {
+  if (!ex) return false;
+  return ex.sizeControl === 'penPressure' || (ex.sizeControl === undefined && Array.isArray(ex.sizeCurve));
 }
 
 /** Whether the brush takes its opacity from the pen: the 设置 dialog's opacity
@@ -219,10 +228,11 @@ function syncPenButtons(tool: string = paint.tool): void {
   paintState.hardness = savedBrush.hardness;
   paintState.opacity = savedBrush.opacity;
   paintState.flow = savedBrush.flow;
-  paintState.pressureSize = savedBrush.pressureSize;
   paintState.smoothing = savedBrush.smoothing;
   paintState.smoothingMode = savedBrush.smoothingMode;
   paintState.v2Extras = savedBrush.v2Extras;
+  // a tick saved by an older build is the dialog's size control now
+  if (savedBrush.pressureSize === true && savedBrush.v2Extras.sizeControl === undefined) savedBrush.v2Extras.sizeControl = 'penPressure';
 }
 
 const doc = new DocumentModel(backend, () => renderChrome());
@@ -1025,7 +1035,10 @@ function wireCanvas(): void {
     // write into the layer, the type tool re-rasterizes it — selection tools,
     // eyedropper, hand/zoom and shape-LAYER creation stay available
     const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'color-replace', 'background-eraser', 'pattern-stamp', 'history', 'type', 'transform'];
-    if (e.button === 0 && lockGuardTools.includes(paint.tool) && doc.activeLayer()?.locked) {
+    // the pen's eraser end erases under the brush or the eraser (pen-input.ts):
+    // it is a press of that tool's as far as the gate and the lock go
+    const paints = e.button === 0 || ((paint.tool === 'brush' || paint.tool === 'eraser') && penEraserEnd(e));
+    if (paints && lockGuardTools.includes(paint.tool) && doc.activeLayer()?.locked) {
       showToast('图层已锁定——点击图层面板的锁图标解锁');
       return;
     }
@@ -1092,7 +1105,7 @@ function wireCanvas(): void {
       renderChrome();
       return;
     }
-    if (e.button === 0 && paint.pointerDown(e)) {
+    if (paints && paint.pointerDown(e)) {
       renderChrome();
       return;
     }
@@ -4089,7 +4102,7 @@ function openSettingsHub(initialTab: 'general' | 'mcp' = 'general'): void {
       <label class="dlg-row"><span>命令面板</span><button data-act="pal">打开 (Ctrl+Shift+P)</button></label>
       <hr class="settings-sep">
       <div class="dlg-row"><span>上次新建画幅</span><span class="hint" id="set-nd-summary">${nd.width} × ${nd.height} ${nd.unit} @ ${nd.dpi} DPI</span></div>
-      <div class="dlg-row"><span>笔刷设置记忆</span><span class="hint" id="set-br-summary">尺寸 ${paintState.size} · 流量 ${Math.round(paintState.flow * 100)}% · 压感尺寸 ${paintState.pressureSize ? '开' : '关'}</span></div>
+      <div class="dlg-row"><span>笔刷设置记忆</span><span class="hint" id="set-br-summary">尺寸 ${paintState.size} · 流量 ${Math.round(paintState.flow * 100)}% · 压感尺寸 ${sizeFollowsPen(paintState.v2Extras as Record<string, unknown>) ? '开' : '关'}</span></div>
       <div class="dlg-row"><span>恢复默认偏好</span><button data-act="reset-prefs">重置新建与笔刷记忆</button></div>
     </div>
     <div class="dialog-body settings-pane" data-pane="mcp"${initialTab === 'mcp' ? '' : ' hidden'}>
@@ -4129,7 +4142,6 @@ function openSettingsHub(initialTab: 'general' | 'mcp' = 'general'): void {
     paintState.hardness = DEFAULT_BRUSH_PREFS.hardness;
     paintState.opacity = DEFAULT_BRUSH_PREFS.opacity;
     paintState.flow = DEFAULT_BRUSH_PREFS.flow;
-    paintState.pressureSize = DEFAULT_BRUSH_PREFS.pressureSize;
     paintState.smoothing = DEFAULT_BRUSH_PREFS.smoothing;
     paintState.smoothingMode = DEFAULT_BRUSH_PREFS.smoothingMode;
     paintState.v2Extras = {};
@@ -5737,7 +5749,9 @@ function wireV2BrushOptions(): void {
   const ps = document.getElementById('opt-pressure-size') as HTMLInputElement | null;
   if (ps) {
     ps.addEventListener('change', () => {
-      paintState.pressureSize = ps.checked;
+      // the 设置 dialog's size control seen from the options bar: on is pen
+      // pressure; off is written as off — one setting, whichever way it is set
+      paintState.v2Extras = { ...currentV2Extras(), sizeControl: ps.checked ? 'penPressure' : 'off' };
       saveBrushPrefsNow();
     });
   }
@@ -5768,6 +5782,8 @@ function wireV2BrushOptions(): void {
         onClosed: (ex) => {
           paintState.v2Extras = ex as Record<string, unknown>;
           saveBrushPrefsNow();
+          // the options bar's two pressure boxes follow the dialog's controls
+          syncBrushControlsFromState();
         },
         onPreset: (brush) => {
           // 预设即规格基础：对话框把笔刷字段镜像进 extras 并刷新控件；这里

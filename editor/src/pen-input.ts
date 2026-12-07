@@ -12,12 +12,17 @@
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
+/** A pen, whichever end: browsers that give the eraser end its own pointer
+ *  type say `"eraser"`; Chromium keeps `"pen"` and marks the end on the
+ *  buttons (`penEraserEnd`). */
+const isPen = (pointerType: string): boolean => pointerType === 'pen' || pointerType === 'eraser';
+
 /** A pointer event's pressure as the engines take it: a pen's own, 1 for
  *  anything else. A pen sample that carries no reading (0, NaN) keeps the old
  *  rule and paints at full pressure — no tablet was at hand to say what a
  *  driver sends for a zero, so that case was left as it was. */
 export function penPressure(e: Pick<PointerEvent, 'pointerType' | 'pressure'>): number {
-  if (e.pointerType !== 'pen') return 1;
+  if (!isPen(e.pointerType)) return 1;
   return e.pressure > 0 && Number.isFinite(e.pressure) ? clamp(e.pressure, 0, 1) : 1;
 }
 
@@ -34,7 +39,7 @@ export interface PenPose {
 }
 
 export function penPose(e: Pick<PointerEvent, 'pointerType' | 'tiltX' | 'tiltY' | 'twist' | 'tangentialPressure'>): PenPose | undefined {
-  if (e.pointerType !== 'pen') return undefined;
+  if (!isPen(e.pointerType)) return undefined;
   const pose: PenPose = {};
   // two decimals: a record full of 53-bit floats reads as noise and replays no better;
   // what rounds to nothing is not a reading
@@ -60,6 +65,18 @@ export const PenInput = {
   seen: false,
 };
 
+/** Whether the event came from the pen's eraser end. Pointer Events keep the
+ *  pen a `"pen"` and mark the end two ways: `button` 5 on the press, and the
+ *  `buttons` bit 32 while it touches (the barrel's own buttons are the
+ *  secondary and auxiliary ones, never 5 — PhotoCraft's rule: "an eraser
+ *  button on the barrel is not the eraser end"). A browser that gives the end
+ *  its own pointer type says `"eraser"`. Not measured on hardware. */
+export function penEraserEnd(e: Pick<PointerEvent, 'pointerType' | 'button' | 'buttons'>): boolean {
+  if (e.pointerType === 'eraser') return true;
+  if (e.pointerType !== 'pen') return false;
+  return e.button === 5 || (e.buttons & 32) !== 0;
+}
+
 /** The surface `watchPenInput` listens on: `Window` in the editor, a plain
  *  object with the two methods in tests. */
 export interface PenInputSurface {
@@ -70,7 +87,7 @@ export interface PenInputSurface {
 export function watchPenInput(target: PenInputSurface, onSeen?: () => void): void {
   if (PenInput.seen) return;
   const found = (e: Event): void => {
-    if ((e as PointerEvent).pointerType !== 'pen' || PenInput.seen) return;
+    if (!isPen((e as PointerEvent).pointerType) || PenInput.seen) return;
     PenInput.seen = true;
     // once seen it stays seen until the page goes: nothing more to listen for
     for (const kind of ['pointerdown', 'pointermove', 'pointerover']) target.removeEventListener(kind, found, true);
