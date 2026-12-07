@@ -84,16 +84,42 @@ export interface PenInputSurface {
   removeEventListener(type: string, listener: (e: Event) => void, capture?: boolean): void;
 }
 
-export function watchPenInput(target: PenInputSurface, onSeen?: () => void): void {
+export function watchPenInput(target: PenInputSurface, onSeen?: (e: PointerEvent) => void): void {
   if (PenInput.seen) return;
   const found = (e: Event): void => {
     if (!isPen((e as PointerEvent).pointerType) || PenInput.seen) return;
     PenInput.seen = true;
     // once seen it stays seen until the page goes: nothing more to listen for
     for (const kind of ['pointerdown', 'pointermove', 'pointerover']) target.removeEventListener(kind, found, true);
-    onSeen?.();
+    // the event goes along: the editor looks at it to know whether a press is held (`afterThePress`)
+    onSeen?.(e as PointerEvent);
   };
   for (const kind of ['pointerdown', 'pointermove', 'pointerover']) target.addEventListener(kind, found, true);
+}
+
+/** The ways a press ends: the pointer is released, the browser takes the
+ *  gesture away, or the window loses focus with the pointer still down. */
+const PRESS_ENDS = ['pointerup', 'pointercancel', 'blur'] as const;
+
+/** Run `show` now — unless the event that asks for it comes with a press
+ *  held. Revealing the pressure buttons can grow the options bar and move the
+ *  canvas, and a press must not be mapped through a canvas that moves under
+ *  it (measured: the stroke's first dab landed 19 px off); so under a press
+ *  `show` waits for the gesture to end. */
+export function afterThePress(surface: PenInputSurface, e: Pick<Event, 'type'> & { buttons?: number }, show: () => void): void {
+  const held = e.type === 'pointerdown' || (e.buttons ?? 0) !== 0;
+  if (!held) {
+    show();
+    return;
+  }
+  const end = (ev: Event): void => {
+    // the press takes the focus off whatever had it (a slider in the options bar, say), and that
+    // control's `blur` passes here too: only the window's own means the press may be lost
+    if (ev.type === 'blur' && ev.target !== surface) return;
+    for (const kind of PRESS_ENDS) surface.removeEventListener(kind, end, true);
+    show();
+  };
+  for (const kind of PRESS_ENDS) surface.addEventListener(kind, end, true);
 }
 
 /** Test support: forget every pen, as a reload does. */

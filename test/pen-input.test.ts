@@ -7,7 +7,7 @@
  * v1.8.2's (`CanvasView.penPressure`, `PenPressureTests`, `PenInput`).
  * Run: npx tsx test/pen-input.test.ts
  */
-import { PenInput, forgetPenInput, penEraserEnd, penPose, penPressure, watchPenInput, type PenInputSurface } from '../editor/src/pen-input.js';
+import { PenInput, afterThePress, forgetPenInput, penEraserEnd, penPose, penPressure, watchPenInput, type PenInputSurface } from '../editor/src/pen-input.js';
 import { mirrorPasses, translateExtras } from '../editor/src/v2-brush.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -92,8 +92,10 @@ class Surface implements PenInputSurface {
     this.#removed++;
     this.listeners.get(type)?.delete(listener);
   }
-  fire(type: string, pointerType: string): void {
-    for (const l of [...(this.listeners.get(type) ?? [])]) l({ pointerType } as unknown as Event);
+  /** an event as the handler reads it: its type and pointer type, the surface as its target (as a
+   *  window's own event has), and whatever else the test gives (`buttons`, another `target`) */
+  fire(type: string, pointerType: string, extra: Record<string, unknown> = {}): void {
+    for (const l of [...(this.listeners.get(type) ?? [])]) l({ pointerType, type, target: this, ...extra } as unknown as Event);
   }
   get count(): number {
     return [...this.listeners.values()].reduce((n, s) => n + s.size, 0);
@@ -126,6 +128,67 @@ await test('the pressure buttons wait for a pen: a mouse never counts, a pen\'s 
   assert(seenCalls() === 1 && listening(surface) === 0, 'later pen events and a second watch add nothing');
   forgetPenInput();
   assert(seen() === false, 'test support: forget, as a reload does');
+});
+
+await test('afterThePress: what a hover asks for runs now; what a press asks for waits until the gesture ends', () => {
+  // nothing held — a hover or an entry: now
+  {
+    const surface = new Surface();
+    const calls = { n: 0 };
+    const shown = (): number => calls.n;
+    afterThePress(surface, { type: 'pointermove', buttons: 0 }, () => { calls.n++; });
+    assert(shown() === 1 && listening(surface) === 0, 'a hover: now, and nothing is listened for');
+  }
+  // a press: once the pointer is released, and nothing is listened for after
+  {
+    const surface = new Surface();
+    const calls = { n: 0 };
+    const shown = (): number => calls.n;
+    afterThePress(surface, { type: 'pointerdown', buttons: 1 }, () => { calls.n++; });
+    assert(shown() === 0 && listening(surface) === 3, 'under a press: nothing yet, listening for the three ways a press ends');
+    surface.fire('pointermove', 'pen', { buttons: 1 });
+    assert(shown() === 0, 'a move with the pointer still down changes nothing');
+    surface.fire('pointerup', 'pen', { buttons: 0 });
+    assert(shown() === 1 && listening(surface) === 0, 'the release shows it once, and nothing is listened for any more');
+    surface.fire('pointerup', 'pen', { buttons: 0 });
+    assert(shown() === 1, 'a second release adds nothing');
+  }
+  // a move that arrives with a button already held (the pen landed outside the canvas) waits the same way
+  for (const end of ['pointercancel', 'blur']) {
+    const surface = new Surface();
+    const calls = { n: 0 };
+    const shown = (): number => calls.n;
+    afterThePress(surface, { type: 'pointermove', buttons: 32 }, () => { calls.n++; });
+    assert(shown() === 0, `${end}: held, so nothing yet`);
+    surface.fire(end, 'pen', { buttons: 0 });
+    assert(shown() === 1 && listening(surface) === 0, `${end}: ends the wait like a release does`);
+  }
+  // the press takes the focus off a control (a slider in the options bar, say), and its `blur`
+  // reaches the window too: that is not the window losing focus, and does not end the wait
+  // (measured in the editor: the boxes came up under the press and the canvas moved)
+  {
+    const surface = new Surface();
+    const calls = { n: 0 };
+    const shown = (): number => calls.n;
+    afterThePress(surface, { type: 'pointerdown', buttons: 1 }, () => { calls.n++; });
+    surface.fire('blur', 'pen', { target: { id: 'opt-size' } });
+    assert(shown() === 0 && listening(surface) === 3, 'a control losing the focus: still waiting, still listening');
+    surface.fire('blur', 'pen');
+    assert(shown() === 1 && listening(surface) === 0, 'the window losing focus: ends the wait');
+  }
+  // the whole path: the first pen event of the session is a press
+  {
+    forgetPenInput();
+    const surface = new Surface();
+    const calls = { n: 0 };
+    const shown = (): number => calls.n;
+    watchPenInput(surface, (e) => afterThePress(surface, e, () => { calls.n++; }));
+    surface.fire('pointerdown', 'pen', { buttons: 1 });
+    assert(PenInput.seen === true && shown() === 0, 'the pen counts as seen at once; what it reveals waits');
+    surface.fire('pointerup', 'pen', { buttons: 0 });
+    assert(shown() === 1, 'and comes with the release');
+    forgetPenInput();
+  }
 });
 
 await test('mirrorPasses: the pose rides along with the pressure when a stroke is reflected', () => {

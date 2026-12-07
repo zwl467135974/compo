@@ -41,7 +41,7 @@ import { ANIM_DELAY_MS, LIMITS } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
 import { typedPercent, type DigitBuffer } from './opacity-digits.js';
-import { PenInput, penEraserEnd, penPressure, watchPenInput } from './pen-input.js';
+import { PenInput, afterThePress, penEraserEnd, penPressure, watchPenInput } from './pen-input.js';
 import { BOX_RING } from './transform-geometry.js';
 import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
@@ -5764,8 +5764,10 @@ function wireV2BrushOptions(): void {
       saveBrushPrefsNow();
     });
   }
-  // the pressure buttons wait for a pen; a pen coming near the tablet counts
-  watchPenInput(window, () => syncPenButtons());
+  // the pressure buttons wait for a pen; a pen coming near the tablet counts.
+  // Revealing them can add a line to the options bar and move the canvas, so a
+  // pen whose first event is a press gets them when that gesture ends
+  watchPenInput(window, (e) => afterThePress(window, e, () => syncPenButtons()));
   const settingsBtn = document.getElementById('opt-v2-settings');
   settingsBtn?.addEventListener('click', () => {
     void import('./v2-brush-dialog.js').then(({ openV2BrushDialog }) => {
