@@ -6,7 +6,7 @@
  * rasterizes the layer into tiles (bake-on-paint); save writes modified
  * pixels back to images/ BEFORE the manifest (the agent-write contract).
  */
-import { compose, hasPixels, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
+import { compose, hasPixels, TreeRenderer, type ComposePlatform, type DrawableImage, type RenderRect } from '../../src/compose.js';
 import { applyMergeDown, mergeDownSubset, planMergeDown } from '../../src/merge-down.js';
 import { heldClips, relinkCopiedClipping, settleClipping, stackUnder } from '../../src/clip-stack.js';
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
@@ -158,6 +158,21 @@ export type HistoryEntry =
        *  `onStrokeFlip`, so the data form tracks what is on the canvas */
       strokeSeqs?: number[];
     };
+
+/** The document rect covered by a set of paint-tile keys. */
+function tileBounds(keys: string[], W: number, H: number): RenderRect {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const key of keys) {
+    const [tx, ty] = key.split(',').map(Number);
+    x0 = Math.min(x0, tx * TILE);
+    y0 = Math.min(y0, ty * TILE);
+    x1 = Math.max(x1, (tx + 1) * TILE);
+    y1 = Math.max(y1, (ty + 1) * TILE);
+  }
+  const x = Math.max(0, x0);
+  const y = Math.max(0, y0);
+  return { x, y, w: Math.max(0, Math.min(W, x1) - x), h: Math.max(0, Math.min(H, y1) - y) };
+}
 
 /** V5b crisp-pass qualification, walked TOP-DOWN so each layer sees what
  *  paints above it: a shape layer may be re-rasterized at screen resolution
@@ -1849,17 +1864,19 @@ export class DocumentModel {
     p.strokeDisplay = display;
     for (const key of keys) p.dirtyTiles.add(key);
     this.live.invalidateLayer(layerId);
-    this.recompose();
+    this.recompose(keys.length ? tileBounds(keys, this.manifest?.canvas.width ?? 0, this.manifest?.canvas.height ?? 0) : undefined);
   }
 
-  /** Ends the visual stroke phase (display tiles merge at commit). */
-  endStrokeVisual(layerId: string, target: 'pixels' | 'mask' = 'pixels'): void {
+  /** Ends the visual stroke phase (display tiles merge at commit). `keys`
+   *  names the tiles the stroke touched; omit it for a full recompose. */
+  endStrokeVisual(layerId: string, target: 'pixels' | 'mask' = 'pixels', keys?: string[]): void {
     const p = target === 'mask' ? this.paintedMaskLayers.get(layerId) : this.painted.get(layerId);
     if (!p) return;
     p.strokeDisplay = null;
     // re-sync dirty tiles from the merged base
     this.live.invalidateLayer(layerId);
-    this.recompose();
+    if (keys && keys.length === 0) return; // display already equals the committed store
+    this.recompose(keys?.length ? tileBounds(keys, this.manifest?.canvas.width ?? 0, this.manifest?.canvas.height ?? 0) : undefined);
   }
 
   /** True when the layer has paint pixels that differ from its on-disk PNG. */
@@ -1920,8 +1937,9 @@ export class DocumentModel {
 
   /** Full recomposition — the only path panels and tools trigger; strokes use
    *  targeted invalidation via strokeTilesUpdated. */
-  recompose(): void {
+  recompose(rect?: RenderRect): void {
     if (!this.manifest) return;
+    const region = rect && !this.crispOn && !this.proof && this.deepAssets.size === 0 ? rect : undefined;
     // lazy assets: render now with whatever is decoded, and backfill in the
     // background — a revealed hidden stack paints progressively instead of
     // freezing; the refill recomposes once more when its bitmaps land
@@ -1930,7 +1948,7 @@ export class DocumentModel {
       void this.ensureAssets().then(() => this.recompose());
     }
     const acc = this.accumulator();
-    this.live.render(acc);
+    this.live.render(acc, undefined, region);
     this.composite = acc;
     // V5b: at zoom > 1 the viewport draws a bottom composite WITHOUT the
     // crisp shapes, then re-rasterizes them at screen resolution on top —

@@ -1105,7 +1105,7 @@ export class PaintTools {
       const target = wasMask ? 'mask' : 'pixels';
       if (keys.length === 0) {
         v2.free();
-        this.doc.endStrokeVisual(active.layerId, target);
+        this.doc.endStrokeVisual(active.layerId, target, keys);
         return;
       }
       // keep the replay record (item 37 human→data) even before the export
@@ -1127,7 +1127,7 @@ export class PaintTools {
         targetLayer?.dirtyTiles.add(key);
       }
       v2.free();
-      this.doc.endStrokeVisual(active.layerId, target);
+      this.doc.endStrokeVisual(active.layerId, target, keys);
       if (!wasMask) this.pushRecent();
       this.doc.pushPaintHistory(active.layerId, label, before, after, keys, wasMask, strokeSeq === undefined ? undefined : [strokeSeq]);
       return;

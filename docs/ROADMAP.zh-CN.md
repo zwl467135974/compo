@@ -5578,3 +5578,24 @@ wasm 的每个笔画层：罩染批次 4 层，不罩染的那条线 3 层。现
 - **在这里跑过的。** 验收前先重建 wasm 与原生引擎（`npm run engine:wasm`、`npm run engine:build`），再跑一次全量闸门：类型检查过，**791 过 / 0 败**（88 份汇总，比跟进工单 1 多 1 项——paint-engine 1）。Rust 五项对拍：ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 99/0；`cargo test`：`engine-rs` 125 + 178 + 0；`manual:check` 绿（111 / 111 / 113）。
 - **实测。** 落地的主树上，浏览器开发版编辑器（隔离的服务器，sunset 演示的夹具，合成笔）：平滑关着时画出来的与重放的逐像素一致（0 个不同），One-Euro 60 % 时也是 0 个不同（修之前 536）；抬笔前后屏幕不变。
 - **没有演练到的。** 真实数位板上的时间（这一单之后编辑器仍不传时间）；喷枪与速度间距在编辑器里的重放（只有引擎级的逐字节比对盖住）；原生引擎没有实时入口，不涉及；打包后的 Tauri 外壳。
+
+## 2026-12-07——Unit 7：笔画落块与收笔只重算脏矩形
+
+Unit 7 规划里「编辑器笔画性能」这一项。3000×2000、笔刷 300、三次合成 pointermove 的 CPU profile 显示，普通 v2 笔画的主成本不在笔刷光栅化，而在每次落块后的整图重算：`landDamage → v2TilesLanded → strokeTilesUpdated → recompose → renderSubtree → applyAdjustmentLayer`，三次 move 为 383.7 / 439.5 / 455.3 ms，`applyAdjustmentLayer` 累计约 1180.5 ms，`getImageData` 607 ms、`applyKernel` 133 ms。
+
+- **落了什么。**
+  - `src/compose.ts`：新增 `RenderRect`；`applyAdjustmentLayer` 接受矩形，只读取、调整并写回该矩形；`renderSubtree` 与 `TreeRenderer.renderTo` 把矩形传下去并裁剪。点运算调整层与带蒙版的调整层走矩形路径；空间/邻域调整层、带剪贴的调整层、非 normal 混合的调整层、带蒙版的组继续整图重算（`needsFullCanvasRender`）。
+  - 带蒙版调整层的蒙版 luma 仍按整张画布算一次，再按矩形取片；按蒙版文件缓存，图层蒙版被画过或资产被替换时失效（`TreeRenderer.invalidate` 与缓存里的图像身份各管一半）。
+  - `editor/src/live.ts`、`editor/src/document.ts`：`render` / `recompose` 接受矩形；`strokeTilesUpdated` 从脏 tile 键算出包围盒，只重画这一块。`endStrokeVisual` 接受这一笔碰过的键，收笔也只重画这些瓦片；空收笔不再重算。
+  - `editor/src/tools2d.ts`：v2 收笔把 `v2.finish()` 的键交给 `endStrokeVisual`。
+  - `src/adjustments.ts`：把邻域调整的类型表提成 `SPATIAL_ADJUSTMENT_TYPES` / `isSpatialAdjustment`，`applyKernel` 与整图回退判定共用一份。
+  - `test/compose-region.test.ts`：5 项——点运算调整层的矩形重画逐字节一致；带蒙版调整层走矩形且一致；蒙版被画过时缓存失效；空间调整层与剪贴调整层回退整图且与 `compose()` 一致。
+- **定下的，与取舍。**
+  - 矩形重画必须与整图重算逐字节一致；测试按整张画布比较，不只比矩形内。
+  - 带蒙版的调整层允许走矩形：luma 整张算、按矩形取片，强度混合看到的值与整图相同。蒙版 luma 缓存只在蒙版层失效或资产对象换掉时丢弃。
+  - 空间/邻域调整层不尝试带 padding 的矩形：边界像素会读到被清空的画布，先留在整图路径。带剪贴的调整层、非 normal 混合、带蒙版的组同理。
+  - `endStrokeVisual` 的矩形是这一笔碰过的瓦片的包围盒，不是逐瓦片重画；长对角线笔画仍可能覆盖较大区域，但小于整张画布。
+  - 不改格式、不改 Rust、不改手册与 `skills/`。
+- **在这里跑过的。** `npm run typecheck` 过；完整 `npm test` 跑完，0 失败；`npx tsx test/compose-region.test.ts` 5 过 0 败。同一夹具复测：down 95.1 ms，move 134.7 / 163.5 / 162.8 ms，up 175.7 ms（原先 90.3 / 383.7 / 439.5 / 455.3 / 433.4）；move 约快 2.8 倍，收笔约快 2.5 倍。
+- **没有演练到的。** 真实数位板与真实指针节奏；高 DPI；打包后的 Tauri 外壳；deep / proof / crisp 路径下的矩形重画（这些按设计回退整图）；空间调整层带 padding 的矩形优化仍是后续项。
+- **分工之下。** 按 owner 2026-12-07 的指示，这一单在当前模型上直接落地，没有再走 `executor` 子代理。

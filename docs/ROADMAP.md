@@ -8212,3 +8212,24 @@ The gap Unit 6b's ledger wrote down (with One-Euro smoothing the stroke that lan
 - **Run here.** The wasm and the native engine rebuilt first (`npm run engine:wasm`, `npm run engine:build`), then the full gate once: typecheck green, **791 passed / 0 failed** (88 summaries, one more than follow-up order 1 — paint-engine 1). The five Rust parity gates: ops PASS, refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 99/0; `cargo test`: `engine-rs` 125 + 178 + 0; `manual:check` green (111 / 111 / 113).
 - **Live.** On the landed main tree, in the dev editor (an isolated server, a copy of the sunset demo, a synthesised pen): with the smoothing off what was painted and what replayed were pixel for pixel the same (0 differing), and with One-Euro at 60 % too (536 before); the screen is the same before and after the release.
 - **Not exercised.** Time on a real tablet (the editor still passes no time after this order); a replay of airbrush build-up or speed spacing in the editor (only the engine-level byte comparison covers them); the native engine has no live entry, so it is not touched; the packaged Tauri shell.
+
+## 2026-12-07 — Unit 7: a stroke repaints only the dirty rect while it lands and at its release
+
+The "editor stroke performance" candidate in Unit 7 planning. A CPU profile of three synthesised pointermoves on a 3000×2000 canvas with brush 300 showed the plain v2 brush's main cost is not dab rasterization but the full recomposition after every landed tile: `landDamage → v2TilesLanded → strokeTilesUpdated → recompose → renderSubtree → applyAdjustmentLayer`. The three moves took 383.7 / 439.5 / 455.3 ms; `applyAdjustmentLayer` accounted for about 1180.5 ms, `getImageData` 607 ms and `applyKernel` 133 ms.
+
+- **What landed.**
+  - `src/compose.ts`: new `RenderRect`; `applyAdjustmentLayer` takes a rect and reads, adjusts and writes only that rect; `renderSubtree` and `TreeRenderer.renderTo` pass it down and clip. Point adjustments and masked adjustments take the rect path; spatial/neighborhood adjustments, clipped adjustments, non-normal blend adjustments and masked groups keep the full canvas (`needsFullCanvasRender`).
+  - A masked adjustment's mask luma is still computed once on the full canvas and sliced to the rect; it is cached by mask file and dropped when that layer's mask is painted or its asset object is replaced (`TreeRenderer.invalidate` plus the image identity kept in the cache).
+  - `editor/src/live.ts`, `editor/src/document.ts`: `render` / `recompose` take a rect; `strokeTilesUpdated` derives the bounds of the dirty tile keys and repaints only that block. `endStrokeVisual` takes the keys the stroke touched and repaints only those tiles at release; an empty release recomposes nothing.
+  - `editor/src/tools2d.ts`: the v2 release hands `v2.finish()`'s keys to `endStrokeVisual`.
+  - `src/adjustments.ts`: the neighborhood types move into `SPATIAL_ADJUSTMENT_TYPES` / `isSpatialAdjustment`, shared by `applyKernel` and the full-canvas fallback decision.
+  - `test/compose-region.test.ts`: 5 tests — point adjustments repaint a rect byte-for-byte; a masked adjustment takes the rect and matches; a painted mask invalidates the cache; spatial and clipped adjustments fall back to the full canvas and match `compose()`.
+- **What was decided, and where it leaves the alternatives.**
+  - A rect repaint must be byte-for-byte identical to a full render; the tests compare the whole canvas, not only the rect.
+  - Masked adjustments take the rect: luma is computed full and sliced, so the strength mix sees the same values as a full render. The luma cache is dropped only when the mask layer is invalidated or the asset object changes.
+  - Spatial/neighborhood adjustments do not attempt a padded rect yet: border pixels would read the cleared canvas. Clipped adjustments, non-normal blends and masked groups stay full for the same reason.
+  - `endStrokeVisual`'s rect is the bounding box of the tiles the stroke touched, not a per-tile repaint; a long diagonal stroke can still cover a large area, but less than the whole canvas.
+  - No format change, no Rust, no manual or `skills/` change.
+- **Run here.** `npm run typecheck` green; the full `npm test` completed with 0 failures; `npx tsx test/compose-region.test.ts` 5 passed, 0 failed. The same fixture re-measured: down 95.1 ms, moves 134.7 / 163.5 / 162.8 ms, up 175.7 ms (before: 90.3 / 383.7 / 439.5 / 455.3 / 433.4); moves about 2.8x faster, release about 2.5x faster.
+- **Not exercised.** A real tablet and real pointer cadence; high-DPI; the packaged Tauri shell; rect repaint under deep / proof / crisp (these fall back to full by design); a padded-rect optimization for spatial adjustments remains a later item.
+- **Under the split.** Per the owner's 2026-12-07 instruction, this unit landed directly on the current model, without the `executor` subagent.

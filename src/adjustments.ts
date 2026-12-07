@@ -959,6 +959,21 @@ export function vibranceLinTo(c0: number, c1: number, c2: number, v: number): vo
   VIB_OUT[2] = m2 + (c2 - mn) * k;
 }
 
+/** Neighborhood kernels read pixels around each target, so a partial canvas
+ *  needs a padded source; they keep the full-canvas path. */
+export type SpatialAdjustment = Extract<Adjustment, {
+  type: 'gaussian-blur' | 'motion-blur' | 'lens-correction' | 'chromatic-aberration'
+    | 'progressive-blur' | 'rgb-split' | 'field-blur' | 'tilt-shift' | 'radial-blur'
+    | 'iris-blur' | 'wave' | 'lens-effects';
+}>;
+export const SPATIAL_ADJUSTMENT_TYPES = new Set<Adjustment['type']>([
+  'gaussian-blur', 'motion-blur', 'lens-correction', 'chromatic-aberration',
+  'progressive-blur', 'rgb-split', 'field-blur', 'tilt-shift', 'radial-blur',
+  'iris-blur', 'wave', 'lens-effects',
+]);
+export const isSpatialAdjustment = (adj: Adjustment): adj is SpatialAdjustment =>
+  SPATIAL_ADJUSTMENT_TYPES.has(adj.type);
+
 /**
  * Applies `adj` to an RGBA8 buffer in place. Alpha is always preserved —
  * adjustments only remap color, never coverage — except the blur family,
@@ -1023,11 +1038,7 @@ function applyKernel(
 ): void {
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
-  if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction'
-    || adj.type === 'chromatic-aberration' || adj.type === 'progressive-blur' || adj.type === 'rgb-split'
-    || adj.type === 'field-blur' || adj.type === 'tilt-shift' || adj.type === 'radial-blur'
-    || adj.type === 'iris-blur'
-    || adj.type === 'wave' || adj.type === 'lens-effects') {
+  if (isSpatialAdjustment(adj)) {
     const n = data.length;
     const adjusted = new Uint8ClampedArray(data);
     // the radius-field blurs run on the shared premultiplied float core —

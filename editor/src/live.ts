@@ -5,7 +5,7 @@
  * invalidation drops flatten caches for the changed layer's whole dependency
  * cone. Paint strokes surface their tile canvas through a live asset view.
  */
-import { TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
+import { TreeRenderer, type ComposePlatform, type DrawableImage, type RenderRect } from '../../src/compose.js';
 import { composeDeep, type DeepAsset } from '../../src/deepcompose.js';
 import { ditherQuantize, takePainted } from '../../src/deepcore.js';
 import { TILE, type RasterStore } from '../../src/paint/tiles.js';
@@ -113,7 +113,7 @@ export class LiveCompositor {
    *  renders a view of the document with different visibility (the V5b
    *  viewport crisp pass hides its shape layers to draw them re-rasterized);
    *  visibility is not part of the flatten memo, so the caches stay warm. */
-  render(acc: HTMLCanvasElement, manifestOverride?: Manifest): void {
+  render(acc: HTMLCanvasElement, manifestOverride?: Manifest, rect?: RenderRect): void {
     const state = this.getState();
     const { assets, painted } = state;
     const manifest = manifestOverride ?? state.manifest;
@@ -150,12 +150,27 @@ export class LiveCompositor {
     // sync dirty paint tiles into their canvases before rendering
     for (const [, p] of painted) this.syncPaintedCanvas(p, W, H);
     for (const [, p] of maskLayers) this.syncPaintedCanvas(p, W, H);
+    const region = manifestOverride ? undefined : rect;
     const actx = acc.getContext('2d')!;
-    actx.clearRect(0, 0, W, H);
     if (state.deepAssets.size > 0) {
+      actx.clearRect(0, 0, W, H);
       this.renderDeep(actx, manifest, view, W, H);
       return;
     }
+    if (region) {
+      const r: RenderRect = {
+        x: Math.max(0, Math.floor(region.x)),
+        y: Math.max(0, Math.floor(region.y)),
+        w: Math.min(W, Math.ceil(region.x + region.w)) - Math.max(0, Math.floor(region.x)),
+        h: Math.min(H, Math.ceil(region.y + region.h)) - Math.max(0, Math.floor(region.y)),
+      };
+      if (r.w > 0 && r.h > 0) {
+        actx.clearRect(r.x, r.y, r.w, r.h);
+        this.renderer.renderTo(actx as never, r);
+        return;
+      }
+    }
+    actx.clearRect(0, 0, W, H);
     this.renderer.renderTo(actx as never);
   }
 

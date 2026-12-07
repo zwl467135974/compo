@@ -13,10 +13,13 @@
  * Mask placement: image-layer masks are linked (they follow the layer
  * transform); adjustment-layer masks stretch to the full canvas.
  */
-import { applyAdjustment } from './adjustments.js';
+import { applyAdjustment, isSpatialAdjustment } from './adjustments.js';
 import { applyEffectsSplit } from './effects.js';
 import { throwIfCancelled } from './cancel.js';
 import type { BlendMode, Layer, Manifest } from './types.js';
+
+/** A document-space rectangle; renderTo can repaint only this. */
+export interface RenderRect { x: number; y: number; w: number; h: number }
 
 /* Structural Canvas2D dialect both targets satisfy. The `any`s mark where
  * napi-rs and lib.dom type the same operation differently (drawImage sources,
@@ -34,6 +37,10 @@ export interface Ctx2D {
   createImageData(w: number, h: number): { data: Uint8ClampedArray };
   clearRect(x: number, y: number, w: number, h: number): void;
   drawImage(image: any, dx: number, dy: number, dw?: number, dh?: number): void;
+  drawImage(image: any, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw?: number, dh?: number): void;
+  beginPath(): void;
+  rect(x: number, y: number, w: number, h: number): void;
+  clip(): void;
   save(): void;
   restore(): void;
   translate(x: number, y: number): void;
@@ -486,6 +493,9 @@ interface FlattenCtx {
   sigs: Map<string, string>;
   /** pattern-overlay tile cache (path → decoded pixels) */
   patterns?: Map<string, { data: Uint8ClampedArray; width: number; height: number }>;
+  /** adjustment-mask luma planes, keyed by mask file. The image identity
+   *  catches a swapped asset; a painted mask invalidates through invalidate(). */
+  maskLuma?: Map<string, { img: DrawableImage; luma: Uint8ClampedArray }>;
   /** transient full-canvas scratch surfaces (masked-group isolation, mask
    *  luma reads), pooled by size: acquire clears, callers release right
    *  after their last read — memoized units NEVER ride this pool */
@@ -746,6 +756,7 @@ function renderSubtree(
   parentId: string | null,
   inheritedOpacity: number,
   depth = 0,
+  rect: RenderRect | null = null,
 ): void {
   if (depth > 64) return;
   for (const layer of fx.manifest.layers) {
@@ -758,7 +769,7 @@ function renderSubtree(
       if (!mimg) {
         // pass-through: no isolation scratch — a 100% group is bit-identical
         // to the same layers ungrouped
-        renderSubtree(actx, fx, layer.id, groupOpacity, depth + 1);
+        renderSubtree(actx, fx, layer.id, groupOpacity, depth + 1, rect);
         continue;
       }
       // masked group (v3): isolate the subtree onto a scratch surface, then
@@ -768,7 +779,7 @@ function renderSubtree(
       // the mask to the canvas moves every edge of it.
       const scratch = acquireScratch(fx, fx.W, fx.H);
       const sctx = scratch.surf.getContext('2d');
-      renderSubtree(sctx, fx, layer.id, 1, depth + 1);
+      renderSubtree(sctx, fx, layer.id, 1, depth + 1, rect);
       const mcv = acquireScratch(fx, fx.W, fx.H);
       const mctx = mcv.surf.getContext('2d');
       mctx.imageSmoothingEnabled = mimg.width !== fx.W || mimg.height !== fx.H;
@@ -819,11 +830,11 @@ function renderSubtree(
       const adjMode = layer.blendMode ?? 'normal';
       if (!CUSTOM_BLEND.has(adjMode) && (BLEND_TO_GCO[adjMode] ?? 'source-over') === 'source-over') {
         if (eff === (layer.opacity ?? 1)) {
-          applyAdjustmentLayer(actx, layer, fx, fx.W, fx.H, clip, docLinear, docGray);
+          applyAdjustmentLayer(actx, layer, fx, fx.W, fx.H, clip, docLinear, docGray, rect);
         } else {
           // group opacity scales the adjustment strength
           const scaled: Layer = { ...layer, opacity: eff };
-          applyAdjustmentLayer(actx, scaled, fx, fx.W, fx.H, clip, docLinear, docGray);
+          applyAdjustmentLayer(actx, scaled, fx, fx.W, fx.H, clip, docLinear, docGray, rect);
         }
         continue;
       }
@@ -833,7 +844,7 @@ function renderSubtree(
       const adjusted = fx.platform.createCanvas(fx.W, fx.H);
       const adjctx = adjusted.getContext('2d');
       adjctx.drawImage(actx.canvas, 0, 0);
-      applyAdjustmentLayer(adjctx, layer, fx, fx.W, fx.H, clip, docLinear, docGray);
+      applyAdjustmentLayer(adjctx, layer, fx, fx.W, fx.H, clip, docLinear, docGray, rect);
       if (CUSTOM_BLEND.has(adjMode)) {
         blendCustom(actx, { surf: adjusted, x: 0, y: 0, w: fx.W, h: fx.H }, adjMode, eff);
       } else {
@@ -912,12 +923,17 @@ export function applyAdjustmentLayer(
   linear = false,
   /** the document is GRAYSCALE (its samples live in the gray working space) */
   gray = false,
+  rect?: RenderRect | null,
 ): void {
   if (layer.kind !== 'adjustment' || !layer.adjustment) return;
   const opacity = layer.opacity ?? 1;
-  const snapshot = actx.getImageData(0, 0, W, H);
+  const rx = rect?.x ?? 0;
+  const ry = rect?.y ?? 0;
+  const rw = rect?.w ?? W;
+  const rh = rect?.h ?? H;
+  const snapshot = actx.getImageData(rx, ry, rw, rh);
   const orig = new Uint8ClampedArray(snapshot.data);
-  applyAdjustment(snapshot.data, layer.adjustment, 1, W, H, linear, gray);
+  applyAdjustment(snapshot.data, layer.adjustment, 1, rw, rh, linear, gray);
 
   // Strength per pixel = layer opacity × mask luma. The mix happens in
   // ImageData and is put back directly: routing it through canvas
@@ -927,30 +943,64 @@ export function applyAdjustmentLayer(
   if (layer.mask?.enabled) {
     const mimg = fx.assets.get(layer.mask.file);
     if (mimg) {
-      const mcv = acquireScratch(fx, W, H);
-      const mctx = mcv.surf.getContext('2d');
-      mctx.imageSmoothingEnabled = mimg.width !== W || mimg.height !== H; // stretch = resample
-      mctx.imageSmoothingQuality = 'high';
-      mctx.drawImage(mimg, 0, 0, W, H); // stretch to canvas
-      maskLuma = lumaPlane(mctx.getImageData(0, 0, W, H).data);
-      mcv.release();
+      const cached = fx.maskLuma?.get(layer.mask.file);
+      let fullLuma: Uint8ClampedArray;
+      if (cached && cached.img === mimg) {
+        fullLuma = cached.luma;
+      } else {
+        const mcv = acquireScratch(fx, W, H);
+        const mctx = mcv.surf.getContext('2d');
+        mctx.imageSmoothingEnabled = mimg.width !== W || mimg.height !== H; // stretch = resample
+        mctx.imageSmoothingQuality = 'high';
+        mctx.drawImage(mimg, 0, 0, W, H); // stretch to canvas
+        fullLuma = lumaPlane(mctx.getImageData(0, 0, W, H).data);
+        mcv.release();
+        if (!fx.maskLuma) fx.maskLuma = new Map();
+        fx.maskLuma.set(layer.mask.file, { img: mimg, luma: fullLuma });
+      }
+      if (rect) {
+        // the mask's luma is a full-canvas plane; slice the rect out of it
+        maskLuma = new Uint8ClampedArray(rw * rh);
+        for (let y = 0; y < rh; y++) {
+          maskLuma.set(fullLuma.subarray((ry + y) * W + rx, (ry + y) * W + rx + rw), y * rw);
+        }
+      } else {
+        maskLuma = fullLuma;
+      }
     }
   }
 
   const d = snapshot.data;
   const clip = clipCoverage ?? null;
   for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-    const s = opacity * (maskLuma ? maskLuma[p] / 255 : 1) * (clip ? clip[p] / 255 : 1);
+    const cp = clip ? clip[(ry + Math.floor(p / rw)) * W + rx + (p % rw)] : 255;
+    const s = opacity * (maskLuma ? maskLuma[p] / 255 : 1) * (cp / 255);
     if (s >= 1) continue; // full-strength pixel already holds the adjusted color
     for (let ch = 0; ch < 3; ch++) d[i + ch] = orig[i + ch] + (d[i + ch] - orig[i + ch]) * s;
   }
-  actx.putImageData(snapshot, 0, 0);
+  actx.putImageData(snapshot, rx, ry);
 }
 
 /** Tree renderer: the shared compositing walk (groups, clipping, effects,
  *  adjustments) over a persistent flatten cache. compose() uses a fresh
  *  instance; the editor's live compositor reuses one and invalidates
  *  targeted layers. */
+/** The region path is only correct for per-pixel adjustments with no clip
+ *  and normal blending; everything else keeps the full canvas. Masked
+ *  adjustments take the region path too: their mask luma is a full-canvas
+ *  plane, sliced to the rect before the strength mix. */
+function needsFullCanvasRender(manifest: Manifest): boolean {
+  for (const layer of manifest.layers) {
+    if (layer.visible === false) continue;
+    if (layer.isGroup === true && layer.mask?.enabled) return true;
+    if (layer.kind !== 'adjustment' || !layer.adjustment) continue;
+    if ((layer.blendMode ?? 'normal') !== 'normal') return true;
+    if (layer.clipTo) return true;
+    if (isSpatialAdjustment(layer.adjustment)) return true;
+  }
+  return false;
+}
+
 /** clipTo → dependents, for targeted invalidation. */
 function clipDepsOf(manifest: Manifest): Map<string, Set<string>> {
   const deps = new Map<string, Set<string>>();
@@ -967,6 +1017,7 @@ export class TreeRenderer {
   private fx: FlattenCtx;
   /** clipTo chain dependents, for targeted invalidation */
   private clipDependents: Map<string, Set<string>>;
+  private regionBlocked: boolean;
 
   constructor(manifest: Manifest, assets: AssetMap, platform: ComposePlatform, opts?: { animationFrame?: (layer: Layer) => number }) {
     this.fx = {
@@ -981,6 +1032,7 @@ export class TreeRenderer {
       animationFrame: opts?.animationFrame,
     };
     this.clipDependents = clipDepsOf(manifest);
+    this.regionBlocked = needsFullCanvasRender(manifest);
   }
 
   /** Re-points this renderer at the document's current state, dropping only
@@ -1004,6 +1056,7 @@ export class TreeRenderer {
       if (cached !== unitSignature(layer)) this.invalidate(layer.id);
     }
     this.fx.manifest = manifest;
+    this.regionBlocked = needsFullCanvasRender(manifest);
     this.fx.assets = assets;
     this.fx.byId = new Map(manifest.layers.map((l) => [l.id, l]));
     this.clipDependents = clipDepsOf(manifest);
@@ -1030,6 +1083,7 @@ export class TreeRenderer {
     if (layerId === undefined) {
       this.fx.memo.clear();
       this.fx.sigs.clear();
+      this.fx.maskLuma?.clear();
       return;
     }
     const visited = new Set<string>();
@@ -1039,6 +1093,7 @@ export class TreeRenderer {
       this.fx.memo.delete(id);
       this.fx.sigs.delete(id);
       const layer = this.fx.byId.get(id);
+      if (layer?.mask) this.fx.maskLuma?.delete(layer.mask.file);
       if (layer?.parentId) kill(layer.parentId, depth + 1);
       if (layer?.clipTo) kill(layer.clipTo, depth + 1);
       const deps = this.clipDependents.get(id);
@@ -1047,8 +1102,22 @@ export class TreeRenderer {
     kill(layerId);
   }
 
-  renderTo(actx: Ctx2D): void {
+  /** Repaints the whole canvas, or only `rect` when every visible layer can
+   *  be evaluated region-wise. Returns whether the region path was used;
+   *  a fallback clears and repaints the full canvas itself. */
+  renderTo(actx: Ctx2D, rect?: RenderRect): boolean {
+    if (rect && !this.regionBlocked) {
+      actx.save();
+      actx.beginPath();
+      actx.rect(rect.x, rect.y, rect.w, rect.h);
+      actx.clip();
+      renderSubtree(actx, this.fx, null, 1, 0, rect);
+      actx.restore();
+      return true;
+    }
+    if (rect) actx.clearRect(0, 0, this.fx.W, this.fx.H);
     renderSubtree(actx, this.fx, null, 1);
+    return false;
   }
 
   /** Bytes held by the flatten cache — the floor the asset LRU can evict
