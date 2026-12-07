@@ -5599,3 +5599,17 @@ Unit 7 规划里「编辑器笔画性能」这一项。3000×2000、笔刷 300�
 - **在这里跑过的。** `npm run typecheck` 过；完整 `npm test` 跑完，0 失败；`npx tsx test/compose-region.test.ts` 5 过 0 败。同一夹具复测：down 95.1 ms，move 134.7 / 163.5 / 162.8 ms，up 175.7 ms（原先 90.3 / 383.7 / 439.5 / 455.3 / 433.4）；move 约快 2.8 倍，收笔约快 2.5 倍。
 - **没有演练到的。** 真实数位板与真实指针节奏；高 DPI；打包后的 Tauri 外壳；deep / proof / crisp 路径下的矩形重画（这些按设计回退整图）；空间调整层带 padding 的矩形优化仍是后续项。
 - **分工之下。** 按 owner 2026-12-07 的指示，这一单在当前模型上直接落地，没有再走 `executor` 子代理。
+
+## 2026-12-07——Unit 7：大软笔尖用 SIMD 算高斯肩部
+
+Unit 7 的软笔刷性能项。4000×4000、800 px、硬度 0、2% 间距、3332 px 长的一次性笔画原为 3199 ms；208 个 dab 各自扫过约 1900×1900 的矩形，主成本是每个像素算一次 `soft_exp` 的六次平方。硬笔同档约 470 ms；200 px 软笔 347 ms、40 px 软笔 85 ms；800 px 软笔换 16% 间距后为 593 ms，说明 2% 间距的巨大重叠是成本的根因之一。
+
+- **落了什么。**
+  - `engine-rs/src/paint/render.rs`：`RoundTip` 每行先按圆/椭圆的实际 reach 求列区间，方框四角不再扫；`soft_exp4` 用 `wide::f32x4` 四路计算同一条 `(1 − u/64)^64` 多项式。
+  - SIMD 只用于半径 ≥300 px、肩宽 >4 px、圆心坐标绝对值 <1,000,000 的非 aliased 圆/椭圆笔尖。d² 与 √d 保持标量：实测 SIMD sqrt 在大半径边界值上与标量并非逐位相同；多项式逐位一致，且它才是可向量化的主要计算量。硬笔、小笔尖、aliased、超大坐标仍走原标量路径。
+  - `engine-rs/Cargo.toml` / `Cargo.lock`：新增 `wide = "1"`（可移植 SIMD，wasm 下落到 simd128）。
+  - 测试：`simd_soft_exp_matches_the_scalar_bits` 对 20,000 个输入逐位比较 SIMD 与标量；`a_large_soft_tip_matches_the_scalar_bits` 用 800 px 软笔尖走冻结的逐像素标量 oracle。原有 `computed_tips_match_scalar_bits`、边界与变换矩阵继续覆盖回退路径。
+- **在这里量到的。** 同一基准中位：800 px 软笔 3199 → **1427 ms（约 2.24 倍）**；800 px 硬笔 470 → 466 ms；200 px 软笔 347 → 342 ms；40 px 软笔 85 → 90 ms（噪声量级）；800 px 软笔 16% 间距 593 → 305 ms。硬笔与小笔尖没有拿到 SIMD 收益，因为阈值把它们留在原路径。
+- **在这里跑过的。** `cargo test --lib` 127 过 / 0 败 / 1 ignored；wasm 与原生引擎均重建；Rust 五项对拍全绿（ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 99/0）；`npm run typecheck` 过；完整 `npm test` 跑完 0 失败。
+- **限度。** 这一单不改软笔尖的轮廓、间距或覆盖模型，也不把 2% 间距的 800 px 笔画变成实时：1427 ms 仍是一次性路径，交互路径靠脏 tile 增量。要达到 Compositor 那种连续密度积分笔尖是另一项设计；逐位一致的 SIMD sqrt 也不是本单目标。
+- **分工之下。** 按 owner 2026-12-07 的指示，在当前模型上直接落地，未走 `executor` 子代理。

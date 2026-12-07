@@ -168,6 +168,28 @@ fn computed_tips_match_scalar_bits() {
 }
 
 #[test]
+fn simd_soft_exp_matches_the_scalar_bits() {
+    let mut values = Vec::new();
+    for i in 0..20_000 {
+        values.push(i as f32 / 2000.0);
+    }
+    for chunk in values.chunks_exact(4) {
+        let v = f32x4::new([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        let simd = soft_exp4(v).to_array();
+        for (i, x) in chunk.iter().enumerate() {
+            assert_eq!(simd[i].to_bits(), soft_exp(*x).to_bits(), "soft_exp mismatch at {x}");
+        }
+    }
+}
+
+#[test]
+fn a_large_soft_tip_matches_the_scalar_bits() {
+    let ctx = BrushContext::new(&BrushSettings { hardness: 0.0, ..Default::default() });
+    let d = Dab::round(Point::new(300.25, 300.75), 800.0, 1.0);
+    compare(&ctx, &d, false, ctx.dab_rect(&d, false), false);
+}
+
+#[test]
 fn circular_tips_ignore_finite_rotation() {
     for aliased in [false, true] {
         for hardness in [0.0, 0.5, 1.0] {

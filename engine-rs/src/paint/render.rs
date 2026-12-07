@@ -30,6 +30,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use wide::f32x4;
 
 use super::blend32;
 use super::brush::{BrushSettings, MaskMode, Pattern, TipShape};
@@ -123,6 +124,19 @@ impl TipProfile {
 #[inline]
 fn soft_exp(u: f32) -> f32 {
     let mut g = (1.0 - u / 64.0).clamp(0.0, 1.0);
+    for _ in 0..6 {
+        g *= g;
+    }
+    g
+}
+
+/// [`soft_exp`] four lanes at once. Every operation is the same IEEE
+/// operation as the scalar path, so the bytes stay identical.
+#[inline(always)]
+fn soft_exp4(u: f32x4) -> f32x4 {
+    let zero = f32x4::splat(0.0);
+    let one = f32x4::splat(1.0);
+    let mut g = (one - u * f32x4::splat(1.0 / 64.0)).max(zero).min(one);
     for _ in 0..6 {
         g *= g;
     }
@@ -1229,18 +1243,66 @@ impl RoundTip {
     #[inline(always)]
     fn row(self, yy: usize, row: &mut [f32]) {
         let dy = (self.y0 + yy as i32) as f32 + 0.5 - self.cy;
+        // Only the columns the circle can reach; the rest stay 0 (the
+        // rasterizer clears its output). The one-pixel margin keeps the
+        // span conservative at the edges.
+        let half = (self.reach2 - dy * dy).max(0.0).sqrt() / self.ro;
+        let first = ((self.cx - half - 0.5 - self.x0 as f32).floor() as i32 - 1).max(0) as usize;
+        let end = ((self.cx + half - 0.5 - self.x0 as f32).ceil() as i32 + 2)
+            .max(0)
+            .min(row.len() as i32) as usize;
+        if first >= end {
+            return;
+        }
         if self.aliased {
-            for (xx, dst) in row.iter_mut().enumerate() {
+            for xx in first..end {
                 let dx = (self.x0 + xx as i32) as f32 + 0.5 - self.cx;
                 let d2 = (dx * self.ro).powi(2) + dy * dy;
-                *dst = if d2 < self.reach2 && d2.sqrt() <= self.rm { self.alpha } else { 0.0 };
+                row[xx] = if d2 < self.reach2 && d2.sqrt() <= self.rm { self.alpha } else { 0.0 };
             }
-        } else {
-            for (xx, dst) in row.iter_mut().enumerate() {
+        } else if self.rm >= 300.0
+            && self.profile.shoulder > 4.0
+            && self.cx.abs() < 1_000_000.0
+            && self.cy.abs() < 1_000_000.0
+        {
+            let zero = f32x4::splat(0.0);
+            let one = f32x4::splat(1.0);
+            let reach2 = f32x4::splat(self.reach2);
+            let core = f32x4::splat(self.profile.core);
+            let shoulder = f32x4::splat(self.profile.shoulder);
+            let alpha = f32x4::splat(self.alpha);
+            let mut xx = first;
+            while xx + 4 <= end {
+                // d² and √d stay scalar: SIMD sqrt rounds the same in exact
+                // arithmetic but not on every host's edge values; the
+                // polynomial is where the time is, and it is bit-exact.
+                let at = |k: usize| (self.x0 + (xx + k) as i32) as f32 + 0.5 - self.cx;
+                let d2 = [
+                    (at(0) * self.ro).powi(2) + dy * dy,
+                    (at(1) * self.ro).powi(2) + dy * dy,
+                    (at(2) * self.ro).powi(2) + dy * dy,
+                    (at(3) * self.ro).powi(2) + dy * dy,
+                ];
+                let d = f32x4::new([d2[0].sqrt(), d2[1].sqrt(), d2[2].sqrt(), d2[3].sqrt()]);
+                let x = (d - core) / shoulder;
+                let falloff = soft_exp4(x * x);
+                let val = d.simd_le(core).select(one, falloff);
+                let out = f32x4::new(d2).simd_ge(reach2).select(zero, val * alpha);
+                row[xx..xx + 4].copy_from_slice(&out.to_array());
+                xx += 4;
+            }
+            for xx in xx..end {
                 let dx = (self.x0 + xx as i32) as f32 + 0.5 - self.cx;
                 let d2 = (dx * self.ro).powi(2) + dy * dy;
                 let val = if d2 >= self.reach2 { 0.0 } else { self.profile.falloff(d2.sqrt()) };
-                *dst = if val <= 0.0 { 0.0 } else { val * self.alpha };
+                row[xx] = if val <= 0.0 { 0.0 } else { val * self.alpha };
+            }
+        } else {
+            for xx in first..end {
+                let dx = (self.x0 + xx as i32) as f32 + 0.5 - self.cx;
+                let d2 = (dx * self.ro).powi(2) + dy * dy;
+                let val = if d2 >= self.reach2 { 0.0 } else { self.profile.falloff(d2.sqrt()) };
+                row[xx] = if val <= 0.0 { 0.0 } else { val * self.alpha };
             }
         }
     }

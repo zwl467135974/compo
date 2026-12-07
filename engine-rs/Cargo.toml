@@ -11,6 +11,7 @@ license = "MIT"
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+wide = "1"
 
 # T11 (docs/paint-port-checklist.md): the wasm shell (paint cdylib) builds
 # WITHOUT the native stack — every non-paint dep is host-gated, so
