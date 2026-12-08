@@ -15,16 +15,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applyOps } from '../src/ops.js';
+import { copyEngineStroke, type EngineStroke } from '../src/paint/hand-strokes.js';
 
-export interface CardStroke {
+/** a stroke of the exported compo-strokes file: an engine record under its layer's id */
+export interface CardStroke extends EngineStroke {
   layer: string;
-  brush: unknown;
-  points: unknown[];
-  seed?: number;
-  symmetry?: unknown;
-  lockAlpha?: true;
-  selection?: unknown;
-  target?: 'mask';
 }
 
 export interface VerifyCardResult {
@@ -107,17 +102,13 @@ export async function verifyHumanCard(projDir: string, strokesPath: string, log:
   let pixelsCompared = 0, pixelDiff = 0, pixelMaxDelta = 0;
   if (pixelStrokes.length > 0 || maskStrokes.length === 0) {
     // what each pixel stroke was painted under rides its record — symmetry,
-    // the lock, the selection (format v27): addStrokes reads all three and
-    // takes the replay project to the version the records need
+    // the lock, the selection (format v27), the canvas grain (format v30):
+    // addStrokes reads all of it and takes the replay project to the version
+    // the records need
     if (pixelStrokes.length > 0) {
       await applyOps(dir, [{
         op: 'addStrokes', id: paint.id,
-        strokes: pixelStrokes.map((s) => ({
-          brush: s.brush, points: s.points, seed: s.seed,
-          ...(s.symmetry ? { symmetry: s.symmetry } : {}),
-          ...(s.lockAlpha ? { lockAlpha: true } : {}),
-          ...(s.selection ? { selection: s.selection } : {}),
-        })),
+        strokes: pixelStrokes.map((s) => ({ ...copyEngineStroke(s) })),
       }]);
     }
     const cmp = diffBuffers(await decodeRgba(join(projDir, paint.imageFile)), await decodeRgba(join(dir, 'images', 'base.png')), 'pixels');
@@ -132,7 +123,8 @@ export async function verifyHumanCard(projDir: string, strokesPath: string, log:
   if (maskStrokes.length > 0) {
     // mask records do not go into layer.strokes (format v28): replay each
     // layer's mask strokes through `compo-rs paint-strokes --mask` over a
-    // pristine full-white canvas-sized mask
+    // pristine full-white canvas-sized mask — the records as they were, their
+    // target included
     const engine = findNativeEngine();
     const byLayer = new Map<string, CardStroke[]>();
     for (const s of maskStrokes) {
@@ -147,12 +139,7 @@ export async function verifyHumanCard(projDir: string, strokesPath: string, log:
       const maskPng = join(dir, 'images', `mask-${layerId}.png`);
       writeFileSync(maskPng, whitePng);
       const recordsPath = join(tmp, `mask-records-${layerId}.json`);
-      writeFileSync(recordsPath, JSON.stringify(list.map((s) => ({
-        brush: s.brush, points: s.points, seed: s.seed,
-        ...(s.symmetry ? { symmetry: s.symmetry } : {}),
-        ...(s.selection ? { selection: s.selection } : {}),
-        target: 'mask',
-      }))));
+      writeFileSync(recordsPath, JSON.stringify(list.map((s) => copyEngineStroke(s))));
       const run = spawnSync(engine, ['paint-strokes', maskPng, recordsPath, '--mask'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       if (run.status !== 0) throw new Error(`compo-rs paint-strokes --mask (${layerId}): ${run.stderr || run.error?.message}`);
       const cmp = diffBuffers(await decodeRgba(join(projDir, maskFile)), await decodeRgba(maskPng), `mask(${layerId})`);

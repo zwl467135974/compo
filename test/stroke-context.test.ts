@@ -15,7 +15,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { zlibSync } from 'fflate';
 import { applyOps, type Op } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
-import { carriesContext, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, isMaskRecord, maskPlane, MASK_VERSION, recordContextProblem, SELECTION_MAX_BYTES, selectionProblem, selectionZlibMaxBytes, versionToCarry, ZLIB_VERSION, type SelectionRle } from '../src/paint/stroke-context.js';
+import { carriesContext, carriesGrain, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, grainProblem, GRAIN_VERSION, isMaskRecord, maskPlane, MASK_VERSION, recordContextProblem, SELECTION_MAX_BYTES, selectionProblem, selectionZlibMaxBytes, versionToCarry, ZLIB_VERSION, type SelectionRle } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -190,6 +190,47 @@ await test('a mask stroke\'s record: 28 to hold it, and the loader\'s words belo
   assert(isMaskRecord({ target: 'mask' }) && !isMaskRecord({ kind: 'density', target: 'mask' }) && !isMaskRecord({}), 'what a mask record is');
 });
 
+/** the canvas grain these tests carry — `grain_shape_problem`'s Rust test paints with the same one */
+const GRAIN = { style: 'canvas', size: 64, seed: 3, depth: 1 };
+
+await test('a stroke record\'s grain: 30 to hold it, and its shape checked in the Rust twin\'s words', () => {
+  const plain = { brush: {}, points: [{ x: 1, y: 2 }] };
+  assert(GRAIN_VERSION === 30, 'the version a grain record needs');
+  assert(carriesGrain({ ...plain, grain: GRAIN }) && carriesGrain({ ...plain, grain: { depth: 0.5 } }), 'an engine record with a grain carries it');
+  assert(!carriesGrain(plain) && !carriesGrain({ ...plain, grain: null }), 'no grain, or a null one: nothing carried');
+  assert(!carriesGrain({ kind: 'density', tool: 'brush', grain: GRAIN }), "a density record's grain is not carried");
+  assert(versionToCarry(29, { ...plain, grain: GRAIN }) === 30, 'a grain record at 29');
+  assert(versionToCarry(1, plain, { ...plain, grain: { depth: 0.5 } }) === 30, 'at 1 too');
+  assert(versionToCarry(30, { ...plain, grain: GRAIN }) === null, 'at 30 the document stays');
+  // the highest of what one record carries: grain over a zlib selection on a mask stroke
+  const zlib = { w: 4, h: 4, enc: 'zlib', data: Buffer.from(zlibSync(new Uint8Array(16).fill(255))).toString('base64') };
+  assert(versionToCarry(13, { ...plain, target: 'mask', selection: zlib, grain: GRAIN }) === 30, 'grain over a zlib selection on a mask record');
+  assert(versionToCarry(13, { ...plain, target: 'mask', selection: zlib }) === 29, 'the same record without the grain');
+  assert(versionToCarry(13, { ...plain, target: 'mask', lockAlpha: true }) === 28, 'a mask record that also carries the lock');
+  assert(/needs version 30/.test(recordContextProblem({ ...plain, grain: GRAIN }, 'r.strokes[0]', 29) ?? ''), 'a grain record at 29 needs 30');
+  assert(/replay the stroke untextured/.test(recordContextProblem({ ...plain, grain: GRAIN }, 'r.strokes[0]', 29) ?? ''), 'and says why');
+  assert(recordContextProblem({ ...plain, grain: GRAIN }, 'r.strokes[0]', 30) === null, 'at 30 it reads');
+  assert(recordContextProblem({ ...plain, grain: null }, 'r.strokes[0]', 13) === null, 'a null grain is no grain');
+  // the shape, in the words `grain_shape_problem` words its refusals
+  const problem = (g: unknown): string => contextProblem({ ...plain, grain: g }, 'strokes[0]') ?? '';
+  assert(grainProblem(GRAIN) === null && problem(GRAIN) === '', 'a well-formed grain');
+  for (const style of ['noise', 'canvas', 'paper', 'dots']) assert(grainProblem({ style, depth: 1 }) === null, style);
+  assert(grainProblem({ depth: 0 }) === null, 'depth 0 is in range');
+  assert(grainProblem({ depth: 0.5, style: null, size: null, seed: null }) === null, 'a null field is an absent one');
+  assert(grainProblem('canvas') === 'grain must be an object { style?, size?, seed?, depth }', 'not an object');
+  assert(grainProblem([1]) === 'grain must be an object { style?, size?, seed?, depth }', 'an array is not one either');
+  assert(grainProblem({ style: 'silk', depth: 0.5 }) === 'grain.style must be noise, canvas, paper or dots', 'an unknown style');
+  assert(grainProblem({ depth: 0.5, size: 64.5 }, 'x.grain') === 'x.grain.size must be a non-negative integer', 'a fractional size');
+  assert(grainProblem({ depth: 0.5, size: -8 }, 'x.grain') === 'x.grain.size must be a non-negative integer', 'a negative size');
+  assert(grainProblem({ depth: 0.5, seed: -1 }, 'x.grain') === 'x.grain.seed must be a non-negative integer', 'a negative seed');
+  assert(grainProblem({ style: 'noise' }, 'x.grain') === 'x.grain.depth must be a number in 0..1', 'no depth');
+  assert(grainProblem({ depth: 1.5 }, 'x.grain') === 'x.grain.depth must be a number in 0..1', 'depth past 1');
+  assert(grainProblem({ depth: '0.5' }, 'x.grain') === 'x.grain.depth must be a number in 0..1', 'depth as text');
+  assert(grainProblem({ depth: NaN }, 'x.grain') === 'x.grain.depth must be a number in 0..1', 'a NaN depth');
+  assert(problem({ style: 'silk', depth: 0.5 }) === 'strokes[0].grain.style must be noise, canvas, paper or dots', 'the context check names the record as the loader does');
+  assert(contextProblem({ kind: 'density', tool: 'brush', grain: 'silk' }, 'x') === null, 'the other kinds are not its business');
+});
+
 await test('maskPlane normalizes a mask to an opaque gray plane by luma (twin of Rust paint_v2::mask_plane)', () => {
   // coloured translucent pixel (220, 40, 90, 64) → luma 82, opaque; gray opaque stays as-is
   const px = new Uint8Array([220, 40, 90, 64, 128, 128, 128, 255, 0, 0, 0, 0, 255, 255, 255, 10]);
@@ -267,6 +308,68 @@ await test('across the languages: a record the native engine writes, the TS read
     const back = decodeSelection(rec.selection as SelectionRle, W, H);
     assert(back && Buffer.from(back).equals(Buffer.from(plane(W, H, (x) => (x < 32 ? 255 : 0)))), 'the TS reads the plane the native engine wrote');
     assert(m.version === 27, `a record with a context takes the document to 27 (${m.version})`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('across the languages: the native engine paints the grain off a record — textured ink, and never more of it', async () => {
+  const exe = resolve('engine-rs', 'target', 'release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
+  const dir = mkdtempSync(join(tmpdir(), 'compo-ctx-grain-'));
+  try {
+    const W = 100, H = 100;
+    /** `paint-strokes` over a fresh transparent layer: what a record leaves is its ink's alpha */
+    const paint = async (record: object): Promise<Uint8ClampedArray> => {
+      const png = join(dir, 'layer.png');
+      writeFileSync(png, createCanvas(W, H).toBuffer('image/png'));
+      const list = join(dir, 'records.json');
+      writeFileSync(list, JSON.stringify([record]));
+      const run = spawnSync(exe, ['paint-strokes', png, list], { encoding: 'utf8' });
+      assert(run.status === 0, `paint-strokes: ${run.stderr}`);
+      const out = createCanvas(W, H);
+      const o = out.getContext('2d');
+      o.drawImage(await loadImage(readFileSync(png)), 0, 0);
+      return o.getImageData(0, 0, W, H).data;
+    };
+    const record = { brush: { size: 30, hardness: 1, spacing: 0.05 }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 5 };
+    const plain = await paint(record);
+    const grained = await paint({ ...record, grain: GRAIN });
+    const alpha = (d: Uint8ClampedArray, x: number, y: number): number => d[(y * W + x) * 4 + 3];
+    assert(alpha(plain, 50, 50) === 255, `without the grain the middle of the stroke is solid (${alpha(plain, 50, 50)})`);
+    const band = (d: Uint8ClampedArray): number[] => { const v: number[] = []; for (let x = 30; x < 70; x++) v.push(alpha(d, x, 50)); return v; };
+    const ink = band(grained);
+    const spread = Math.max(...ink) - Math.min(...ink);
+    assert(spread > 20, `with the grain the ink along the stroke varies (spread ${spread}: ${ink.slice(0, 12).join(',')}…)`);
+    let less = 0;
+    for (let i = 3; i < plain.length; i += 4) {
+      assert(grained[i]! <= plain[i]!, `the grain added ink at pixel ${(i - 3) / 4}: ${grained[i]} over ${plain[i]}`);
+      if (plain[i] !== grained[i]) less++;
+    }
+    for (let i = 3; i < plain.length; i += 4) assert(plain[i] === 0 ? grained[i] === 0 : true, `the grain painted at pixel ${(i - 3) / 4}, where the stroke alone put no ink`);
+    assert(less > 0, 'the grain took ink off the stroke');
+    // the same record again is the same pixels: the grain is part of what replays
+    assert(Buffer.from(await paint({ ...record, grain: GRAIN })).equals(Buffer.from(grained)), 'a grain record replays to the same pixels');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('across the languages: a grain record the native engine writes, the TS reads — and it takes the document to 30', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'compo-ctx-grain-rec-'));
+  try {
+    const W = 64, H = 48;
+    mkdirSync(join(dir, 'images'));
+    writeFileSync(join(dir, 'images', 'a.png'), createCanvas(W, H).toBuffer('image/png'));
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 29, canvas: { width: W, height: H }, layers: [{ id: 'pic', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent' }] }));
+    const op = { op: 'strokePath', id: 'pic', brush: { size: 12, hardness: 1, spacing: 0.05, color: [0, 0, 0] }, points: [{ x: 4, y: 24 }, { x: 60, y: 24 }], seed: 3, grain: GRAIN, record: true } as unknown as Op;
+    const report = await applyOps(dir, [op]);
+    assert(report.applied === 1, `applied ${report.applied}`);
+    const m = loadProject(dir).manifest;
+    const rec = m.layers.find((l) => l.id === 'pic')!.strokes![0]! as Record<string, unknown>;
+    assert(JSON.stringify(rec.grain) === JSON.stringify(GRAIN), `the record carries the grain as the op gave it (${JSON.stringify(rec.grain)})`);
+    assert(m.version === 30, `a record with grain takes the document to 30 (${m.version})`);
+    assert(recordContextProblem(rec, 'pic.strokes[0]', m.version as number) === null, 'and the loader reads it');
+    assert(JSON.stringify(rec.brush)!.includes('"grain"') === false, 'at the top level of the record, not folded into its brush');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

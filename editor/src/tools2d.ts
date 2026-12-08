@@ -6,10 +6,10 @@
  * through a one-shot stroke. Everything clips to the selection.
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
-import { V2StrokeEngine, buildV2Brush, v2SessionFor, type V2BrushSpec } from './v2-brush.js';
+import { V2StrokeEngine, buildV2Brush, v2EngineLoaded, v2Grain, v2Sample, v2SessionFor, type V2BrushSpec, type V2StrokePoint, type V2StrokeRecord } from './v2-brush.js';
 import { journalAppend, journalStrokeOf } from './journal.js';
 import type { ConvStrokeRecord, DensityStroke, EngineStroke, HandStroke, StampStroke } from '../../src/paint/hand-strokes.js';
-import type { SelectionRle } from '../../src/paint/stroke-context.js';
+import { maskPlane, type SelectionRle } from '../../src/paint/stroke-context.js';
 import { SelectionRecordCache } from './sel-record-cache.js';
 import { snapToAssistant } from './perspective.js';
 import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
@@ -355,8 +355,24 @@ export class PaintTools {
   private smoothY: number | null = null;
   /** 透视吸附的上一文档点（采集侧状态；与 smoothX 一样每笔重置） */
   private snapPrev: { x: number; y: number } | null = null;
-  // ---- 混色笔 (T17)：蓄水池路径没有实时渲染器——抬笔经会话一次落定 ----
-  private mixerStroke: { layerId: string; store: RasterStore; pts: Array<{ x: number; y: number; pressure: number }>; grainOnly: boolean; lockAlpha: boolean; selection: SelectionRle | null } | null = null;
+  // ---- 混色笔 / 画布纹理 (T17)：这两条没有实时渲染器——抬笔经会话一次落定 ----
+  /** a stroke that lands through the one-shot session entry at pen-up: the
+   *  mixer's (no live renderer has mixing semantics), or one under the canvas
+   *  grain (a preview without the texture would misreport it). On a mask the
+   *  mixer is off and the stroke is the plain brush. */
+  private mixerStroke: {
+    layerId: string; store: RasterStore; isMask: boolean;
+    /** the points in the raster's own space: layer-local for pixels, document space for a mask */
+    pts: V2StrokePoint[];
+    /** the mixer is on — and may run (never on a mask) */
+    mixer: boolean;
+    grain: boolean;
+    erase: boolean;
+    color: [number, number, number];
+    /** the layer's scale at pen-down: the size is in doc px, the brush's in the layer's */
+    scale: number;
+    lockAlpha: boolean; selection: SelectionRle | null;
+  } | null = null;
   /** the next session stroke record's monotonic id (see pushStrokeRecord) */
   private strokeSeqNext = 0;
   // ---- 按交点擦除 (T16)：路径面板按钮武装 → 画布下一击执行 ----
@@ -480,6 +496,11 @@ export class PaintTools {
       // stretch with the layer); the selection is remapped into the same frame
       const local = isMask ? { x: p.x, y: p.y, scale: 1 } : this.doc.docToLocal(layerId, p.x, p.y);
       if (!local) return false;
+      // the perspective snap reads the previous sample of THIS stroke (T13) —
+      // the press is the first sample's. Seeded here for every route: left
+      // empty, the first sample snapped to itself and the stroke ran along the
+      // ray through that un-snapped sample, not through the press
+      this.snapPrev = { x: p.x, y: p.y };
       let selMask: Uint8Array | null = null;
       let selW = 0;
       if (this.selection.active) {
@@ -513,8 +534,8 @@ export class PaintTools {
       stroke.lineTo(p.x, p.y, pressure);
       return true;
     }
-    // 混色笔 (T17)：brush.mixer.enabled 时走蓄水池路径——实时渲染器没有
-    // 混色语义，抬笔经会话一次落定（v1 无实时预览，文档化）
+    // 混色笔 / 画布纹理 (T17)：实时渲染器没有混色语义，不带纹理的预览又会
+    // 报错这一笔的样子——两条都只累积点，抬笔经会话一次落定（无实时预览，文档化）
     const ex2 = this.state.v2Extras as { mixer?: { enabled?: boolean }; grainEnabled?: boolean } | undefined;
     // what the stroke is painted under (format v27): the layer's lock, and the
     // selection in its record form. Delta1 handles small planes; a plane whose
@@ -522,22 +543,21 @@ export class PaintTools {
     // larger of the cap and an eighth of the plane. Only a selection that also
     // fails that ceiling falls back to the TS density brush. Mask strokes
     // ride the engine too (format v28) as an opaque gray plane painted under the
-    // lock — only mixer and canvas grain on a mask fall back to the density brush.
+    // lock — the mixer and the canvas grain included: on a mask the engine
+    // paints the mixer as the plain brush, and the grain is the op's own field
+    // on every target (format v30).
     const lockAlpha = isMask ? false : this.lockAlphaOn(layerId);
-    const maskUnsupported = isMask && t === 'brush' && (ex2?.mixer?.enabled === true || ex2?.grainEnabled === true);
     // the plane is the same from one stroke to the next while the selection
     // stands: its record form is kept, not deflated again at every pen-down
     const selRecord = selMask ? this.selRecord.encode(selMask, selW, store.height) : null;
-    const selection = selMask && !maskUnsupported ? selRecord : null;
-    const engineRoute = !maskUnsupported && (!selMask || selection !== null);
-    const mixerOn = engineRoute && !isMask && t === 'brush' && ex2?.mixer?.enabled === true;
-    const grainOn = engineRoute && !isMask && t === 'brush' && ex2?.grainEnabled === true;
+    const selection = selMask ? selRecord : null;
+    const engineRoute = !selMask || selection !== null;
+    // without the engine in hand the one-shot entry has nothing to land through: the regular route steps in and falls back to the density brush
+    const mixerOn = v2EngineLoaded() && engineRoute && !isMask && t === 'brush' && ex2?.mixer?.enabled === true;
+    const grainOn = v2EngineLoaded() && engineRoute && ex2?.grainEnabled === true;
     if (mixerOn || grainOn) {
-      const store2 = this.doc.getRaster(layerId);
-      if (store2) {
-        this.mixerStroke = { layerId, store: store2, pts: [{ x: local.x, y: local.y, pressure }], grainOnly: !mixerOn, lockAlpha, selection };
-        return true;
-      }
+      this.mixerStroke = { layerId, store, isMask, pts: [v2Sample(local.x, local.y, pressure, pose)], mixer: mixerOn, grain: grainOn, erase: t === 'eraser', color, scale: local.scale, lockAlpha, selection };
+      return true;
     }
     // brush and eraser both run through the paint engine (brush.erase on
     // pixels; a black brush on a mask)
@@ -584,7 +604,6 @@ export class PaintTools {
           this.strokeIsMask = isMask;
           this.smoothX = null;
           this.smoothY = null;
-          this.snapPrev = null;
           this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
           v2.lineTo(local.x, local.y, pressure, pose);
           return true;
@@ -597,7 +616,6 @@ export class PaintTools {
       this.strokeIsMask = isMask;
       this.smoothX = null;
       this.smoothY = null;
-      this.snapPrev = null;
       this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
       this.applyStale(stroke.lineTo(local.x, local.y, pressure));
       return true;
@@ -728,12 +746,27 @@ export class PaintTools {
       return;
     }
 
-    // 混色笔：只累积点（无实时预览）
+    // 混色笔 / 画布纹理：只累积点（无实时预览）——像素在图层局部空间，蒙版在文档空间。
+    // Fed as the live route is fed, so the route does not change a stroke's
+    // shape: every hardware sample between frames (P.1.1) and the capture-side
+    // perspective snap (T13) alike
     if (this.mixerStroke) {
-      if ((e.buttons & 1) === 1 && t === 'brush') {
-        const pressure = penPressure(e);
-        const m = this.doc.docToLocal(this.mixerStroke.layerId, p.x, p.y);
-        if (m) this.mixerStroke.pts.push({ x: m.x, y: m.y, pressure });
+      if (this.strokeHeld(e) && (t === 'brush' || t === 'eraser')) {
+        const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+        const samples: PointerEvent[] = coalesced.length ? coalesced : [e];
+        for (const s of samples) {
+          const sp = this.docPoint(s);
+          let sx = sp.x;
+          let sy = sp.y;
+          if (this.state.perspectiveSnap) {
+            const snapped = snapToAssistant(sp, this.snapPrev ?? sp, this.doc.manifest?.perspective);
+            sx = snapped.x;
+            sy = snapped.y;
+          }
+          this.snapPrev = { x: sx, y: sy };
+          const m = this.mixerStroke.isMask ? { x: sx, y: sy } : this.doc.docToLocal(this.mixerStroke.layerId, sx, sy);
+          if (m) this.mixerStroke.pts.push(v2Sample(m.x, m.y, penPressure(s), penPose(s)));
+        }
       }
       return;
     }
@@ -899,23 +932,63 @@ export class PaintTools {
     if (this.mixerStroke) {
       const rec = this.mixerStroke;
       this.mixerStroke = null;
+      this.strokeEraserEnd = false;
       if (rec.pts.length === 0) return;
-      const session = v2SessionFor(rec.store);
+      // a mask is an opaque gray plane: the session seeds from it normalized,
+      // and its bytes come back as luma
+      const session = v2SessionFor(rec.store, rec.isMask);
       if (!session) return;
       try {
+        // under the grain and no mixer the stroke IS the plain brush under a
+        // texture: the regular route's settings — smoothing, symmetry, the
+        // layer's scale, the brush's opacity. The mixer keeps to its own path.
+        const m = this.doc.manifest;
+        const axis = !rec.mixer && m && this.state.symmetryMode !== 'off'
+          ? (rec.isMask ? { x: m.canvas.width / 2, y: m.canvas.height / 2 } : this.doc.docToLocal(rec.layerId, m.canvas.width / 2, m.canvas.height / 2))
+          : null;
+        const symmetry = axis && this.state.symmetryMode !== 'off' ? { mode: this.state.symmetryMode, center: [axis.x, axis.y] as [number, number] } : null;
         const spec: V2BrushSpec = {
-          size: Math.max(0.5, this.state.size),
+          // the size is in doc px; a mask's raster is the canvas, so it has no scale to undo
+          size: Math.max(0.5, rec.isMask ? this.state.size : this.state.size / Math.max(rec.scale, 1e-6)),
           hardness: this.state.hardness,
-          opacity: 1,
+          // the mixer carries its paint in its flow; under the grain alone the
+          // stroke is the brush, at its opacity
+          opacity: rec.mixer ? 1 : this.state.opacity,
           flow: this.state.flow,
-          color: this.state.fg,
-          erase: false,
+          color: rec.isMask && rec.erase ? [0, 0, 0] : rec.color,
+          erase: !rec.isMask && rec.erase,
           pressureSize: false,
           extras: this.state.v2Extras,
+          ...(rec.mixer ? {} : {
+            smoothing: {
+              enabled: this.state.smoothingMode !== 'off' && this.state.smoothing > 0,
+              amount: this.state.smoothing,
+              pulledString: this.state.smoothingMode === 'pulled',
+              oneEuro: this.state.smoothingMode === 'oneEuro',
+            },
+          }),
+          ...(symmetry ? { symmetry } : {}),
+          ...(rec.isMask ? { target: 'mask' as const } : {}),
         };
         const brush = buildV2Brush(spec);
-        // what the stroke was painted under rides the op: the one-shot entry reads both
-        const dmg = session.stroke({ brush, points: rec.pts, seed: brush.seed as number, ...(rec.lockAlpha ? { lockAlpha: true } : {}), ...(rec.selection ? { selection: rec.selection } : {}) });
+        // the canvas grain rides beside the brush — the op's own field, which
+        // the record then carries at its top level (format v30)
+        const grain = rec.grain ? v2Grain(this.state.v2Extras) : null;
+        // what the stroke was painted under rides the op: the one-shot entry
+        // reads all of it. A mask stroke runs under lockAlpha so the opaque
+        // gray plane stays opaque — but its record says so with `target`
+        // alone, as the regular route's does (the lock is part of being a mask
+        // stroke, never a condition beside it).
+        const record: V2StrokeRecord = {
+          brush, points: rec.pts.map((q) => ({ ...q })), seed: brush.seed as number,
+          ...(symmetry ? { symmetry: { ...symmetry } } : {}),
+          ...(!rec.isMask && rec.lockAlpha ? { lockAlpha: true as const } : {}),
+          ...(rec.selection ? { selection: rec.selection } : {}),
+          ...(grain ? { grain } : {}),
+          ...(rec.isMask ? { target: 'mask' as const } : {}),
+        };
+        const dmg = session.stroke(rec.isMask ? { ...record, lockAlpha: true } : record);
+        const src = rec.isMask ? (() => { const b = session.bytes.slice(); maskPlane(b); return b; })() : session.bytes;
         // land the touched tiles with before/after for one undo entry
         const before = new Map<string, Uint8ClampedArray>();
         const after = new Map<string, Uint8ClampedArray>();
@@ -924,6 +997,7 @@ export class PaintTools {
         const y0i = Math.max(0, Math.floor(dmg.y0 / TILE));
         const x1i = Math.floor(Math.min(rec.store.width - 1, Math.max(dmg.x1 - 1, dmg.x0)) / TILE);
         const y1i = Math.floor(Math.min(rec.store.height - 1, Math.max(dmg.y1 - 1, dmg.y0)) / TILE);
+        const targetLayer = rec.isMask ? this.doc.paintedMaskLayers?.get(rec.layerId) : this.doc.paintedLayer(rec.layerId);
         const blank = new Uint8ClampedArray(TILE * TILE * 4);
         for (let ty = y0i; ty <= y1i; ty++) {
           for (let tx = x0i; tx <= x1i; tx++) {
@@ -931,7 +1005,6 @@ export class PaintTools {
             const cols = Math.min(TILE, rec.store.width - tx * TILE);
             const rows = Math.min(TILE, rec.store.height - ty * TILE);
             const tile = new Uint8ClampedArray(TILE * TILE * 4);
-            const src = session.bytes;
             for (let y = 0; y < rows; y++) {
               const from = ((ty * TILE + y) * rec.store.width + tx * TILE) * 4;
               for (let x = 0; x < cols; x++) {
@@ -944,25 +1017,23 @@ export class PaintTools {
             const base = rec.store.tiles.get(key);
             before.set(key, base?.slice() ?? blank.slice());
             rec.store.tiles.set(key, tile);
-            this.doc.paintedLayer(rec.layerId)?.dirtyTiles.add(key);
+            targetLayer?.dirtyTiles.add(key);
             after.set(key, tile);
             keys.push(key);
           }
         }
         if (keys.length > 0) {
-          const label = rec.grainOnly ? '画布纹理' : '混色笔';
+          // the mixer is named only when it ran: on a mask its stroke never takes this route (it is the plain brush's)
+          const label = rec.mixer ? '混色笔' : rec.grain ? '画布纹理' : rec.erase ? '橡皮' : '笔刷';
           this.doc.live.invalidateLayer(rec.layerId);
           // the record is this stroke's data form: the path painted through
           // the op channel itself, so what it wrote replays bit-exact — it
           // was the one brush path that never recorded (the owner's card
           // came back with whole strokes missing from the export)
-          const strokeSeq = this.registerStrokeRecord(rec.layerId, {
-            brush, points: rec.pts.map((q) => ({ ...q })), seed: brush.seed as number,
-            ...(rec.lockAlpha ? { lockAlpha: true } : {}), ...(rec.selection ? { selection: rec.selection } : {}),
-          });
-          this.doc.pushPaintHistory(rec.layerId, label, before, after, keys, false, [strokeSeq]);
+          const strokeSeq = this.registerStrokeRecord(rec.layerId, record);
+          this.doc.pushPaintHistory(rec.layerId, label, before, after, keys, rec.isMask, [strokeSeq]);
           this.doc.recompose();
-          this.pushRecent();
+          if (!rec.isMask) this.pushRecent();
         }
       } finally {
         session.free();

@@ -13,7 +13,7 @@ import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool, type SessionStrokeRecord } from './tools2d.js';
 import { journalAppend, journalClear, journalPopTail, journalRead, journalStrokeOf } from './journal.js';
-import { handSummary, isConv, replayDensity, strokeOf } from '../../src/paint/hand-strokes.js';
+import { copyEngineStroke, handSummary, isConv, replayDensity, strokeOf } from '../../src/paint/hand-strokes.js';
 import { maskPlane, versionToCarry } from '../../src/paint/stroke-context.js';
 import { armMark, disarmMark, drawMarks, markArmed, markPointerDown, markPointerMove, markPointerUp, openMarksPanel, openRevisions, openSubmitCorrection, type ReviewDeps, handToolLabel } from './review.js';
 import { openSolidColorDialog, openToneBandsDialog, type ToneBandsDeps } from './solid.js';
@@ -5885,15 +5885,10 @@ async function recoverJournal(dir: string): Promise<void> {
           const session = v2SessionFor(store, isMask);
           if (!session) continue;
           try {
-            const symmetry = (rec as { symmetry?: unknown }).symmetry;
-            // what the stroke was painted under rides the op, as it rode the record: the one-shot entry reads both.
+            // the record as the journal kept it — the brush, the points, and every condition the stroke was painted under.
             // A mask stroke always paints under lockAlpha over its normalized opaque gray plane.
-            const dmg = session.stroke({
-              brush: { ...rec.brush }, points: rec.points, seed: rec.seed,
-              ...(symmetry ? { symmetry } : {}),
-              ...(isMask || rec.lockAlpha ? { lockAlpha: true } : {}),
-              ...(rec.selection ? { selection: rec.selection } : {}),
-            });
+            const record = copyEngineStroke(rec);
+            const dmg = session.stroke(isMask ? { ...record, lockAlpha: true } : record);
             const src = isMask ? (() => { const b = session.bytes.slice(); maskPlane(b); return b; })() : session.bytes;
             const x0i = Math.max(0, Math.floor(dmg.x0 / 256));
             const y0i = Math.max(0, Math.floor(dmg.y0 / 256));
@@ -5921,13 +5916,8 @@ async function recoverJournal(dir: string): Promise<void> {
                 keys.add(key);
               }
             }
-            seqs.push(paint.registerStrokeRecord(layerId, {
-              brush: { ...rec.brush }, points: rec.points, seed: rec.seed,
-              ...(symmetry ? { symmetry: symmetry as import('./v2-brush.js').V2Symmetry } : {}),
-              ...(!isMask && rec.lockAlpha ? { lockAlpha: true as const } : {}),
-              ...(rec.selection ? { selection: rec.selection } : {}),
-              ...(isMask ? { target: 'mask' as const } : {}),
-            }));
+            // back into the session as the record it was — what the stroke was painted under included
+            seqs.push(paint.registerStrokeRecord(layerId, record));
             applied++;
           } finally {
             session.free();
@@ -6053,7 +6043,8 @@ function openPerspectiveDialog(): void {
 /** 文件 › 导出笔画记录（v2, item 37 human→data): write this session's v2
  *  strokes as v13 replay records ({brush, points, seed, symmetry} per layer;
  *  a record carrying what it was painted under — the lock, the selection —
- *  makes it a v27 file, src/paint/stroke-context.ts) — the
+ *  makes it a v27 file, a mask record's v28, a canvas-grain record's v30,
+ *  src/paint/stroke-context.ts) — the
  *  agent side can re-render them bit-identically through the strokePath op
  *  (the seed is pinned at stroke start). Caveat stated in the file: a
  *  replay assumes the layer's strokes re-apply over the same base raster
@@ -6075,14 +6066,13 @@ function exportStrokeRecords(): void {
     return;
   }
   // a record that carries what it was painted under makes this v27, a mask
-  // record v28 (src/paint/stroke-context.ts)
+  // record v28, a canvas-grain record v30 (src/paint/stroke-context.ts)
   const json = JSON.stringify({
     format: 'compo-strokes',
     version: versionToCarry(13, ...engine) ?? 13,
     caveat: 'strokes replay over the layer base raster in recorded order (strokes-as-data)',
     strokes: engine.map((r) => ({
-      layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed,
-      ...(r.symmetry ? { symmetry: r.symmetry } : {}), ...(r.lockAlpha ? { lockAlpha: true } : {}), ...(r.selection ? { selection: r.selection } : {}), ...(r.target === 'mask' ? { target: 'mask' } : {}),
+      layer: r.layerId, ...copyEngineStroke(r),
     })),
     ...(others.total ? { otherEngines: { note: 'strokes the paint engine did not paint — each kind replays through its own engine (src/paint/hand-strokes.ts); 提交修正… carries them', ...others } } : {}),
     ...(undone ? { undone: { note: 'strokes undone and never redone — not in this file', count: undone } } : {}),

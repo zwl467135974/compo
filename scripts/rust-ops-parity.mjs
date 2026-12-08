@@ -311,6 +311,18 @@ try {
         'addStrokes: selected record replays to byte-identical PNG across the engines', `ts ${t.png?.length}B, rust ${r.png?.length}B, base ${libPhoto.length}B`);
     }
     {
+      // a record carrying the canvas grain (format v30): 30 on both engines, the grain carried whole, the same textured bytes
+      const grained = { ...plain, grain: { style: 'canvas', size: 64, seed: 3, depth: 1 } };
+      const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [grained] }], 29);
+      check(t.status === 0 && r.status === 0 && t.version === 30 && r.version === 30 && JSON.stringify(t.strokes?.[0]?.grain) === JSON.stringify(grained.grain) && JSON.stringify(r.strokes?.[0]?.grain) === JSON.stringify(grained.grain),
+        'addStrokes: a grain record takes a v29 document to 30 on both engines, the grain carried whole', `${shape(t)}\n      rust: ${shape(r)}`);
+      check(Boolean(t.png && r.png && t.png.equals(r.png) && !t.png.equals(libPhoto)),
+        'addStrokes: grain record replays to byte-identical PNG across the engines', `ts ${t.png?.length}B, rust ${r.png?.length}B, base ${libPhoto.length}B`);
+      const [t13, r13] = both([{ op: 'addStrokes', id: 'lib', strokes: [grained] }], 13);
+      check(t13.status === 0 && r13.status === 0 && t13.version === 30 && r13.version === 30 && Boolean(t13.png?.equals(t.png) && r13.png?.equals(t.png)),
+        'addStrokes: the same record from v13 lands at 30, to the same bytes', `${shape(t13)}\n      rust: ${shape(r13)}`);
+    }
+    {
       const [t, r] = both([{ op: 'setStrokes', id: 'lib', strokes: [plain] }], 13);
       check(t.status === 0 && r.status === 0 && t.version === 13 && r.version === 13, 'setStrokes: a plain record leaves the version alone on both engines', `${shape(t)}\n      rust: ${shape(r)}`);
       check(Boolean(t.png && r.png && t.png.equals(r.png) && !t.png.equals(libPhoto)),
@@ -333,6 +345,8 @@ try {
     for (const [bad, pattern, note] of [
       [{ ...plain, lockAlpha: false }, /lockAlpha must be true/, 'a record whose lockAlpha is false'],
       [{ ...plain, selection: { ...selected.selection, data: '!!!!' } }, /delta1 plane/, 'a record whose selection does not decode'],
+      [{ ...plain, grain: { style: 'silk', depth: 0.5 } }, /grain\.style must be noise, canvas, paper or dots/, 'a record whose grain the engine cannot read'],
+      [{ ...plain, grain: { style: 'paper' } }, /grain\.depth must be a number in 0\.\.1/, 'a record whose grain has no depth'],
     ]) {
       const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [bad] }], 13);
       check(t.status !== 0 && r.status !== 0 && pattern.test(t.text) && pattern.test(r.text), `addStrokes refuses ${note} on both engines, naming the field`,
@@ -403,6 +417,36 @@ try {
       const [t, r] = bothMask([{ op: 'strokePath', id: 'pic', brush, points: [{ x: 20, y: 45 }, { x: 100, y: 45 }] }]);
       check(t.status === 0 && r.status === 0 && Boolean(t.pic?.equals(r.pic)), 'strokePath v2 on pixels with an 8-bit colour: both engines paint the same bytes',
         `ts exit ${t.status}, rust exit ${r.status}: ${(r.text.match(/[^\n]*(error|invalid)[^\n]*/i) ?? [''])[0].slice(0, 120)}; pic ${t.pic?.length} vs ${r.pic?.length} bytes`);
+    }
+    {
+      // the canvas grain (format v30), on pixels and recorded: both engines texture the ink alike,
+      // write the grain on the record, and take the document to 30
+      const grain = { style: 'canvas', size: 64, seed: 3, depth: 1 };
+      const [t, r] = bothMask([{ op: 'strokePath', id: 'pic', record: true, brush, grain, points: [{ x: 20, y: 45 }, { x: 100, y: 45 }] }]);
+      check(t.status === 0 && r.status === 0 && t.version === 30 && r.version === 30 && t.strokes?.length === 1 && r.strokes?.length === 1
+        && JSON.stringify(t.strokes?.[0]?.grain) === JSON.stringify(grain) && JSON.stringify(r.strokes?.[0]?.grain) === JSON.stringify(grain) && Boolean(t.pic?.equals(r.pic)) && !t.pic?.equals(photo),
+      'strokePath v2 with grain on pixels, recorded: both engines record the grain, bump to 30, and paint the same textured bytes',
+        `${shape(t)}\n      rust: ${shape(r)}`);
+    }
+    {
+      // the grain on a mask, recorded: luma textured alike, the record says mask and carries the grain
+      const grain = { style: 'paper', size: 96, seed: 7, depth: 0.8 };
+      const [t, r] = bothMask([{ op: 'strokePath', id: 'pic', target: 'mask', record: true, brush, grain, points: [{ x: 20, y: 45 }, { x: 100, y: 45 }] }]);
+      check(t.status === 0 && r.status === 0 && t.version === 30 && r.version === 30 && t.strokes?.[0]?.target === 'mask' && r.strokes?.[0]?.target === 'mask'
+        && JSON.stringify(t.strokes?.[0]?.grain) === JSON.stringify(grain) && JSON.stringify(r.strokes?.[0]?.grain) === JSON.stringify(grain) && Boolean(t.maskPng?.equals(r.maskPng)),
+      'strokePath v2 with grain on a mask, recorded: both engines record target "mask" with the grain, bump to 30, and paint the same bytes',
+        `${shape(t)}\n      rust: ${shape(r)}`);
+    }
+    {
+      // the mixer is no mask tool: with it on, the mask stroke is the plain one on both engines, and both records say the mixer is off
+      const mixed = { ...brush, mixer: { enabled: true, wet: 0.6, mix: 0.5, flow: 0.8 } };
+      const line = [{ x: 20, y: 45 }, { x: 100, y: 45 }];
+      const [t, r] = bothMask([{ op: 'strokePath', id: 'pic', target: 'mask', record: true, brush: mixed, points: line }]);
+      const [p, q] = bothMask([{ op: 'strokePath', id: 'pic', target: 'mask', record: true, brush, points: line }]);
+      check(t.status === 0 && r.status === 0 && p.status === 0 && q.status === 0 && t.strokes?.[0]?.brush?.mixer?.enabled === false && r.strokes?.[0]?.brush?.mixer?.enabled === false
+        && Boolean(t.maskPng?.equals(p.maskPng) && r.maskPng?.equals(q.maskPng)),
+      'strokePath v2 on a mask with the mixer on: paints as the plain brush on both engines, the record saying the mixer is off',
+        `${shape(t)}\n      rust: ${shape(r)}`);
     }
   }
 

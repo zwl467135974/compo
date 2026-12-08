@@ -5,7 +5,7 @@
  * the recovery logic is testable headless.
  */
 
-import type { DensityStroke, EngineStroke, HandStroke } from '../../src/paint/hand-strokes.js';
+import { copyEngineStroke, type DensityStroke, type EngineStroke, type HandStroke } from '../../src/paint/hand-strokes.js';
 
 /** A committed stroke as the journal keeps it: what can be replayed off the
  *  page — the paint engine's record, or a stroke of the density brush (the
@@ -21,10 +21,11 @@ export type JournalStroke = JournalBase & (EngineStroke | DensityStroke);
 /** What the journal keeps of a committed stroke, or null when it cannot be
  *  replayed off the page (a conv stroke, a stamp stroke). The engine's
  *  record keeps what it was painted under too — the lock, the selection
- *  (format v27) and `target: "mask"` (format v28) — so the recovery replays it
- *  as it was painted. */
+ *  (format v27), `target: "mask"` (format v28) and the canvas grain (format
+ *  v30) — so the recovery replays it as it was painted; the copy is the one
+ *  every hand-off of a record goes through (`copyEngineStroke`). */
 export function journalStrokeOf(layerId: string, seq: number, stroke: HandStroke): JournalStroke | null {
-  if (stroke.kind === undefined) return { layerId, seq, brush: structuredClone(stroke.brush), points: stroke.points.map((p) => ({ ...p })), seed: stroke.seed, ...(stroke.symmetry !== undefined ? { symmetry: stroke.symmetry } : {}), ...(stroke.lockAlpha ? { lockAlpha: true } : {}), ...(stroke.selection ? { selection: structuredClone(stroke.selection) } : {}), ...(stroke.target === 'mask' ? { target: 'mask' as const } : {}) };
+  if (stroke.kind === undefined) return { layerId, seq, ...copyEngineStroke(stroke) };
   if (stroke.kind === 'density') return { layerId, seq, ...structuredClone(stroke) };
   return null;
 }

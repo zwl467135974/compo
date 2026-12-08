@@ -4,7 +4,7 @@
  * compo_paint_wasm.wasm) — pressure→size, flow, scatter, the coverage-with-cap
  * ink model. The legacy TS density brush (src/paint/stroke.ts) stays under the
  * hood only for historical `density` records / old recipes (D2) and the narrow
- * fallback cases (unloaded wasm, over-cap selections, mask mixer/grain).
+ * fallback cases (unloaded wasm, over-cap selections).
  *
  * `tryCreate` at pointer-down (engine pre-warmed at boot; until it resolves
  * the first strokes fall back to the TS engine), `lineTo` per move feeds the
@@ -20,13 +20,18 @@
  * 'mask'`) seeds from the normalized opaque gray mask plane (`maskPlane`),
  * paints under the transparency lock with the colour's luma (the eraser a
  * black brush), and carries `target: 'mask'` without `lockAlpha`. Only a
- * mask stroke with mixer/grain enabled, or a selection too large for both
- * delta1 and zlib, falls back to the TS engine. The buffer seeds from store.peek tiles.
+ * selection too large for both delta1 and zlib falls back to the TS engine.
+ * The mixer and the canvas grain paint through the one-shot session entry at
+ * pen-up (`tools2d`'s `mixerStroke`: the live renderers have no mixing
+ * semantics, and a preview without the texture would misreport the stroke) —
+ * on pixels and on a mask alike; the grain rides beside `brush` as the op's
+ * own field (`v2Grain`, format v30), and on a mask the mixer paints as the
+ * plain brush, the engine's own rule. The buffer seeds from store.peek tiles.
  */
 import { RasterStore, TILE, tileKey } from '../../src/paint/tiles.js';
 import { loadPaintEngine, type PaintEngine, type PaintSession, type PaintDamage, type LiveStroke } from './paint-engine.js';
 import { type PenPose } from './pen-input.js';
-import { maskPlane, type SelectionRle } from '../../src/paint/stroke-context.js';
+import { maskPlane, type SelectionRle, type StrokeGrain } from '../../src/paint/stroke-context.js';
 
 /** Pre-warmed at editor boot; null until resolved (or on failure). */
 let enginePromise: Promise<PaintEngine | null> | null = null;
@@ -296,17 +301,6 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
     };
   }
 
-  // 画布纹理通道 (T17 slice 2): per-stroke grain — the deposited ink's
-  // alpha modulates by the procedural pattern
-  if (ex.grainEnabled === true) {
-    out.grain = {
-      style: typeof ex.grainStyle === 'string' ? ex.grainStyle : 'canvas',
-      size: typeof ex.grainSize === 'number' && ex.grainSize >= 8 ? Math.round(ex.grainSize) : 128,
-      seed: 1,
-      depth: typeof ex.grainDepth === 'number' ? clamp01(ex.grainDepth) || 0.01 : 0.5,
-    };
-  }
-
   // Pass through engine-shaped fields the dialog doesn't manage (a picked
   // preset carries them). The options-bar-owned core (size/hardness/opacity/
   // flow/color) deliberately does NOT pass through — those come from the spec.
@@ -314,6 +308,23 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
     if (ex[k] !== undefined) out[k] = ex[k];
   }
   return out;
+}
+
+/** The canvas grain a stroke is painted under (T17 slice 2), as the op carries
+ *  it — and its record beside `brush` (format v30): the dialog's flat keys
+ *  reshaped, null unless it is switched on. It is not a brush field: the
+ *  engine folds it into the stroke's gate, so only the ink is textured — the
+ *  raster under it stays, the eraser removes by it, and on a mask it shows as
+ *  luma. Exported for the tests. */
+export function v2Grain(ex: Record<string, unknown>): StrokeGrain | null {
+  if (ex.grainEnabled !== true) return null;
+  const style = ex.grainStyle;
+  return {
+    style: style === 'noise' || style === 'paper' || style === 'dots' ? style : 'canvas',
+    size: typeof ex.grainSize === 'number' && ex.grainSize >= 8 ? Math.round(ex.grainSize) : 128,
+    seed: 1,
+    depth: typeof ex.grainDepth === 'number' ? clamp01(ex.grainDepth) || 0.01 : 0.5,
+  };
 }
 
 /** One sample as the engine was fed it. `pressure` is always there; the pose
@@ -328,6 +339,14 @@ export interface V2StrokePoint {
   tiltY?: number;
   rotation?: number;
   wheel?: number;
+}
+
+/** One sample as the engine was fed it — the live route (`lineTo`) and the
+ *  one-shot routes (`tools2d`'s mixer and canvas grain) both build theirs
+ *  here, so a record replays the stroke the engine saw whichever way it
+ *  painted. */
+export function v2Sample(x: number, y: number, pressure: number, pose?: PenPose): V2StrokePoint {
+  return pose ? { x, y, pressure, ...pose } : { x, y, pressure };
 }
 
 /** One stroke's replay record (v13 strokes-as-data): the exact brush JSON
@@ -346,6 +365,10 @@ export interface V2StrokeRecord {
   /** Present when the stroke painted a layer mask (format v28); never paired
    *  with `lockAlpha` (the lock is part of being a mask stroke). */
   target?: 'mask';
+  /** Present when the stroke was painted under the canvas grain (format v30) —
+   *  at the record's top level, never inside the brush: a replay without it
+   *  would paint the stroke untextured. */
+  grain?: StrokeGrain;
 }
 
 // ---------- 绘画对称（T13；引擎 symmetry.rs 的 TS 同式移植） ----------
@@ -476,10 +499,10 @@ export function buildV2Brush(spec: V2BrushSpec): Record<string, unknown> {
   const isMask = spec.target === 'mask';
   const extras = translateExtras(spec.extras ?? {});
   if (isMask) {
-    // mask strokes are gray luma on an opaque gray plane: mixer/grain stay on
-    // the legacy brush and colour dynamics / background do not apply
+    // mask strokes are gray luma on an opaque gray plane: the mixer is no mask
+    // tool (the engine would paint it as the plain brush), and colour dynamics
+    // / background do not apply
     delete extras.mixer;
-    delete extras.grain;
     delete extras.colorDynamics;
     delete extras.background;
   }
@@ -603,7 +626,7 @@ export class V2StrokeEngine {
   lineTo(x: number, y: number, pressure = 1, pose?: PenPose): void {
     if (this.broken) return;
     try {
-      const sample: V2StrokePoint = pose ? { x, y, pressure, ...pose } : { x, y, pressure };
+      const sample = v2Sample(x, y, pressure, pose);
       const pts = [sample];
       this.pts.push(sample);
       this.ls.push(pts);
@@ -852,4 +875,11 @@ export function initV2(): void {
 export function injectV2Engine(engine: PaintEngine | null): void {
   v2Engine = engine;
   v2Warm = engine !== null;
+}
+
+/** Is the engine in hand — may a stroke land through the one-shot session entry?
+ *  Without it the mixer and the grain routes step aside for the regular one,
+ *  whose `tryCreate` falls back to the density brush. */
+export function v2EngineLoaded(): boolean {
+  return v2Engine !== null;
 }

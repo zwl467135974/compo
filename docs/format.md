@@ -7,7 +7,7 @@ masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images);
 v6 adds the pattern-overlay blend field; v7 adds frame animation (GIF
 timelines); v12 adds the document timeline (keyframe animation — the
 Genesis track's 时间维, docs/genesis.md); v25 adds solid-colour layers; v26
-adds a raster transform's recipe `input`; v27 lets a stroke record carry the selection and the transparency lock it was painted under; v28 lets an engine record say it painted a layer mask (`target: "mask"`); v29 lets a stroke record carry a zlib-compressed selection — all optional fields. v1 documents remain readable and older readers reject newer versions
+adds a raster transform's recipe `input`; v27 lets a stroke record carry the selection and the transparency lock it was painted under; v28 lets an engine record say it painted a layer mask (`target: "mask"`); v29 lets a stroke record carry a zlib-compressed selection; v30 lets a stroke record carry the grain it was painted under — all optional fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
 A `.compo` project is a **directory**:
@@ -1038,7 +1038,7 @@ the field claim `version: 13`.
   double-darken. A record carries the field when the stroke painted with it
   (a replay without it renders one side only). Radial/mandala modes are a
   DEFERRED self-built item and refused by name.
-- **What a stroke was painted under (v27, zlib selection v29)**: a record may carry
+- **What a stroke was painted under (v27, zlib selection v29, grain v30)**: a record may carry
   `lockAlpha: true` and `selection: { w, h, enc, data }` — the
   layer-local selection plane it was clipped to, `w`×`h` bytes 0..255, `data`
   its base64 under `enc`. `delta1` goes row by row: a row's header is its
@@ -1065,7 +1065,9 @@ the field claim `version: 13`.
   one takes the layer transform, as pixel strokes do. Its brush is gray, the
   colour's luma, and its eraser a black brush: a mask is an opaque gray plane
   (the luma of its RGB; the alpha is never read), and the engine paints it
-  under the transparency lock, so the plane stays opaque. Such a record
+  under the transparency lock, so the plane stays opaque. The mixer is no mask
+  tool: a mask stroke whose brush carries `mixer.enabled` paints as the plain
+  brush, and its record says `mixer.enabled: false`. Such a record
   travels in a revision, in the editor's journal, and (since item 3.16) in a
   layer's `strokes` beside pixel records: `setStrokes` and `addStrokes`
   materialize the layer's pixels and its mask each from its own records (reset
@@ -1081,11 +1083,22 @@ the field claim `version: 13`.
   document to 28 only when `record: true` writes the record). A revision or
   layer `strokes` list that holds such a record takes the document to 28: a
   reader before it would paint the stroke onto the layer's pixels.
-- **画布纹理通道 (T17 slice 2, self-built)**: the op may carry `grain:
-  { style: "noise"|"canvas"|"paper"|"dots", size?, seed?, depth }` — after the
-  stroke composite the deposited ink's alpha modulates by the seamless
-  procedural pattern (`grain_modulate`; depth 0..1, colour untouched — less
-  ink landed, not lighter ink). Per STROKE, deterministic, replayable. The
+- **画布纹理通道 (T17 slice 2, self-built; on a record since v30)**: the op may
+  carry `grain: { style: "noise"|"canvas"|"paper"|"dots", size?, seed?, depth }`
+  — `depth` 0..1 is required; `size` is the tile in px (default 128) and
+  `seed` defaults to 1. The engine folds it into the stroke's gate: at each
+  pixel, by its place in the layer's own pixel plane, what the stroke deposits
+  is multiplied by `1 − depth + depth × pattern`. So only the ink is textured —
+  less ink landed, not lighter ink — and the raster under it is untouched; the
+  eraser removes by the same factor, a mask stroke shows the texture as luma,
+  and under a selection the two gates multiply. Per STROKE, deterministic,
+  replayable. `record: true` writes the grain on the layer's stroke record, at
+  the top level beside `brush`; a record that carries it takes the document to
+  v30 — a reader before it would replay the stroke untextured — and a replay
+  (`compo-rs paint-strokes`, the wasm shell's one-shot entry) reads it off the
+  record as the op gave it. Both validators check its shape (`grainProblem`,
+  `grain_shape_problem`). The wasm session painter takes the same field, at the
+  op level.
   wasm session painter accepts the same field.
 
 ### The op surface

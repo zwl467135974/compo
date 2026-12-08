@@ -481,61 +481,177 @@ mod mixer_tests {
 #[cfg(test)]
 mod grain_tests {
     use super::*;
+    use crate::paint::op_core::parse_grain;
+
+    fn white() -> Vec<u8> {
+        vec![255u8; 200 * 100 * 4]
+    }
+
+    /// the grain these tests paint with: the canvas pattern at full depth
+    fn deep() -> serde_json::Value {
+        serde_json::json!({ "style": "canvas", "size": 64, "seed": 3, "depth": 1.0 })
+    }
+
+    fn brush() -> BrushSettings {
+        BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..Default::default() }
+    }
+
+    fn line() -> Vec<StrokePoint> {
+        vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)]
+    }
+
+    /// the spec the engine paints under, off the op's `grain`
+    fn spec(v: serde_json::Value) -> Option<crate::paint::op_core::GrainSpec> {
+        parse_grain(Some(&v)).unwrap()
+    }
+
+    /// one black horizontal stroke of 30 px over an opaque white 200×100 canvas
+    fn stroke(px: &mut Vec<u8>, brush: &BrushSettings, grain: Option<serde_json::Value>, lock: bool) {
+        let g = grain.and_then(spec);
+        stroke_v2_core_sym(px, 200, 100, brush, &line(), None, None, lock, g.as_ref());
+    }
+
+    /// the red channel down the middle of the band (x = 100, rows 36..64): black ink over white, so it is how much ink landed
+    fn band(px: &[u8]) -> Vec<u8> {
+        (36..64).map(|y| px[(y * 200 + 100) * 4]).collect()
+    }
+
+    /// the red channel along the stroke's centreline (row 50, x = 60..140), where the dabs overlap most: the grain gates the stroke's one composite, not each dab, so it is not accumulated away
+    fn run(px: &[u8]) -> Vec<u8> {
+        (60..140).map(|x| px[(50 * 200 + x) * 4]).collect()
+    }
+
+    fn spread(v: &[u8]) -> u8 {
+        v.iter().max().unwrap() - v.iter().min().unwrap()
+    }
 
     #[test]
-    fn grain_modulates_the_deposited_alpha() {
-        // an opaque white canvas, a black stroke: with deep grain the in-band
-        // alphas VARY; without grain they are uniform
-        let mut px = vec![255u8; 200 * 100 * 4];
-        let brush = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..Default::default() };
-        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
-        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false, None);
-        let mut pxg = vec![255u8; 200 * 100 * 4];
-        let grain = crate::paint::op_core::parse_grain(Some(&serde_json::json!({
-            "style": "canvas", "size": 64, "seed": 3, "depth": 1.0
-        }))).unwrap().unwrap();
-        stroke_v2_core_sym(&mut pxg, 200, 100, &brush, &points, None, None, false, Some(&grain));
-        // collect in-band alphas at one x
-        let band = |px: &[u8], x: usize| -> Vec<u8> {
-            (0..100).filter(|y| px[(y * 200 + x) * 4 + 3] > 0).map(|y| px[(y * 200 + x) * 4 + 3]).collect()
-        };
-        let plain = band(&px, 100);
-        let grained = band(&pxg, 100);
-        assert!(!plain.is_empty(), "the stroke band exists");
-        let spread = grained.iter().max().unwrap() - grained.iter().min().unwrap();
-        assert!(spread > 20, "grained alphas vary, spread = {spread}");
-        // the grain never ADDS ink: every grained alpha ≤ its plain counterpart
-        for (g, p) in grained.iter().zip(plain.iter()) {
-            assert!(g <= p, "grain added ink: {g} > {p}");
+    fn grain_modulates_the_deposited_ink() {
+        let (mut plain, mut grained) = (white(), white());
+        stroke(&mut plain, &brush(), None, false);
+        stroke(&mut grained, &brush(), Some(deep()), false);
+        let (plain_run, grained_run) = (run(&plain), run(&grained));
+        assert!(plain_run.iter().all(|&l| l == 0), "without grain the centreline is black: {plain_run:?}");
+        assert!(spread(&grained_run) > 20, "with grain the ink varies along the centreline, where the dabs overlap: spread = {}: {grained_run:?}", spread(&grained_run));
+        let plain = band(&plain);
+        let grained = band(&grained);
+        assert!(plain.iter().all(|&l| l == 0), "without grain the middle of the band is black: {plain:?}");
+        assert!(spread(&grained) > 20, "with grain the ink down the band varies, spread = {}: {grained:?}", spread(&grained));
+    }
+
+    #[test]
+    fn grain_never_adds_ink() {
+        // at half opacity the plain band is one gray; with grain no pixel is darker than it
+        let half = || BrushSettings { opacity: 0.5, ..brush() };
+        let (mut plain, mut grained) = (white(), white());
+        stroke(&mut plain, &half(), None, false);
+        stroke(&mut grained, &half(), Some(deep()), false);
+        for (p, g) in band(&plain).into_iter().zip(band(&grained)) {
+            assert!(g + 1 >= p, "grain added ink: {g} is darker than {p}");
         }
     }
 
     #[test]
-    fn grain_depth_zero_is_a_no_op() {
-        let mut a = vec![255u8; 200 * 100 * 4];
-        let mut b = vec![255u8; 200 * 100 * 4];
-        let brush = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..Default::default() };
-        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
-        stroke_v2_core_sym(&mut a, 200, 100, &brush, &points, None, None, false, None);
-        let grain = crate::paint::op_core::parse_grain(Some(&serde_json::json!({
-            "style": "paper", "depth": 0.0
-        }))).unwrap().unwrap();
-        stroke_v2_core_sym(&mut b, 200, 100, &brush, &points, None, None, false, Some(&grain));
-        assert_eq!(a, b, "depth 0 modulates nothing");
+    fn grain_touches_only_the_stroke() {
+        // one hard dab of 30 px with grain over an opaque canvas: a pixel changes only where the dab without grain painted, and an opaque canvas stays opaque
+        let dab = BrushSettings { size: 30.0, hardness: 1.0, ..Default::default() };
+        let points = vec![StrokePoint::new(100.0, 50.0, 1.0)];
+        let (mut plain, mut grained) = (white(), white());
+        stroke_v2_core_sym(&mut plain, 200, 100, &dab, &points, None, None, false, None);
+        stroke_v2_core_sym(&mut grained, 200, 100, &dab, &points, None, None, false, spec(serde_json::json!({ "style": "noise", "depth": 1.0 })).as_ref());
+        let mut painted = 0;
+        for y in 0..100usize {
+            for x in 0..200usize {
+                let i = (y * 200 + x) * 4;
+                if grained[i..i + 4] != plain[i..i + 4] {
+                    painted += 1;
+                    assert!(plain[i] != 255, "the grain painted ({x},{y}), where the dab alone put no ink");
+                }
+            }
+        }
+        assert!(painted > 0, "the grain took ink off the dab");
+        assert!(grained.chunks_exact(4).all(|p| p[3] == 255), "an opaque canvas stays opaque under a grain stroke");
+    }
+
+    #[test]
+    fn grain_shows_as_luma_on_a_mask() {
+        // an opaque gray plane under the lock is a mask as the engine paints it (stroke_v2_execute_mask): its alpha never moves, so the grain has to show as luma
+        let mut plain = white();
+        let mut grained = white();
+        stroke(&mut plain, &brush(), None, true);
+        stroke(&mut grained, &brush(), Some(deep()), true);
+        assert!(band(&plain).iter().all(|&l| l == 0), "without grain the middle of the band is black");
+        let luma = band(&grained);
+        assert!(spread(&luma) > 20, "with grain the luma down the band varies: {luma:?}");
+        assert!(spread(&run(&grained)) > 20, "and along the stroke's centreline: {:?}", run(&grained));
+        assert!(grained.chunks_exact(4).all(|p| p[3] == 255), "the plane stays opaque");
+    }
+
+    #[test]
+    fn grain_under_a_selection_is_the_selections_gate() {
+        // a selection over the left half: the grain strokes that half exactly as it does with no selection, and nothing lands on the right
+        let mut sel = GraySelection::new(200, 100);
+        for y in 0..100usize {
+            sel.buf[y * 200..y * 200 + 100].fill(1.0);
+        }
+        let (mut free, mut gated) = (white(), white());
+        stroke(&mut free, &brush(), Some(deep()), false);
+        stroke_v2_core_sym(&mut gated, 200, 100, &brush(), &line(), Some(&sel), None, false, spec(deep()).as_ref());
+        for y in 0..100usize {
+            for x in 0..200usize {
+                let i = (y * 200 + x) * 4;
+                if x < 100 {
+                    assert_eq!(gated[i..i + 4], free[i..i + 4], "inside the selection at ({x},{y})");
+                } else {
+                    assert_eq!(gated[i..i + 4], [255, 255, 255, 255], "outside the selection at ({x},{y})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_record_carries_the_grain_and_a_mask_stroke_never_mixes() {
+        let ident = |p: (f64, f64)| p;
+        let op = |grain: bool, mixer: bool| {
+            let mut op = serde_json::json!({
+                "brush": { "size": 20.0, "hardness": 1.0, "spacing": 0.05, "mixer": { "enabled": mixer } },
+                "points": [{ "x": 20.0, "y": 50.0 }, { "x": 180.0, "y": 50.0 }],
+            });
+            if grain {
+                op["grain"] = deep();
+            }
+            op
+        };
+        let mut px = white();
+        let rec = stroke_v2_execute(&mut px, 200, 100, &op(true, false), &ident, 1.0, None, false).unwrap();
+        assert_eq!(rec["grain"], deep(), "the record carries the grain as the op did");
+        let mut px = white();
+        let rec = stroke_v2_execute(&mut px, 200, 100, &op(false, false), &ident, 1.0, None, false).unwrap();
+        assert!(rec.get("grain").is_none(), "a stroke without grain leaves it off the record");
+        // on a mask the mixer paints as the plain brush, and the record carries none
+        let (mut mixed, mut plain) = (white(), white());
+        let mixed_rec = stroke_v2_execute_mask(&mut mixed, 200, 100, &op(false, true), &ident, 1.0, None).unwrap();
+        let plain_rec = stroke_v2_execute_mask(&mut plain, 200, 100, &op(false, false), &ident, 1.0, None).unwrap();
+        assert_eq!(mixed, plain, "on a mask the mixer strokes as the plain brush does");
+        assert_eq!(mixed_rec["brush"]["mixer"]["enabled"], serde_json::Value::Bool(false), "the record's brush carries no mixer");
+        assert_eq!(mixed_rec["brush"]["color"], plain_rec["brush"]["color"], "gray, the luma, either way");
+        // and the grain rides a mask record too
+        let mut px = white();
+        let rec = stroke_v2_execute_mask(&mut px, 200, 100, &op(true, false), &ident, 1.0, None).unwrap();
+        assert_eq!((rec["grain"].clone(), rec["target"].clone()), (deep(), serde_json::json!("mask")));
+        assert!(spread(&band(&px)) > 20, "the mask stroke is textured: {:?}", band(&px));
     }
 
     #[test]
     fn grain_parses_and_refuses_bad_configs() {
-        let g = crate::paint::op_core::parse_grain(Some(&serde_json::json!({ "style": "dots", "depth": 0.5, "size": 96, "seed": 7 }))).unwrap().unwrap();
+        let g = spec(serde_json::json!({ "style": "dots", "depth": 0.5, "size": 96, "seed": 7 })).unwrap();
         assert_eq!(g.style, crate::paint::brush::PatternStyle::Dots);
         assert_eq!(g.size, 96);
-        assert!((crate::paint::op_core::parse_grain(None).unwrap()).is_none());
-        assert!(crate::paint::op_core::parse_grain(Some(&serde_json::json!({ "style": "silk", "depth": 0.5 }))).is_err(), "unknown style refused");
-        assert!(crate::paint::op_core::parse_grain(Some(&serde_json::json!({ "depth": 1.5 }))).is_err(), "depth out of range refused");
+        assert!((parse_grain(None).unwrap()).is_none());
+        assert!(parse_grain(Some(&serde_json::json!({ "style": "silk", "depth": 0.5 }))).is_err(), "unknown style refused");
+        assert!(parse_grain(Some(&serde_json::json!({ "depth": 1.5 }))).is_err(), "depth out of range refused");
     }
 }
-
-#[cfg(test)]
 mod perf_tests {
     use super::*;
     use crate::paint::op_core::parse_grain;
@@ -628,14 +744,14 @@ mod perf_tests {
     #[test]
     fn grain_still_lands_after_the_perf_refactor() {
         // guards the mem::take protocol: the buffer identity round-trips and
-        // the grain modulation still applies
+        // the grain still gates the ink
         let mut px = vec![255u8; 200 * 100 * 4];
         let brush = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..brush_base() };
         let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
         let grain = parse_grain(Some(&serde_json::json!({ "style": "canvas", "depth": 1.0 }))).unwrap().unwrap();
         stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false, Some(&grain));
-        let band: Vec<u8> = (0..100).filter(|y| px[(y * 200 + 100) * 4 + 3] > 0).map(|y| px[(y * 200 + 100) * 4 + 3]).collect();
-        assert!(!band.is_empty() && band.iter().max().unwrap() - band.iter().min().unwrap() > 20, "grain varies the alpha");
+        let band: Vec<u8> = (36..64).map(|y| px[(y * 200 + 100) * 4]).collect();
+        assert!(band.iter().max().unwrap() - band.iter().min().unwrap() > 20, "grain varies the ink: {band:?}");
         assert_eq!(px.len(), 200 * 100 * 4, "the buffer identity returned intact");
     }
 }
@@ -727,6 +843,9 @@ fn stroke_v2_execute_inner(
         let l = if brush.erase { 0.0 } else { (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).clamp(0.0, 1.0) };
         brush.color = [l, l, l, c[3]];
         brush.erase = false;
+        // a mask has no colour to mix: with the mixer on, the stroke paints as
+        // the plain brush, and the record below carries no mixer
+        brush.mixer.enabled = false;
     }
     brush.size = ((brush.size as f64 / sx) as f32).clamp(0.5, crate::paint::MAX_BRUSH_SIZE);
     brush.seed = resolve_seed(op, &local_pts);
@@ -761,6 +880,11 @@ fn stroke_v2_execute_inner(
     let mut record = crate::paint::op_core::stroke_record(&brush, &local_pts, brush.seed, symmetry.as_ref(), lock_alpha && !mask, sel.as_ref())?;
     if mask {
         record["target"] = serde_json::Value::String("mask".to_string());
+    }
+    // the grain rides the record as the op carried it (format v30): a replay
+    // without it would paint the stroke untextured
+    if let Some(g) = op.get("grain").filter(|g| !g.is_null()) {
+        record["grain"] = g.clone();
     }
     Ok(record)
 }

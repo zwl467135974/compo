@@ -740,6 +740,133 @@ await test('a mask stroke\'s record replays onto the mask it was painted on, to 
   assert(wrong.status !== 0 && /replay it with --mask/.test(wrong.stderr ?? ''), `refused by name: ${wrong.stderr}`);
 });
 
+/** the canvas grain these tests paint with — the engine's own tests use the same one */
+const GRAIN = { style: 'canvas', size: 64, seed: 3, depth: 1 };
+/** one row of a project file as plain numbers, channel by channel */
+async function rgbaRow(proj: string, rel: string, y: number): Promise<number[]> {
+  const { loadImage } = await import('@napi-rs/canvas');
+  const img = await loadImage(join(proj, rel));
+  const out = createCanvas(img.width, img.height);
+  out.getContext('2d').drawImage(img, 0, 0);
+  return [...out.getContext('2d').getImageData(0, y, img.width, 1).data];
+}
+const spread = (v: number[]): number => Math.max(...v) - Math.min(...v);
+
+await test('strokePath v2 with grain (format v30): only the ink is textured, the eraser removes by it, the record carries it to 30 — and the stroke library replays it to the same bytes', async () => {
+  // an opaque white 100×100 layer, v13 — black ink over white, so the red channel is how much ink landed — and its twin for the replay
+  const white = createCanvas(100, 100);
+  white.getContext('2d').fillStyle = '#fff';
+  white.getContext('2d').fillRect(0, 0, 100, 100);
+  const manifest = { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 }, layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png', madeBy: 'agent' }] };
+  const dir = join(TMP, 'grain-pixels');
+  const twin = join(TMP, 'grain-pixels-twin');
+  for (const d of [dir, twin]) {
+    mkdirSync(join(d, 'images'), { recursive: true });
+    writeFileSync(join(d, 'images', 'l.png'), white.toBuffer('image/png'));
+    writeFileSync(join(d, 'manifest.json'), JSON.stringify(manifest) + '\n');
+  }
+  const brush = { size: 20, hardness: 1, spacing: 0.02, color: [0, 0, 0], seed: 5 };
+  const line = (y: number): Array<{ x: number; y: number }> => [{ x: 10, y }, { x: 90, y }];
+  await applyOps(dir, [
+    { op: 'strokePath', id: 'l', brush, points: line(20) },
+    { op: 'strokePath', id: 'l', brush, points: line(50), grain: GRAIN, record: true },
+    { op: 'strokePath', id: 'l', brush: { ...brush, erase: true }, points: line(80), grain: GRAIN, record: true },
+  ] as unknown as never);
+  const [plain, grained, erased] = await Promise.all([20, 50, 80].map((y) => rgbaRow(dir, 'images/l.png', y)));
+  const channel = (row: number[], x: number, c: number): number => row[x * 4 + c]!;
+  const along = [30, 40, 50, 60, 70];
+  assert(along.every((x) => channel(plain, x, 0) === 0), `without the grain the stroke's centreline is black (${along.map((x) => channel(plain, x, 0)).join()})`);
+  assert(spread(along.map((x) => channel(grained, x, 0))) > 20, `with it the ink varies along the centreline, where the dabs overlap (${along.map((x) => channel(grained, x, 0)).join()})`);
+  assert(spread(along.map((x) => channel(erased, x, 3))) > 20, `the eraser removes by the same factor (${along.map((x) => channel(erased, x, 3)).join()})`);
+  for (const y of [5, 35, 65, 95]) {
+    const row = await rgbaRow(dir, 'images/l.png', y);
+    assert([5, 50].every((x) => channel(row, x, 0) === 255 && channel(row, x, 3) === 255), `between and beyond the strokes the layer is as it was (row ${y}: ${row.slice(5 * 4, 5 * 4 + 4).join()} / ${row.slice(50 * 4, 50 * 4 + 4).join()})`);
+  }
+  const m = loadProject(dir).manifest;
+  const recs = m.layers[0].strokes as Array<Record<string, unknown>>;
+  assert(m.version === 30, `a record with grain takes the document to 30 (${m.version})`);
+  assert(recs.length === 2 && recs.every((r) => JSON.stringify(r.grain) === JSON.stringify(GRAIN)), `both records carry the grain as the ops gave it: ${JSON.stringify(recs.map((r) => Object.keys(r)))}`);
+  assert((recs[1].brush as { erase?: boolean }).erase === true, 'the eraser stays an eraser');
+  // the stroke library: the same records, appended onto the same layer, are the same pixels — byte for byte
+  await applyOps(twin, [
+    { op: 'strokePath', id: 'l', brush, points: line(20) },
+    { op: 'addStrokes', id: 'l', strokes: recs },
+  ] as unknown as never);
+  assert(readFileSync(join(twin, 'images', 'l.png')).equals(readFileSync(join(dir, 'images', 'l.png'))), 'a replay of the grain records is the painted layer');
+  assert(loadProject(twin).manifest.version === 30, 'and the library takes a v13 document to 30 for it');
+  // a malformed one is refused before anything is written, naming the op's field
+  let message = '';
+  try {
+    await applyOps(twin, [{ op: 'addStrokes', id: 'l', strokes: [{ ...recs[0], grain: { style: 'silk', depth: 1 } }] } as unknown as never]);
+  } catch (e) {
+    message = e instanceof Error ? e.message : String(e);
+  }
+  assert(/addStrokes: strokes\[0\]\.grain\.style must be noise, canvas, paper or dots/.test(message), `refused naming the field, got: ${message}`);
+  // below v30, a grain record in layer.strokes is refused by the loader
+  const raw = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  raw.version = 29;
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(raw) + String.fromCharCode(10));
+  let refused = '';
+  try {
+    loadProject(dir);
+  } catch (e) {
+    refused = (e as { issues?: string[] }).issues?.join('\n') ?? String(e);
+  }
+  assert(/grain on a stroke record needs version 30/.test(refused), `below v30 the loader refuses it: ${refused}`);
+});
+
+await test('strokePath refuses a grain it cannot paint, and one offered to the density tools', async () => {
+  const dir = maskProject('grain-refused');
+  const before = readFileSync(join(dir, 'manifest.json'));
+  const good = { size: 20, hardness: 1, color: [0, 0, 0] };
+  const points = [{ x: 10, y: 50 }, { x: 90, y: 50 }];
+  for (const [op, pattern] of [
+    [{ op: 'strokePath', id: 'l', brush: good, points, grain: { style: 'silk', depth: 0.5 } }, /^strokePath: grain\.style must be noise, canvas, paper or dots$/],
+    [{ op: 'strokePath', id: 'l', brush: good, points, grain: { style: 'paper' } }, /^strokePath: grain\.depth must be a number in 0\.\.1$/],
+    [{ op: 'strokePath', id: 'l', brush: good, points, grain: { depth: 0.5, size: 64.5 } }, /^strokePath: grain\.size must be a non-negative integer$/],
+    [{ op: 'strokePath', id: 'l', brush: good, points, grain: 'canvas' }, /^strokePath: grain must be an object \{ style\?, size\?, seed\?, depth \}$/],
+    [{ op: 'strokePath', id: 'l', tool: 'brush', size: 20, points, grain: GRAIN }, /strokePath: grain goes with the `brush` spec/],
+  ] as const) {
+    let message = '';
+    try {
+      await applyOps(dir, [op as unknown as never]);
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    assert(pattern.test(message), `refused by name, got: ${message}`);
+  }
+  assert(readFileSync(join(dir, 'manifest.json')).equals(before), 'a refused batch leaves the document as it was');
+  assert((await rgbaRow(dir, 'images/l.png', 50)).slice(50 * 4, 50 * 4 + 4).join() === '51,102,153,255', 'and the layer');
+});
+
+await test('on a mask the grain shows as luma, its record carries target "mask" and the grain — and the mixer paints as the plain brush', async () => {
+  // (a) the grain on a mask, recorded: the document goes to 30 for it
+  const dir = maskProject('grain-mask');
+  const brush = { size: 20, hardness: 1, spacing: 0.02, color: [0, 0, 0], seed: 5 };
+  const line = (y: number) => [{ x: 10, y }, { x: 90, y }];
+  await applyOps(dir, [
+    { op: 'strokePath', id: 'l', target: 'mask', brush, points: line(20) },
+    { op: 'strokePath', id: 'l', target: 'mask', brush, points: line(50), grain: GRAIN, record: true },
+  ] as unknown as never);
+  const [plain, grained] = await Promise.all([20, 50].map((y) => rgbaRow(dir, 'images/l.mask.png', y)));
+  const luma = (row: number[], x: number): number => row[x * 4]!;
+  const along = [30, 40, 50, 60, 70];
+  assert(along.every((x) => luma(plain, x) === 0), `without the grain the stroke's centreline is black on the mask (${along.map((x) => luma(plain, x)).join()})`);
+  assert(spread(along.map((x) => luma(grained, x))) > 20, `with it the mask's luma varies along the centreline (${along.map((x) => luma(grained, x)).join()})`);
+  assert(along.every((x) => grained[x * 4 + 1] === luma(grained, x) && grained[x * 4 + 3] === 255), 'gray and opaque: the texture is luma, not alpha');
+  const m = loadProject(dir).manifest;
+  const rec = m.layers[0].strokes![0] as Record<string, unknown>;
+  assert(m.version === 30 && rec.target === 'mask' && JSON.stringify(rec.grain) === JSON.stringify(GRAIN), `the record says mask and carries the grain, at v${m.version}: ${JSON.stringify(rec).slice(0, 120)}`);
+  // (b) the mixer is no mask tool: with it enabled the mask stroke is the plain stroke, and its record says the mixer is off
+  const mixed = maskProject('grain-mask-mixer');
+  await applyOps(mixed, [
+    { op: 'strokePath', id: 'l', target: 'mask', record: true, brush: { ...brush, mixer: { enabled: true, wet: 0.6, mix: 0.5, flow: 0.8 } }, points: line(50) },
+  ] as unknown as never);
+  const mixedRec = loadProject(mixed).manifest.layers[0].strokes![0] as { target?: string; brush: { mixer?: { enabled?: boolean } } };
+  assert(mixedRec.target === 'mask' && mixedRec.brush.mixer?.enabled === false, `the record's brush carries no mixer: ${JSON.stringify(mixedRec.brush.mixer)}`);
+  assert((await rgbaRow(mixed, 'images/l.mask.png', 50)).slice(30 * 4, 70 * 4).join() === plain.slice(30 * 4, 70 * 4).join(), 'on a mask the mixer strokes as the plain brush does');
+});
+
 rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

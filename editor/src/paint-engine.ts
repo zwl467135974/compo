@@ -32,13 +32,15 @@ export interface PaintSession {
    *  mid-stroke, detaching older views). Read after painting; commit back to
    *  the layer on stroke end. */
   readonly bytes: Uint8Array;
-  /** Paint one stroke (the strokePath v2 op shape: { brush, points, seed? }).
-   *  Returns the damaged rect. Re-creates the memory view internally, so the
-   *  `bytes` reference stays valid. `context` is what the stroke is painted
-   *  under — the layer-local selection plane (`width × height` bytes, 0..255)
-   *  and the transparency lock; without it the op's own `lockAlpha` and
-   *  `selection` fields are read, as before. */
-  stroke(op: { brush: unknown; points: unknown[]; seed?: number; lockAlpha?: unknown; selection?: unknown }, context?: { selection?: Uint8Array | null; lockAlpha?: boolean }): PaintDamage;
+  /** Paint one stroke (the strokePath v2 op shape: { brush, points, seed? },
+   *  with what the stroke is painted under beside the brush — `symmetry`,
+   *  `lockAlpha`, `selection`, `grain`). Returns the damaged rect. Re-creates
+   *  the memory view internally, so the `bytes` reference stays valid.
+   *  `context` is what the stroke is painted under — the layer-local
+   *  selection plane (`width × height` bytes, 0..255) and the transparency
+   *  lock; without it the op's own `lockAlpha` and `selection` fields are
+   *  read, as before. */
+  stroke(op: { brush: unknown; points: unknown[]; seed?: number; symmetry?: unknown; lockAlpha?: unknown; selection?: unknown; grain?: unknown }, context?: { selection?: Uint8Array | null; lockAlpha?: boolean }): PaintDamage;
   /** Release the engine-side buffer. The session is dead after this. */
   free(): void;
 }

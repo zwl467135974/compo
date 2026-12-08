@@ -39,6 +39,8 @@ export const CONTEXT_VERSION = 27;
 export const MASK_VERSION = 28;
 /** …and to hold a zlib-compressed selection plane. */
 export const ZLIB_VERSION = 29;
+/** …and to hold a stroke record's `grain` — the canvas texture the stroke was painted under. */
+export const GRAIN_VERSION = 30;
 
 export interface SelectionRle {
   w: number;
@@ -48,10 +50,26 @@ export interface SelectionRle {
   data: string;
 }
 
-/** the two fields a stroke record carries its context by — absent when neither applied */
+/**
+ * The canvas texture a stroke was painted under, as an op (`strokePath`) and an
+ * engine record carry it: a procedural pattern's tile (`style`, `size` in
+ * pixels, `seed`) and how much of it the ink takes (`depth`, 0..1). The engine
+ * reads it with `parse_grain` (`engine-rs/src/paint/op_core.rs`): the factor
+ * `1 − depth + depth × pattern`, at the pixel's place in the layer, multiplies
+ * what the stroke deposits there — only the ink, never the raster under it.
+ */
+export interface StrokeGrain {
+  style?: 'noise' | 'canvas' | 'paper' | 'dots';
+  size?: number;
+  seed?: number;
+  depth: number;
+}
+
+/** the fields a stroke record carries its context by — each absent when it did not apply */
 export interface StrokeContext {
   lockAlpha?: true;
   selection?: SelectionRle;
+  grain?: StrokeGrain;
 }
 
 function pushVarint(out: number[], n: number): void {
@@ -293,35 +311,68 @@ export function selectionIsZlib(v: unknown): boolean {
 }
 
 /**
- * The format a document moves to before it holds these records: 29 when one
- * carries a zlib selection, 28 when one is a mask stroke's, 27 when one carries
- * a context and the document is older, else null (it stays as it is). What a
- * submitted correction writes — one rule.
+ * A stroke record with the canvas grain it was painted under (format v30):
+ * only the engine's record (no `kind`) carries it. A reader before it would
+ * replay the stroke untextured, so a record that carries it takes the
+ * document to 30.
  */
-export function versionToCarry(version: number, ...recs: unknown[]): 27 | 28 | 29 | null {
+export function carriesGrain(rec: unknown): boolean {
+  if (!rec || typeof rec !== 'object') return false;
+  const r = rec as Record<string, unknown>;
+  return r.kind === undefined && r.grain !== undefined && r.grain !== null;
+}
+
+/**
+ * The record field's shape as the loaders check it; null when the engine can
+ * read it. `grain_shape_problem` in `engine-rs/src/paint/stroke_context.rs`
+ * words its refusals the same.
+ */
+export function grainProblem(v: unknown, what = 'grain'): string | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return `${what} must be an object { style?, size?, seed?, depth }`;
+  const g = v as Record<string, unknown>;
+  const styles: readonly unknown[] = ['noise', 'canvas', 'paper', 'dots'];
+  if (g.style !== undefined && g.style !== null && !styles.includes(g.style)) return `${what}.style must be noise, canvas, paper or dots`;
+  for (const key of ['size', 'seed'] as const) {
+    const n = g[key];
+    if (n !== undefined && n !== null && !(typeof n === 'number' && Number.isInteger(n) && n >= 0)) return `${what}.${key} must be a non-negative integer`;
+  }
+  const depth = g.depth;
+  if (!(typeof depth === 'number' && depth >= 0 && depth <= 1)) return `${what}.depth must be a number in 0..1`;
+  return null;
+}
+
+/**
+ * The format a document moves to before it holds these records: 30 when one
+ * carries grain, 29 when one carries a zlib selection, 28 when one is a mask
+ * stroke's, 27 when one carries a context and the document is older, else null
+ * (it stays as it is). What a submitted correction writes — one rule.
+ */
+export function versionToCarry(version: number, ...recs: unknown[]): 27 | 28 | 29 | 30 | null {
   let need = 0;
   for (const rec of recs) {
     if (!rec || typeof rec !== 'object') continue;
     const r = rec as Record<string, unknown>;
-    if (selectionIsZlib(r.selection)) need = 29;
-    else if (isMaskRecord(r)) need = Math.max(need, MASK_VERSION);
-    else if (carriesContext(r)) need = Math.max(need, CONTEXT_VERSION);
+    if (selectionIsZlib(r.selection)) need = Math.max(need, ZLIB_VERSION);
+    if (isMaskRecord(r)) need = Math.max(need, MASK_VERSION);
+    if (carriesContext(r)) need = Math.max(need, CONTEXT_VERSION);
+    if (carriesGrain(r)) need = Math.max(need, GRAIN_VERSION);
   }
-  return need > version ? need as 27 | 28 | 29 : null;
+  return need > version ? (need as 27 | 28 | 29 | 30) : null;
 }
 
 /**
- * A stroke record's two context fields, their shape only — what the loaders
- * and the stroke-library ops (setStrokes, addStrokes) both check: `lockAlpha`
- * is written only as `true`, the selection decodes, and `target` is written
- * only as `"mask"`. Only the engine's record carries them; the other kinds
- * have rules of their own (handStrokeProblem).
+ * A stroke record's context fields, their shape only — what the loaders and
+ * the stroke-library ops (setStrokes, addStrokes) both check: `lockAlpha` is
+ * written only as `true`, the selection decodes, `target` is written only as
+ * `"mask"`, and the grain is one the engine can read. Only the engine's record
+ * carries them; the other kinds have rules of their own (handStrokeProblem).
  */
 export function contextProblem(rec: Record<string, unknown>, what: string): string | null {
   if (rec.kind !== undefined) return null;
   if (rec.target !== undefined && rec.target !== 'mask') return `${what}.target must be "mask" (an engine record's target is written only for a mask stroke)`;
   if (rec.lockAlpha !== undefined && rec.lockAlpha !== true) return `${what}.lockAlpha must be true (it is written only when the stroke was painted under the lock)`;
   if (rec.selection !== undefined && rec.selection !== null) return selectionProblem(rec.selection, `${what}.selection`);
+  if (rec.grain !== undefined && rec.grain !== null) return grainProblem(rec.grain, `${what}.grain`);
   return null;
 }
 
@@ -352,9 +403,10 @@ export function maskPlane(px: Uint8Array | Uint8ClampedArray): void {
 }
 
 /**
- * A stroke record's context and target as the loaders check them: their shape
- * (`contextProblem`), and the version a document needs to hold them — a
- * reader before it would replay the stroke unclipped, or onto the wrong raster.
+ * A stroke record's context, target and grain as the loaders check them: their
+ * shape (`contextProblem`), and the version a document needs to hold them — a
+ * reader before it would replay the stroke unclipped, onto the wrong raster,
+ * or untextured.
  */
 export function recordContextProblem(rec: Record<string, unknown>, what: string, version: number): string | null {
   const shape = contextProblem(rec, what);
@@ -362,5 +414,6 @@ export function recordContextProblem(rec: Record<string, unknown>, what: string,
   if (selectionIsZlib(rec.selection) && version < ZLIB_VERSION) return `${what}: a zlib selection on a stroke record needs version 29 (a reader before it would not know how to decode the selection)`;
   if (isMaskRecord(rec) && version < MASK_VERSION) return `${what}: a mask stroke's record (target "mask") needs version 28 (a reader before it would paint the stroke onto the layer's pixels)`;
   if (carriesContext(rec) && version < CONTEXT_VERSION) return `${what}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)`;
+  if (carriesGrain(rec) && version < GRAIN_VERSION) return `${what}: grain on a stroke record needs version 30 (a reader before it would replay the stroke untextured)`;
   return null;
 }

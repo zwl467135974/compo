@@ -26,7 +26,7 @@ When a mask edge is wrong and a patch needs to come back or go away. Much faster
 
 No standalone parameters — use the tool options bar or the menu value.
 
-Brush and eraser strokes on a mask paint through the paint engine (format 28): the mask is an opaque gray plane painted with the foreground colour's luma (the eraser is a black brush), with selection and symmetry honoured. Each stroke leaves an engine record carrying `target: "mask"` (replayed by `compo-rs paint-strokes <mask.png> <records.json> --mask`; committing a correction with one takes the document to 28). Mixer brush and canvas grain on a mask, selections over 262,144 bytes encoded, and strokes while the engine is not loaded fall back to the legacy density brush (`density` records).
+Brush and eraser strokes on a mask paint through the paint engine (format 28): the mask is an opaque gray plane painted with the foreground colour's luma (the eraser is a black brush), with selection and symmetry honoured. Each stroke leaves an engine record carrying `target: "mask"` (replayed by `compo-rs paint-strokes <mask.png> <records.json> --mask`; committing a correction with one takes the document to 28). Canvas grain paints on a mask too — the texture shows as luma, and the record carries `grain` beside `target: "mask"` (format 30). The mixer brush on a mask paints as the plain brush. A selection too large to carry in its compressed form, and strokes while the engine is not loaded, fall back to the legacy density brush (`density` records).
 
 ## Traps
 

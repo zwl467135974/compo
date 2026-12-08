@@ -214,6 +214,25 @@ await test('a revision carries a mask stroke\'s record from format 28; below it 
   loadProject(fresh('mask-at-28', { strokes: [maskStroke], version: 28 }));
 });
 
+await test('a revision carries a stroke\'s grain from format 30; below it the loader refuses it by name, and a grain it cannot read names the field', () => {
+  const grain = { style: 'canvas', size: 64, seed: 3, depth: 1 };
+  let msg = '';
+  try {
+    loadProject(fresh('grain-at-29', { strokes: [{ ...STROKE, grain }], version: 29 }));
+  } catch (e) {
+    msg = (e as { issues?: string[] }).issues?.join('\n') ?? String(e);
+  }
+  assert(/grain on a stroke record needs version 30/.test(msg), `at v29: ${msg}`);
+  loadProject(fresh('grain-at-30', { strokes: [{ ...STROKE, grain }], version: 30 }));
+  msg = '';
+  try {
+    loadProject(fresh('grain-unreadable', { strokes: [{ ...STROKE, grain: { style: 'silk', depth: 0.5 } }], version: 30 }));
+  } catch (e) {
+    msg = (e as Error).message;
+  }
+  assert(/grain\.style must be noise, canvas, paper or dots/.test(msg), `a grain the engine cannot read: ${msg}`);
+});
+
 await test('the listing sums the hand up, unread comes first, and the records come when asked', () => {
   const proj = fresh('hand', { strokes: [STROKE, DENSITY, CONV, STAMP] });
   {

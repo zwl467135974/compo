@@ -35,6 +35,8 @@ pub const CONTEXT_VERSION: u64 = 27;
 pub const MASK_VERSION: u64 = 28;
 /// …and to hold a zlib-compressed selection plane.
 pub const ZLIB_VERSION: u64 = 29;
+/// …and to hold a stroke record with canvas grain (`grain`).
+pub const GRAIN_VERSION: u64 = 30;
 
 /// A plane as the engine reads it: 0..1 per pixel.
 pub fn from_plane(mask: &[u8], w: i32, h: i32) -> GraySelection {
@@ -320,8 +322,37 @@ pub fn selection_is_zlib(v: &serde_json::Value) -> bool {
     v.get("enc").and_then(|q| q.as_str()) == Some(SELECTION_ZLIB_ENC)
 }
 
-/// The highest format version one record needs: zlib selection 29, mask target
-/// 28, other context 27, or 0 when it carries none of them.
+/// A stroke record with canvas grain on it (format v30): only the engine's
+/// record (no `kind`) carries it.
+pub fn carries_grain(v: &serde_json::Value) -> bool {
+    v.get("kind").is_none() && v.get("grain").map(|g| !g.is_null()).unwrap_or(false)
+}
+
+/// A record's `grain` by its shape alone, as the TS `grainProblem` words it:
+/// an object whose optional `style` is one the engine knows, whose optional
+/// `size` and `seed` are non-negative integers, and whose `depth` is a number
+/// in 0..1. `None` when it would read; else the message.
+pub fn grain_shape_problem(v: &serde_json::Value, what: &str) -> Option<String> {
+    if !v.is_object() {
+        return Some(format!("{what} must be an object {{ style?, size?, seed?, depth }}"));
+    }
+    let present = |key: &str| v.get(key).map(|q| !q.is_null()).unwrap_or(false);
+    if present("style") && !matches!(v.get("style").and_then(|q| q.as_str()), Some("noise" | "canvas" | "paper" | "dots")) {
+        return Some(format!("{what}.style must be noise, canvas, paper or dots"));
+    }
+    for key in ["size", "seed"] {
+        if present(key) && v.get(key).and_then(|q| q.as_u64()).is_none() {
+            return Some(format!("{what}.{key} must be a non-negative integer"));
+        }
+    }
+    match v.get("depth").and_then(|q| q.as_f64()) {
+        Some(d) if (0.0..=1.0).contains(&d) => None,
+        _ => Some(format!("{what}.depth must be a number in 0..1")),
+    }
+}
+
+/// The highest format version one record needs: grain 30, zlib selection 29,
+/// mask target 28, other context 27, or 0 when it carries none of them.
 pub fn record_version_required(v: &serde_json::Value) -> u64 {
     let mut need = 0;
     if v.get("selection").map(selection_is_zlib).unwrap_or(false) {
@@ -332,6 +363,9 @@ pub fn record_version_required(v: &serde_json::Value) -> u64 {
     }
     if carries_context(v) {
         need = need.max(CONTEXT_VERSION);
+    }
+    if carries_grain(v) {
+        need = need.max(GRAIN_VERSION);
     }
     need
 }
@@ -376,10 +410,11 @@ pub fn selection_shape_problem(v: &serde_json::Value, what: &str) -> Option<Stri
     decoded.err().map(|e| format!("{what}.data is not a {enc} plane: {e}"))
 }
 
-/// A stroke record's two context fields, their shape — what the validator and
+/// A stroke record's context fields, their shape — what the validator and
 /// the stroke-library ops (`setStrokes`, `addStrokes`) both check, as the TS
 /// `contextProblem` does: `target` is written only as `"mask"`, `lockAlpha` is
-/// written only as `true`, and the selection is a plane this build can decode.
+/// written only as `true`, the selection is a plane this build can decode, and
+/// the grain is one the engine can parse.
 /// Only the engine's record (no `kind`) carries them. Empty when the record is
 /// fine.
 pub fn context_problems(rec: &serde_json::Value, what: &str) -> Vec<String> {
@@ -399,6 +434,9 @@ pub fn context_problems(rec: &serde_json::Value, what: &str) -> Vec<String> {
         }
     }
     if let Some(p) = so.get("selection").filter(|q| !q.is_null()).and_then(|q| selection_shape_problem(q, &format!("{what}.selection"))) {
+        out.push(p);
+    }
+    if let Some(p) = so.get("grain").filter(|q| !q.is_null()).and_then(|q| grain_shape_problem(q, &format!("{what}.grain"))) {
         out.push(p);
     }
     out
@@ -524,6 +562,39 @@ mod tests {
         let rec = serde_json::json!({ "selection": v });
         assert_eq!(record_version_required(&rec), ZLIB_VERSION);
         assert_eq!(records_version_required([&rec]), ZLIB_VERSION);
+    }
+
+    #[test]
+    fn a_grain_record_needs_v30_and_is_checked_by_its_shape() {
+        let grain = serde_json::json!({ "style": "canvas", "size": 64, "seed": 3, "depth": 1.0 });
+        let rec = serde_json::json!({ "brush": {}, "points": [], "grain": grain });
+        assert_eq!(GRAIN_VERSION, 30);
+        assert!(carries_grain(&rec), "an engine record with a grain carries it");
+        assert!(!carries_grain(&serde_json::json!({ "brush": {}, "points": [] })), "no grain, nothing carried");
+        assert!(!carries_grain(&serde_json::json!({ "brush": {}, "grain": null })), "a null grain is off");
+        assert!(!carries_grain(&serde_json::json!({ "kind": "density", "grain": grain })), "a density record's grain is not carried");
+        assert_eq!(record_version_required(&rec), GRAIN_VERSION);
+        // grain under a mask stroke and a zlib selection: the highest of what it carries
+        let plane = selection_json(&vec![255u8; 16], 4, 4).unwrap();
+        let both = serde_json::json!({ "brush": {}, "points": [], "target": "mask", "selection": plane, "grain": grain });
+        assert_eq!(record_version_required(&both), GRAIN_VERSION);
+        assert_eq!(records_version_required([&rec]), GRAIN_VERSION);
+        // the shape, in the words the TS twin writes
+        assert!(context_problems(&rec, "strokes[0]").is_empty());
+        assert!(context_problems(&serde_json::json!({ "brush": {}, "grain": null }), "strokes[0]").is_empty(), "a null grain is no grain");
+        assert!(context_problems(&serde_json::json!({ "brush": {}, "grain": { "depth": 0.5, "style": null, "size": null, "seed": null } }), "strokes[0]").is_empty(), "a null field is an absent one");
+        assert!(context_problems(&serde_json::json!({ "brush": {}, "grain": { "depth": 0 } }), "strokes[0]").is_empty(), "depth 0 is in range");
+        let problem = |g: serde_json::Value| context_problems(&serde_json::json!({ "brush": {}, "grain": g }), "strokes[0]").join(" | ");
+        assert_eq!(problem(serde_json::json!("canvas")), "strokes[0].grain must be an object { style?, size?, seed?, depth }");
+        assert_eq!(problem(serde_json::json!({ "style": "silk", "depth": 0.5 })), "strokes[0].grain.style must be noise, canvas, paper or dots");
+        assert_eq!(problem(serde_json::json!({ "depth": 0.5, "size": 64.5 })), "strokes[0].grain.size must be a non-negative integer");
+        assert_eq!(problem(serde_json::json!({ "depth": 0.5, "seed": -1 })), "strokes[0].grain.seed must be a non-negative integer");
+        assert_eq!(problem(serde_json::json!({ "style": "noise" })), "strokes[0].grain.depth must be a number in 0..1");
+        assert_eq!(problem(serde_json::json!({ "depth": 1.5 })), "strokes[0].grain.depth must be a number in 0..1");
+        // every style the engine parses passes the shape
+        for style in ["noise", "canvas", "paper", "dots"] {
+            assert_eq!(problem(serde_json::json!({ "style": style, "depth": 1 })), "", "{style}");
+        }
     }
 
     #[test]

@@ -7,12 +7,15 @@
  *   the summary counts what can be made again, and boxes what shares a space
  *   the delta of a few strokes marks what the hand changed — erased and mask
  *   strokes apart — and nothing else
+ *   an engine record is handed on whole, every condition it was painted under
+ *   (`copyEngineStroke` — the one copy the journal, the recovery, the export
+ *   and the card's verifier go through), and nothing else
  *
  * Run: npx tsx test/hand-strokes.test.ts
  */
 import { Stroke } from '../src/paint/stroke.js';
 import { RasterStore, TILE } from '../src/paint/tiles.js';
-import { HAND_ERASED, HAND_MASK, densityStrokesAlone, handStrokeProblem, handSummary, replayDensity, strokeDelta, type DensityStroke, type HandStroke } from '../src/paint/hand-strokes.js';
+import { HAND_ERASED, HAND_MASK, copyEngineStroke, densityStrokesAlone, handStrokeProblem, handSummary, replayDensity, strokeDelta, type DensityStroke, type EngineStroke, type HandStroke } from '../src/paint/hand-strokes.js';
 import { encodeSelection } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -156,6 +159,13 @@ await test('an engine record may carry its context; a broken one is refused nami
   assert(/enc "brotli" is not known here/.test(handStrokeProblem({ ...good, selection: { w: 4, h: 4, enc: 'brotli', data: 'AAAA' } }) ?? ''), 'an encoding this build cannot read');
   const sel = good.selection!;
   assert(/selection\.data/.test(handStrokeProblem({ ...good, selection: { ...sel, data: sel.data.slice(0, 3) } }) ?? ''), 'a torn plane');
+  // the grain a record carries (format v30): read as the engine reads it, and refused naming the field it fails
+  const grain = { style: 'canvas', size: 64, seed: 3, depth: 1 };
+  assert(handStrokeProblem({ ...good, grain }) === null, `a record carrying grain: ${handStrokeProblem({ ...good, grain })}`);
+  assert(handStrokeProblem({ ...good, grain: null }) === null, 'a null grain is no grain');
+  assert(/strokes\[3\]\.grain\.depth must be a number in 0\.\.1/.test(handStrokeProblem({ ...good, grain: { style: 'paper' } }, 'strokes[3]') ?? ''), 'a grain without its depth');
+  assert(/strokes\[3\]\.grain\.style must be noise, canvas, paper or dots/.test(handStrokeProblem({ ...good, grain: { style: 'silk', depth: 0.5 } }, 'strokes[3]') ?? ''), 'a style the engine does not know');
+  assert(/strokes\[3\]\.grain must be an object/.test(handStrokeProblem({ ...good, grain: 7 }, 'strokes[3]') ?? ''), 'a grain that is not an object');
 });
 
 await test('a mask stroke\'s record says so with target "mask", nothing else may say a target, and its space is doc', () => {
@@ -170,6 +180,28 @@ await test('a mask stroke\'s record says so with target "mask", nothing else may
   assert(JSON.stringify(s.tools) === JSON.stringify([{ tool: 'brush', count: 1 }]), `mask strokes (including black-brush erasers) count under brush, got ${JSON.stringify(s.tools)}`);
   const mixed = handSummary([ENGINE, maskRec]);
   assert(mixed.spaces.join() === 'layer,doc' && mixed.bounds === null, `pixel and mask engine records live in different spaces, got ${JSON.stringify(mixed)}`);
+});
+
+await test('copyEngineStroke hands an engine record on whole — every condition it was painted under — as its own copy, and nothing else', () => {
+  const half = new Uint8Array(16);
+  for (let i = 0; i < 8; i++) half[i] = 255;
+  const selection = encodeSelection(half, 4, 4)!;
+  const grain = { style: 'paper' as const, size: 96, seed: 3, depth: 0.5 };
+  const full: EngineStroke = { brush: { size: 8, color: [0, 0, 0, 1] }, points: [{ x: 1, y: 2, pressure: 0.5 }], seed: 7, symmetry: { mode: 'vertical', center: [32, 32] }, lockAlpha: true, selection, grain };
+  const copy = copyEngineStroke(full);
+  assert(JSON.stringify(copy) === JSON.stringify(full), `every field, as it was: ${JSON.stringify(copy)}`);
+  assert(copy !== full && copy.brush !== full.brush && copy.points[0] !== full.points[0] && copy.selection !== full.selection && copy.grain !== full.grain, 'its own copy — nothing shared with the original');
+  assert(handStrokeProblem(copy) === null, `and the copy is a record: ${handStrokeProblem(copy)}`);
+  const mask: EngineStroke = { brush: { size: 8 }, points: [{ x: 1, y: 2, pressure: 1 }], seed: 2, target: 'mask', selection, grain };
+  const maskCopy = copyEngineStroke(mask);
+  assert(maskCopy.target === 'mask' && !('lockAlpha' in maskCopy) && JSON.stringify(maskCopy.grain) === JSON.stringify(grain), `a mask record keeps its target and its grain: ${JSON.stringify(maskCopy)}`);
+  assert(handStrokeProblem(maskCopy) === null, `and is a record: ${handStrokeProblem(maskCopy)}`);
+  // what the session wraps around a record never rides along: the export and the journal hand on the record alone
+  const inSession = { ...copyEngineStroke(full), layerId: 'paint', dir: '/p', seq: 4, undone: true };
+  const again = copyEngineStroke(inSession);
+  assert(!('layerId' in again) && !('dir' in again) && !('seq' in again) && !('undone' in again), `only the record: ${Object.keys(again).join()}`);
+  const bare = copyEngineStroke({ brush: {}, points: [], seed: 1 });
+  assert(Object.keys(bare).join() === 'brush,points,seed', `a bare record gains nothing: ${Object.keys(bare).join()}`);
 });
 
 console.log(`hand-strokes: ${passed} passed, ${failed} failed`);

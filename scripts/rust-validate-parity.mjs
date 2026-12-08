@@ -122,8 +122,19 @@ refuse(make('solid-colour', { version: 26, layers: [{ id: 'flat', kind: 'solid',
 // where both must agree on the ceiling, and on a mask stroke's record's place
 agree(make('v28', { version: 28, layers: [image] }), 'a v28 document');
 agree(make('v29', { version: 29, layers: [image] }), 'a v29 document');
-refuse(make('v30', { version: 30, layers: [image] }), 'a version past the current one', /version must be 1\.\.29/);
-refuse(make('v0', { version: 0, layers: [image] }), 'no version at all worth the name', /version must be 1\.\.29/);
+agree(make('v30', { version: 30, layers: [image] }), 'a v30 document');
+refuse(make('v31', { version: 31, layers: [image] }), 'a version past the current one', /version must be 1\.\.30/);
+refuse(make('v0', { version: 0, layers: [image] }), 'no version at all worth the name', /version must be 1\.\.30/);
+// a stroke record's grain (v30): both validators take it to 30, and check its shape in the same words
+const grain = { style: 'canvas', size: 64, seed: 3, depth: 1 };
+agree(make('v30-grain', { version: 30, layers: [{ ...image, strokes: [{ ...plainStroke, grain }] }] }), 'a v30 document with a stroke record carrying grain');
+refuse(make('v29-grain', { version: 29, layers: [{ ...image, strokes: [{ ...plainStroke, grain }] }] }), 'a stroke record carrying grain at v29', /needs version 30/);
+refuse(make('grain-style', { version: 30, layers: [{ ...image, strokes: [{ ...plainStroke, grain: { ...grain, style: 'silk' } }] }] }), 'a grain of a style the engine does not know', /grain\.style must be noise, canvas, paper or dots/);
+refuse(make('grain-depth', { version: 30, layers: [{ ...image, strokes: [{ ...plainStroke, grain: { style: 'paper', depth: 2 } }] }] }), 'a grain whose depth is out of range', /grain\.depth must be a number in 0\.\.1/);
+refuse(make('grain-size', { version: 30, layers: [{ ...image, strokes: [{ ...plainStroke, grain: { depth: 0.5, size: 12.5 } }] }] }), 'a grain whose size is not an integer', /grain\.size must be a non-negative integer/);
+refuse(make('grain-seed', { version: 30, layers: [{ ...image, strokes: [{ ...plainStroke, grain: { depth: 0.5, seed: -1 } }] }] }), 'a grain whose seed is negative', /grain\.seed must be a non-negative integer/);
+refuse(make('grain-shape', { version: 30, layers: [{ ...image, strokes: [{ ...plainStroke, grain: 'canvas' }] }] }), 'a grain that is not an object', /grain must be an object/);
+agree(make('v29-grain-null', { version: 29, layers: [{ ...image, strokes: [{ ...plainStroke, grain: null }] }] }), 'a null grain is no grain: a v29 document stands');
 agree(make('mask-in-strokes-v28', { version: 28, layers: [{ ...image, strokes: [{ ...plainStroke, target: 'mask' }] }] }), "a mask stroke's record inside a layer's strokes at v28");
 refuse(make('mask-in-strokes-v27', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, target: 'mask' }] }] }), "a mask stroke's record inside a layer's strokes at v27", /needs version 28/);
 refuse(make('missing-file', { version: 26, layers: [{ ...image, imageFile: 'images/none.png' }] }), 'a layer whose file is not there', /none\.png/);

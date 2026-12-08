@@ -84,7 +84,7 @@ pub fn resolve_seed(op: &serde_json::Value, points: &[StrokePoint]) -> u64 {
 }
 
 /// 画布纹理通道 (T17 slice 2, self-built): per-stroke grain — the deposited
-/// ink's alpha modulates by a seamless procedural pattern, so the stroke
+/// ink's strength modulates by a seamless procedural pattern, so the stroke
 /// picks up canvas tooth (PS's canvas-texture painting, as a stroke channel
 /// rather than a brush-tip setting).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,23 +123,50 @@ pub fn parse_grain(v: Option<&serde_json::Value>) -> Result<Option<GrainSpec>, S
     Ok(Some(GrainSpec { style, size, seed, depth: depth as f32 }))
 }
 
-/// Modulate the deposited ink's alpha by the grain over `rect` (straight
-/// RGBA: the colour stays, less ink landed).
-fn grain_modulate(px: &mut [u8], w: i32, h: i32, rect: Rect, grain: &GrainSpec) {
+/// The grain as the engine paints under it: a per-pixel factor on what the
+/// stroke deposits — `1 − depth + depth × pattern`, the pattern seamless over
+/// the plane — multiplied into the selection's gate, so it reaches only the
+/// ink: what the raster already held stays as it was, the eraser erases by
+/// it, and on a mask (an opaque gray plane whose luma is read, never its
+/// alpha) the texture shows as luma.
+fn grain_gate(selection: Option<&GraySelection>, grain: &GrainSpec, w: i32, h: i32) -> GraySelection {
     let img = super::procedural::pattern(grain.style, grain.size, grain.seed);
+    let (n, rows) = (img.width.max(1), img.height.max(1));
     let depth = grain.depth.clamp(0.0, 1.0) as f32;
-    for y in rect.y0.max(0)..rect.y1.min(h) {
-        for x in rect.x0.max(0)..rect.x1.min(w) {
-            let i = (y * w + x) as usize * 4;
-            let a = px[i + 3];
-            if a == 0 {
-                continue;
-            }
-            let v = img.sample_wrap(x as f32, y as f32);
-            let m = (1.0 - depth + depth * v).clamp(0.0, 1.0);
-            px[i + 3] = ((f32::from(a) * m).round() as i32).clamp(0, 255) as u8;
+    // one period of the factor; the plane tiles it
+    let tile: Vec<f32> = img.data.iter().map(|&v| (1.0 - depth + depth * v).clamp(0.0, 1.0)).collect();
+    let (uw, uh) = (w.max(0) as usize, h.max(0) as usize);
+    let mut buf = vec![0.0f32; uw * uh];
+    for y in 0..uh {
+        let row = &mut buf[y * uw..y * uw + uw];
+        let from = &tile[(y % rows) * n..(y % rows + 1) * n];
+        // one period, then the written part of the row doubles until it is full
+        let head = n.min(uw);
+        row[..head].copy_from_slice(&from[..head]);
+        let mut filled = head;
+        while filled < uw {
+            let take = filled.min(uw - filled);
+            row.copy_within(0..take, filled);
+            filled += take;
         }
     }
+    let mut gate = GraySelection { w, h, buf };
+    if let Some(sel) = selection {
+        // the selection as its own readers read it: the plane's own size is one
+        // multiply per pixel, another size gates what it covers and is 1 beyond
+        if sel.w == w && sel.h == h && sel.buf.len() == gate.buf.len() {
+            for (g, s) in gate.buf.iter_mut().zip(sel.buf.iter()) {
+                *g *= s;
+            }
+        } else {
+            for y in 0..uh {
+                for x in 0..uw {
+                    gate.buf[y * uw + x] *= sel.sample(x as i32, y as i32);
+                }
+            }
+        }
+    }
+    gate
 }
 
 /// Paint one v2 stroke over `px` (straight RGBA8, w·h·4) in layer-local
@@ -201,6 +228,11 @@ pub fn stroke_core_sym(
     lock_transparency: bool,
     grain: Option<&GrainSpec>,
 ) -> (i32, i32, i32, i32) {
+    // the grain is a second gate: every composite below reads it as it reads
+    // the selection, so each pipeline (the plain stroke, the symmetry union,
+    // the mixer) takes it without a path of its own
+    let gate = grain.map(|g| grain_gate(selection, g, w, h));
+    let selection = gate.as_ref().or(selection);
     let Some(sym) = symmetry else {
         // No buffer copy for the stroke (T19 perf, then the clone went too):
         // px's heap moves into `surf` (mem::take) and the result moves back
@@ -228,9 +260,6 @@ pub fn stroke_core_sym(
                 // conservative damage (the mixer's own budget guard fired)
                 Err(_) => Rect { x0: 0, y0: 0, x1: w, y1: h },
             };
-            if let Some(g) = grain {
-                grain_modulate(&mut surf.buf, w, h, dmg, g);
-            }
             *px = std::mem::take(&mut surf.buf);
             return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
         }
@@ -238,9 +267,6 @@ pub fn stroke_core_sym(
         r.push(points);
         r.finish();
         let dmg = r.composite_onto_self(&mut surf, selection, lock_transparency);
-        if let Some(g) = grain {
-            grain_modulate(&mut surf.buf, w, h, dmg, g);
-        }
         *px = std::mem::take(&mut surf.buf);
         return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
     };
@@ -257,9 +283,6 @@ pub fn stroke_core_sym(
         make_pass(mirror);
     }
     let dmg = passes[0].composite_union_onto_self(passes[1..].iter(), &mut surf, selection, lock_transparency);
-    if let Some(g) = grain {
-        grain_modulate(&mut surf.buf, w, h, dmg, g);
-    }
     *px = std::mem::take(&mut surf.buf);
     (dmg.x0, dmg.y0, dmg.x1, dmg.y1)
 }

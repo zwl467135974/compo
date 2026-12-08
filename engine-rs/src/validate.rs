@@ -9,7 +9,7 @@ use std::path::Path;
 pub const CANVAS_SIDE: f64 = 30000.0;
 /// The newest format this validator knows — the TS validator's ceiling
 /// (`FORMAT_VERSION` in src/types.ts): a bump is one edit there and one here.
-const FORMAT_VERSION: u64 = 29;
+const FORMAT_VERSION: u64 = 30;
 const MAX_LAYERS: usize = 10_000;
 const MAX_CURVE_POINTS: usize = 32;
 const ANIM_MAX_FRAMES: usize = 1024;
@@ -654,6 +654,9 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                 }
                 if crate::paint::stroke_context::is_mask_record(st) && version < crate::paint::stroke_context::MASK_VERSION {
                     issues.push(format!("{sl}: a mask stroke's record (target \"mask\") needs version 28 (a reader before it would paint the stroke onto the layer's pixels)"));
+                }
+                if crate::paint::stroke_context::carries_grain(st) && version < crate::paint::stroke_context::GRAIN_VERSION {
+                    issues.push(format!("{sl}: grain on a stroke record needs version 30 (a reader before it would replay the stroke untextured)"));
                 }
                 match so.get("brush") {
                     Some(b) => {
@@ -1548,6 +1551,9 @@ fn hand_stroke_problem(v: &Value, what: &str) -> Option<String> {
             if let Some(sel) = s.get("selection").filter(|q| !q.is_null()) {
                 return crate::paint::stroke_context::selection_shape_problem(sel, &format!("{what}.selection"));
             }
+            if let Some(g) = s.get("grain").filter(|q| !q.is_null()) {
+                return crate::paint::stroke_context::grain_shape_problem(g, &format!("{what}.grain"));
+            }
             None
         }
         Some(Value::String(k)) if k == "density" => {
@@ -1786,6 +1792,14 @@ fn validate_revisions(
                                 crate::paint::stroke_context::MASK_VERSION
                             ));
                         }
+                        if crate::paint::stroke_context::carries_grain(st)
+                            && doc_version < crate::paint::stroke_context::GRAIN_VERSION as i64
+                        {
+                            issues.push(format!(
+                                "{sw}: grain on a stroke record needs version {} (a reader before it would replay the stroke untextured)",
+                                crate::paint::stroke_context::GRAIN_VERSION
+                            ));
+                        }
                     }
                 }
             }
@@ -1907,10 +1921,43 @@ mod tests {
         assert!(run(serde_json::json!({ "revisions": [&mask_rev] }), 27).iter().any(|i| i.contains("needs version 28")));
         assert_eq!(run(serde_json::json!({ "revisions": [&mask_rev] }), 28), Vec::<String>::new());
 
+        // grain on a revision's record at v29 refused; v30 accepted
+        let grain_rev = |grain: serde_json::Value| {
+            serde_json::json!({
+                "id": "r-4", "name": "fix", "layer": "pic", "by": "owner", "at": 1000,
+                "overlay": "images/ov.png", "marks": [],
+                "strokes": [{ "brush": { "size": 8 }, "points": [{ "x": 1, "y": 2 }], "seed": 1, "grain": grain, "by": "owner" }]
+            })
+        };
+        let needs = |issues: Vec<String>| issues.into_iter().filter(|i| i.contains("grain")).collect::<Vec<_>>();
+        let canvas = serde_json::json!({ "style": "canvas", "size": 64, "seed": 3, "depth": 1.0 });
+        assert_eq!(needs(run(serde_json::json!({ "revisions": [grain_rev(canvas.clone())] }), 29)), ["revisions[0].strokes[0]: grain on a stroke record needs version 30 (a reader before it would replay the stroke untextured)".to_string()]);
+        assert_eq!(run(serde_json::json!({ "revisions": [grain_rev(canvas.clone())] }), 30), Vec::<String>::new());
+        assert_eq!(needs(run(serde_json::json!({ "revisions": [grain_rev(serde_json::json!("canvas"))] }), 30)), ["revisions[0].strokes[0].grain must be an object { style?, size?, seed?, depth }".to_string()]);
+
         // duplicate id across mark & revision
         let dup_mark = serde_json::json!({ "id": "r-1", "rect": [0, 0, 5, 5], "text": "dup", "by": "agent", "at": 1000 });
         assert!(run(serde_json::json!({ "marks": [dup_mark], "revisions": [good_rev] }), 26).iter().any(|i| i.contains("is duplicated")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// a layer's stroke record with grain needs v30 — a reader before it would replay the stroke untextured — and its shape is checked in the TS twin's words
+    #[test]
+    fn a_layer_stroke_with_grain_needs_v30() {
+        let canvas = serde_json::json!({ "style": "canvas", "size": 64, "seed": 3, "depth": 1.0 });
+        let strokes = |grain: serde_json::Value| serde_json::json!([{ "brush": { "size": 8 }, "points": [{ "x": 1, "y": 2 }], "seed": 1, "grain": grain }]);
+        let layer = |strokes: serde_json::Value| serde_json::json!([{ "id": "pic", "kind": "image", "imageFile": "images/a.png", "strokes": strokes }]);
+        let needs = "layers[0].strokes[0]: grain on a stroke record needs version 30 (a reader before it would replay the stroke untextured)";
+        assert_eq!(issues_of(serde_json::json!(29), layer(strokes(canvas.clone()))), [needs.to_string()]);
+        assert_eq!(issues_of(serde_json::json!(30), layer(strokes(canvas.clone()))), Vec::<String>::new());
+        assert_eq!(issues_of(serde_json::json!(FORMAT_VERSION), layer(strokes(canvas))), Vec::<String>::new(), "this build's own version");
+        assert_eq!(issues_of(serde_json::json!(29), layer(strokes(serde_json::Value::Null))), Vec::<String>::new(), "a null grain is no grain");
+        // the shape, whatever the version
+        let problem = |grain: serde_json::Value| issues_of(serde_json::json!(30), layer(strokes(grain))).join(" | ");
+        assert_eq!(problem(serde_json::json!({ "style": "silk", "depth": 0.5 })), "layers[0].strokes[0].grain.style must be noise, canvas, paper or dots");
+        assert_eq!(problem(serde_json::json!({ "depth": 0.5, "size": -8 })), "layers[0].strokes[0].grain.size must be a non-negative integer");
+        assert_eq!(problem(serde_json::json!({ "depth": 2 })), "layers[0].strokes[0].grain.depth must be a number in 0..1");
+        assert_eq!(problem(serde_json::json!({ "style": "paper", "depth": 0.25 })), "");
     }
 
     #[test]

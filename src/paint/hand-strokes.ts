@@ -40,7 +40,7 @@
 import type { ConvKind } from './conv.js';
 import { Stroke } from './stroke.js';
 import { RasterStore, TILE } from './tiles.js';
-import { selectionProblem, type SelectionRle } from './stroke-context.js';
+import { grainProblem, selectionProblem, type SelectionRle, type StrokeGrain } from './stroke-context.js';
 
 export type StrokeKind = 'engine' | 'density' | 'conv' | 'stamp';
 /** whether a record makes its stroke again: to the pixel, to a level, or not */
@@ -66,7 +66,32 @@ export interface EngineStroke {
   selection?: SelectionRle;
   /** written only when the stroke painted a layer mask (format v28): its brush is gray — the colour's luma —, its eraser a black brush, and its raster a mask */
   target?: 'mask';
+  /** written only when the stroke was painted under the canvas grain (format v30): what the engine folds into the stroke's gate */
+  grain?: StrokeGrain;
 }
+
+/** An engine stroke's record as an independent copy, with exactly the fields
+ *  the format knows: the brush, the points, the seed, and every condition the
+ *  stroke was painted under. The one place that names them — whoever hands a
+ *  record on (the crash journal, the recovery, the export, the card's
+ *  verifier) copies it through here. Each of those named the fields at its
+ *  own site, and when the record gained the grain all four dropped it: a
+ *  recovered or exported stroke came back untextured, its record saying
+ *  nothing. */
+export function copyEngineStroke(s: EngineStroke): EngineStroke {
+  return {
+    brush: structuredClone(s.brush), points: s.points.map((p) => ({ ...p })), seed: s.seed,
+    ...(s.symmetry !== undefined ? { symmetry: structuredClone(s.symmetry) } : {}),
+    ...(s.lockAlpha ? { lockAlpha: true as const } : {}),
+    ...(s.selection ? { selection: structuredClone(s.selection) } : {}),
+    ...(s.target === 'mask' ? { target: 'mask' as const } : {}),
+    ...(s.grain ? { grain: { ...s.grain } } : {}),
+  };
+}
+// a field `EngineStroke` gains and the copy above does not name fails the typecheck here
+type UnnamedField = Exclude<keyof EngineStroke, 'kind' | 'brush' | 'points' | 'seed' | 'symmetry' | 'lockAlpha' | 'selection' | 'target' | 'grain'>;
+const everyFieldIsNamed: UnnamedField extends never ? true : never = true;
+void everyFieldIsNamed;
 
 /** A stroke of the shared density brush: what `strokePath { tool }` takes. */
 export interface DensityStroke {
@@ -181,7 +206,8 @@ export function handStrokeProblem(v: unknown, what = 'stroke'): string | null {
       ?? (num(s.seed) ? null : `${what}.seed must be a finite number`)
       ?? (s.target === undefined || s.target === 'mask' ? null : `${what}.target must be "mask" (an engine record's target is written only for a mask stroke)`)
       ?? (s.lockAlpha === undefined || s.lockAlpha === true ? null : `${what}.lockAlpha must be true (written only when the stroke was painted under the lock)`)
-      ?? (s.selection === undefined || s.selection === null ? null : selectionProblem(s.selection, `${what}.selection`));
+      ?? (s.selection === undefined || s.selection === null ? null : selectionProblem(s.selection, `${what}.selection`))
+      ?? (s.grain === undefined || s.grain === null ? null : grainProblem(s.grain, `${what}.grain`));
   }
   if (s.kind === 'density') {
     if (!oneOf(s.tool, ['brush', 'eraser'])) return `${what}.tool must be "brush" or "eraser" (a density stroke)`;

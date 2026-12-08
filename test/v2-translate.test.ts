@@ -5,7 +5,7 @@
  * goldens mirror engine-rs curve.rs tests). These gates matter because a
  * dropped key here means a control that silently does nothing.
  */
-import { translateExtras, fcSample, mirrorPasses, symmetryAxes, symmetryMirrorCount } from '../editor/src/v2-brush.js';
+import { translateExtras, v2Grain, fcSample, mirrorPasses, symmetryAxes, symmetryMirrorCount } from '../editor/src/v2-brush.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -92,14 +92,19 @@ function testMixerWetness(): void {
 }
 
 function testGrainChannel(): void {
-  // 画布纹理通道 (T17 slice 2): the flat keys reshape into the op's grain
-  const out = translateExtras({ grainEnabled: true, grainStyle: 'paper', grainSize: 96, grainDepth: 0.7 }) as Record<string, Record<string, unknown>>;
-  const g = out.grain as Record<string, unknown>;
-  assert(g.style === 'paper' && g.size === 96 && g.depth === 0.7, 'grain mapped');
-  assert(g.seed === 1, 'seed pinned');
-  // off = nothing
-  assert(!('grain' in translateExtras({})), 'no grain key by default');
-  assert(!('grain' in translateExtras({ grainEnabled: false, grainDepth: 0.5 })), 'disabled grain emits nothing');
+  // 画布纹理通道 (T17 slice 2): the flat keys reshape into the op's grain — beside the brush, not inside it (format v30).
+  // It sat inside the brush from the day it was built: the engine reads the grain off the op, so the control silently did nothing.
+  const g = v2Grain({ grainEnabled: true, grainStyle: 'paper', grainSize: 96, grainDepth: 0.7 });
+  assert(g !== null && g.style === 'paper' && g.size === 96 && g.depth === 0.7, 'grain mapped');
+  assert(g?.seed === 1, 'seed pinned');
+  assert(JSON.stringify(v2Grain({ grainEnabled: true })) === JSON.stringify({ style: 'canvas', size: 128, seed: 1, depth: 0.5 }), 'the defaults: the canvas weave, 128 px, half depth');
+  assert(v2Grain({ grainEnabled: true, grainStyle: 'silk' })?.style === 'canvas', 'a style the engine does not know is not handed to it');
+  assert(v2Grain({ grainEnabled: true, grainDepth: 0 })?.depth === 0.01, 'a zero depth keeps a trace (the dialog starts at 1 %)');
+  assert(v2Grain({ grainEnabled: true, grainSize: 4 })?.size === 128, "a size under the engine's floor is the default");
+  // off = nothing — and nothing inside the brush either way
+  assert(v2Grain({}) === null, 'no grain by default');
+  assert(v2Grain({ grainEnabled: false, grainDepth: 0.5 }) === null, 'disabled grain is nothing');
+  assert(!('grain' in translateExtras({ grainEnabled: true })), 'the grain is not a brush field: the engine reads it off the op');
 }
 
 function testSymmetryMirrorMath(): void {
@@ -154,7 +159,7 @@ const tests: Array<[string, () => void]> = [
   ['fcSample: Rust goldens', testFcMatchesRustGoldens],
   ['symmetry mirror math (ports of symmetry.rs)', testSymmetryMirrorMath],
   ['translateExtras: mixer wetness + mixer passthrough', testMixerWetness],
-  ['translateExtras: canvas grain channel', testGrainChannel],
+  ['v2Grain: the canvas grain beside the brush', testGrainChannel],
 ];
 
 let failed = 0;

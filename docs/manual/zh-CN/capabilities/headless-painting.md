@@ -38,6 +38,24 @@ agent 在没有编辑器的画布上作画：渲染帧上的细节 pass、游戏
    （或把 `COMPO_NATIVE_ENGINE` 指向现成的 compo-rs 二进制）。缺失时
    报错文案就是这句。
 
+   **画布纹理** —— 同一个 op 在 `brush` 旁边接受 `grain`（记录用格式 30）：
+   按每个像素在图层里的位置，把程序图案并进笔画。只有墨带纹理——墨底下
+   的栅格不动，橡皮按同一个系数擦除，蒙版笔画（`target: "mask"`）把它显示
+   成亮度：
+
+   ```json
+   { "op": "strokePath", "id": "detail", "record": true, "seed": 11,
+     "grain": { "style": "canvas", "size": 64, "seed": 3, "depth": 1 },
+     "brush": { "size": 6, "hardness": 1, "color": [30,34,44] },
+     "points": [{ "x": 30, "y": 60 }, { "x": 170, "y": 60 }] }
+   ```
+
+   `style` 是 `noise`（默认）、`canvas`、`paper` 或 `dots`；`size` 是图案块
+   的边长（像素，默认 128），`depth`（0..1，必填）是墨取用它的多少。
+   `record: true` 把 `grain` 写在图层的笔画记录上、把文档带到 30，重放时
+   这一笔画出来就是带纹理的。密度工具（`strokePath { tool }`）没有画布
+   纹理，传了会被拒绝。
+
 3. **保 alpha 的颗粒** —— `paintProcedural` 默认
    `alpha: "preserve"`：程序化像素只落在层已有的剪影之内。
    `"overwrite"` 覆盖整个矩形（P0 之前的行为）。

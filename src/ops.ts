@@ -24,7 +24,7 @@ import { boxBlur3 } from './adjustments.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
-import { contextProblem, isMaskRecord, versionToCarry } from './paint/stroke-context.js';
+import { contextProblem, grainProblem, isMaskRecord, versionToCarry, type StrokeGrain } from './paint/stroke-context.js';
 import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from './paint/tone-bands.js';
 import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPath } from './hygiene-node.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
@@ -260,6 +260,15 @@ type OpBody =
       record?: boolean;
       /** v2 seed protocol: explicit seed, or hash of the points */
       seed?: number;
+      /** canvas grain the stroke is painted under (its record takes the
+       *  document to v30): a procedural pattern's tile — `style` noise |
+       *  canvas | paper | dots (default noise), `size` in px (default 128),
+       *  `seed` — and `depth` 0..1, how much of it the ink takes. The engine
+       *  folds it into what the stroke deposits, per pixel at its place in
+       *  the layer: only the ink is textured, never the raster under it, and
+       *  the eraser and a mask stroke take it the same way. `record: true`
+       *  writes it on the layer's stroke record */
+      grain?: StrokeGrain;
       /** the editor's stamp family, headless: brush/eraser run the shared
        *  density Stroke engine, the convolution tools run the same kernels
        *  the interactive brush uses (src/paint/conv.ts) — parity by
@@ -895,6 +904,11 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
     throw new Error('strokePath: the "brush" spec (paint engine v2, stylus channels, strokes-as-data) needs the native paint engine — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
   }
   if (op.discrete !== undefined) throw new Error('strokePath v2: discrete is legacy-tool semantics');
+  // the grain by its shape, before the engine reads it
+  if (op.grain !== undefined && op.grain !== null) {
+    const problem = grainProblem(op.grain, 'strokePath: grain');
+    if (problem) throw new Error(problem);
+  }
   // which raster takes the stroke: the layer's pixels, or its mask (created
   // full-white and canvas-size on first paint — the editor's getMaskRaster
   // contract, and the legacy tools' rule). Since 3.16 `record: true` records
@@ -1034,7 +1048,7 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
         strokes.push(out.record);
         layer.strokes = strokes;
         if (m.version < 13) m.version = 13;
-        // …and one with a context 27 (src/paint/stroke-context.ts)
+        // …and one with a context 27 or the grain 30 (src/paint/stroke-context.ts)
         const carries = versionToCarry(m.version, out.record);
         if (carries) m.version = carries;
       }
@@ -3087,6 +3101,8 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image') throw new Error('strokePath: needs an image layer');
+      // the density tools have no canvas grain — refusing beats painting a stroke that silently dropped it
+      if (op.grain !== undefined && op.grain !== null) throw new Error('strokePath: grain goes with the `brush` spec (the paint engine v2) — the density tools have no canvas grain');
       const target = op.target ?? 'pixels';
       if (target !== 'pixels' && target !== 'mask') throw new Error('strokePath: target must be "pixels" or "mask"');
       // polyline source: the stored path's flattened subpaths (描边路径 — each

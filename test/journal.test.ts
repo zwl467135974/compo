@@ -150,6 +150,23 @@ await test('a mask stroke\'s target rides the engine\'s record into the journal 
   assert(back[1]!.kind === undefined && !('target' in back[1]!), 'the pixel stroke gained no target');
 });
 
+await test('the canvas grain rides the engine\'s record into the journal and back (format v30) — on pixels and on a mask', () => {
+  const grain = { style: 'canvas' as const, size: 64, seed: 1, depth: 1 };
+  const grained = journalStrokeOf('l', 14, { brush: { size: 6 }, points: [{ x: 2, y: 3, pressure: 1 }], seed: 8, grain })!;
+  assert(grained.kind === undefined && JSON.stringify(grained.grain) === JSON.stringify(grain), `the journal stroke keeps the grain: ${JSON.stringify(grained)}`);
+  const onMask = journalStrokeOf('l', 15, { brush: { size: 6, color: [0, 0, 0, 1], erase: false }, points: [{ x: 2, y: 3, pressure: 1 }], seed: 9, target: 'mask', grain })!;
+  assert(onMask.kind === undefined && onMask.target === 'mask' && JSON.stringify(onMask.grain) === JSON.stringify(grain) && !('lockAlpha' in onMask), 'and a mask stroke keeps both its target and its grain');
+  const plain = journalStrokeOf('l', 16, { brush: { size: 6 }, points: [{ x: 2, y: 3, pressure: 1 }], seed: 10 })!;
+  const st = shim();
+  journalAppend(st, '/p', grained);
+  journalAppend(st, '/p', onMask);
+  journalAppend(st, '/p', plain);
+  const back = journalRead(st, '/p')!.records as Array<{ grain?: unknown; target?: string }>;
+  assert(back.length === 3 && JSON.stringify(back[0]!.grain) === JSON.stringify(grain), 'through the storage: the grain survives');
+  assert(back[1]!.target === 'mask' && JSON.stringify(back[1]!.grain) === JSON.stringify(grain), 'on the mask stroke too');
+  assert(!('grain' in back[2]!), 'the plain stroke gained no grain');
+});
+
 const results = `${passed} passed, ${failed} failed`;
 console.log(`journal: ${results}`);
 if (failed > 0) process.exit(1);

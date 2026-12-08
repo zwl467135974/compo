@@ -20,6 +20,11 @@
  * painted. The density brush keeps the strokes whose context cannot be
  * carried — a selection too large to record — and every stroke while the
  * engine is not loaded.
+ * Since 2026-12-08 (the reference unit 7b) the canvas grain is the engine's
+ * own gate: a grain stroke paints textured on pixels, under the eraser and on
+ * a mask alike, and its record carries the grain beside the brush (format
+ * v30) — `grain` at the record's top level, never inside the brush, which is
+ * where it had sat unseen by the engine since it was built.
  * Run: npx tsx test/stroke-records.test.ts
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -29,8 +34,8 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { PaintTools, type SessionStrokeRecord } from '../editor/src/tools2d.js';
-import { replayDensity } from '../src/paint/hand-strokes.js';
-import { decodeSelection, encodeSelection, maskPlane } from '../src/paint/stroke-context.js';
+import { copyEngineStroke, replayDensity } from '../src/paint/hand-strokes.js';
+import { decodeSelection, encodeSelection, maskPlane, versionToCarry } from '../src/paint/stroke-context.js';
 import { injectV2Engine } from '../editor/src/v2-brush.js';
 import { loadPaintEngineFromBytes } from '../editor/src/paint-engine.js';
 import { RasterStore } from '../src/paint/tiles.js';
@@ -64,9 +69,10 @@ function white(len = W * H * 4): Uint8ClampedArray {
 
 type Rec = SessionStrokeRecord;
 
-/** `sel`: the document-space selection (a `size`×`size` plane, 0..255) the strokes paint inside; `size`: the store's side (64 unless a test needs a plane of its own) */
-function harness(opts: { sel?: Uint8Array; size?: number } = {}): { paint: PaintTools; state: Record<string, unknown>; store: RasterStore; maskStore: RasterStore; layers: Array<{ id: string; lockAlpha?: boolean }>; history: string[]; entries: Array<{ label: string; mask: boolean; seqs?: number[] }>; doc: { onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void } } {
+/** `sel`: the document-space selection (a `size`×`size` plane, 0..255) the strokes paint inside; `size`: the store's side (64 unless a test needs a plane of its own); `scale`: the layer's — its store then covers a `scale`× larger piece of the document */
+function harness(opts: { sel?: Uint8Array; size?: number; scale?: number } = {}): { paint: PaintTools; state: Record<string, unknown>; store: RasterStore; maskStore: RasterStore; layers: Array<{ id: string; lockAlpha?: boolean }>; history: string[]; entries: Array<{ label: string; mask: boolean; seqs?: number[] }>; doc: { onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void } } {
   const S = opts.size ?? W;
+  const scale = opts.scale ?? 1;
   const store = new RasterStore(S, S);
   store.loadFrom(white(S * S * 4), S);
   const maskStore = new RasterStore(S, S);
@@ -82,8 +88,8 @@ function harness(opts: { sel?: Uint8Array; size?: number } = {}): { paint: Paint
     ensurePaintTarget: () => 'paint',
     getRaster: () => store,
     getMaskRaster: () => maskStore,
-    docToLocal: (_id: string, x: number, y: number) => ({ x, y, scale: 1 }),
-    localToDoc: (_id: string, x: number, y: number) => ({ x, y }),
+    docToLocal: (_id: string, x: number, y: number) => ({ x: x / scale, y: y / scale, scale }),
+    localToDoc: (_id: string, x: number, y: number) => ({ x: x * scale, y: y * scale }),
     paintedLayer: () => ({ dirtyTiles }),
     paintedMaskLayers,
     live: { invalidateLayer() { /* headless: nothing composited */ } },
@@ -126,6 +132,17 @@ function stroke(h: { paint: PaintTools }, y: number, pressure = 0.6): void {
 const records = (h: { state: Record<string, unknown> }): Rec[] => h.state.strokeRecords as Rec[];
 /** the records the paint engine wrote (the v2 routes) — what the first tests replay through the engine */
 const engineRecords = (h: { state: Record<string, unknown> }): Array<Extract<Rec, { kind?: undefined }>> => records(h).filter((r): r is Extract<Rec, { kind?: undefined }> => r.kind === undefined);
+/** a record's canvas grain, as it rides at the top level (format v30) */
+const hasGrain = (rec: Extract<Rec, { kind?: undefined }>): boolean => !!rec.grain && typeof rec.grain === 'object';
+const brief = (r: unknown): string => JSON.stringify(r).slice(0, 160);
+/** the op a record replays as: its brush and points under everything it was painted with (a mask's always under the lock) */
+const opOf = (rec: Extract<Rec, { kind?: undefined }>, mask = false): { brush: unknown; points: unknown[]; seed?: number; lockAlpha?: unknown; selection?: unknown; symmetry?: unknown; grain?: unknown } => ({
+  brush: rec.brush, points: rec.points, seed: rec.seed,
+  ...(mask || rec.lockAlpha ? { lockAlpha: true } : {}),
+  ...(rec.selection ? { selection: rec.selection } : {}),
+  ...(rec.grain ? { grain: rec.grain } : {}),
+  ...(rec.symmetry ? { symmetry: rec.symmetry } : {}),
+});
 
 await test('plain, mixer, grain and eraser strokes each leave one record', () => {
   const h = harness();
@@ -143,7 +160,7 @@ await test('plain, mixer, grain and eraser strokes each leave one record', () =>
   const flag = (i: number, key: string): boolean => Boolean((recs[i].brush[key] as { enabled?: boolean } | undefined)?.enabled ?? recs[i].brush[key]);
   assert(!flag(0, 'mixer') && !flag(0, 'grain') && !recs[0].brush.erase, 'the first is a plain stroke');
   assert(flag(1, 'mixer'), 'the mixer stroke carries mixer.enabled');
-  assert(flag(2, 'grain'), 'the grain stroke carries the grain channel');
+  assert(hasGrain(recs[2]) && !('grain' in recs[2].brush), `the grain stroke carries its grain beside the brush, not inside it (format v30): ${brief(recs[2])}`);
   assert(recs[3].brush.erase === true, 'the eraser stroke carries erase: true');
 });
 
@@ -174,7 +191,7 @@ await test('the records replayed over the same base reproduce the store byte for
   h.paint.setTool('eraser');
   stroke(h, 10, 0.9);
   const session = engine.session(new Uint8Array(white()), W, H);
-  for (const r of engineRecords(h)) session.stroke({ brush: r.brush, points: r.points, seed: r.seed });
+  for (const r of engineRecords(h)) session.stroke(opOf(r));
   const replay = session.bytes.slice();
   session.free();
   const painted = new Uint8ClampedArray(W * H * 4);
@@ -210,8 +227,24 @@ const softSel = (size: number, x0: number, x1: number): Uint8Array => {
 const alphaAt = (store: RasterStore, x: number, y: number): number => store.tiles.get('0,0')![(y * 256 + x) * 4 + 3];
 /** its red channel — on an opaque base it is what a black stroke moves */
 const redAt = (store: RasterStore, x: number, y: number): number => store.tiles.get('0,0')![(y * 256 + x) * 4];
-const brief = (r: unknown): string => JSON.stringify(r).slice(0, 160);
 const isOn = (rec: Extract<Rec, { kind?: undefined }>, key: string): boolean => Boolean((rec.brush[key] as { enabled?: boolean } | undefined)?.enabled ?? rec.brush[key]);
+/** what a stroke's centreline put down — the red channel of row `y` at x = 20..44: black ink over white, so it is how much ink landed */
+const inkAlong = (store: RasterStore, y: number): number[] => { const v: number[] = []; for (let x = 20; x <= 44; x++) v.push(redAt(store, x, y)); return v; };
+const spread = (v: number[]): number => Math.max(...v) - Math.min(...v);
+/** replay records over `base` through the wasm one-shot entry and compare with a store, byte for byte */
+const replaysTo = (recs: Array<Extract<Rec, { kind?: undefined }>>, base: Uint8ClampedArray, store: RasterStore, mask = false): string | null => {
+  const seed = new Uint8Array(base);
+  if (mask) maskPlane(seed);
+  const session = engine.session(seed, W, H);
+  for (const r of recs) session.stroke(opOf(r, mask));
+  const replay = session.bytes.slice();
+  session.free();
+  if (mask) maskPlane(replay);
+  const painted = exportOf(store);
+  let diff = 0;
+  for (let i = 0; i < painted.length; i++) if (painted[i] !== replay[i]) diff++;
+  return diff === 0 ? null : `${diff} bytes differ between the store and the replay`;
+};
 
 await test('a stroke under lock-alpha is the engine\'s record now, and carries the lock (format v27)', () => {
   const h = harness();
@@ -266,7 +299,7 @@ await test('the mixer and the grain ride the engine under a lock and inside a se
   const [mixer, grain] = engineRecords(h);
   assert(mixer && grain, `two engine records, got ${records(h).length}`);
   assert(isOn(mixer, 'mixer') && mixer.lockAlpha === true && typeof mixer.selection === 'object', `the mixer record carries the mixer, the lock and the selection: ${brief(mixer)}`);
-  assert(isOn(grain, 'grain') && grain.lockAlpha === true && typeof grain.selection === 'object', `the grain record likewise: ${brief(grain)}`);
+  assert(hasGrain(grain) && grain.lockAlpha === true && typeof grain.selection === 'object', `the grain record likewise: ${brief(grain)}`);
   assert(alphaAt(h.store, 44, 26) === 0 && alphaAt(h.store, 44, 42) === 0, `the band stays transparent under the lock for both, got ${alphaAt(h.store, 44, 26)} / ${alphaAt(h.store, 44, 42)}`);
   assert(redAt(h.store, 16, 26) === 255 && redAt(h.store, 16, 42) === 255, `outside the selection neither paints, got red ${redAt(h.store, 16, 26)} / ${redAt(h.store, 16, 42)}`);
 });
@@ -291,7 +324,7 @@ await test('the records that carry a context — lock, selection, both, eraser, 
   const recs = engineRecords(h);
   assert(recs.length === 5 && recs.every((r) => typeof r.selection === 'object') && recs.slice(0, 4).every((r) => r.lockAlpha === true) && recs[4].lockAlpha === undefined, `four records under lock and selection, the last under the selection alone: ${recs.map((r) => `${r.lockAlpha}/${typeof r.selection}`).join(' ')}`);
   const session = engine.session(new Uint8Array(base), W, H);
-  for (const r of recs) session.stroke({ brush: r.brush, points: r.points, seed: r.seed, ...(r.lockAlpha ? { lockAlpha: true } : {}), ...(r.selection ? { selection: r.selection } : {}) });
+  for (const r of recs) session.stroke(opOf(r));
   const replay = session.bytes.slice();
   session.free();
   const painted = new Uint8ClampedArray(W * H * 4);
@@ -550,28 +583,242 @@ await test('a mask stroke inside a selection and a symmetric mask stroke ride th
   }
 });
 
-await test('mixer and canvas grain on a mask — and mask strokes while the engine is not loaded — fall back to the legacy density brush', () => {
+/** the canvas grain the grain tests paint with: the canvas weave at full depth, the tile 64 px (the store's own side, so the weave lands the same way everywhere) */
+const GRAIN = { grainEnabled: true, grainStyle: 'canvas', grainSize: 64, grainDepth: 1 };
+
+await test('the canvas grain on a mask rides the engine and shows as luma — the eraser under it too — and the mixer on a mask is the plain brush', () => {
   const h = harness();
+  const base = white();
   h.paint.paintTarget = 'mask';
   h.paint.setTool('brush');
-  h.state.v2Extras = { mixer: { enabled: true } };
-  stroke(h, 12);
-  h.state.v2Extras = { grainEnabled: true };
+  stroke(h, 12); // the plain brush, to compare the mixer's stroke with
+  h.state.v2Extras = GRAIN;
   stroke(h, 28);
-  h.state.v2Extras = {};
-  const recs = records(h);
-  assert(recs.length === 2 && recs.every((r) => r.kind === 'density' && r.target === 'mask' && r.space === 'doc'), `mixer & grain on mask fall back to density: ${brief(recs)}`);
+  h.state.v2Extras = { mixer: { enabled: true, wet: 0.6, mix: 0.5 } };
+  stroke(h, 44);
+  h.state.v2Extras = GRAIN;
+  h.paint.setTool('eraser');
+  stroke(h, 56, 0.9);
+  const recs = engineRecords(h);
+  assert(recs.length === 4 && recs.every((r) => r.target === 'mask' && r.lockAlpha === undefined), `four mask records, none carrying the lock: ${recs.map((r) => `${r.target}/${r.lockAlpha}`).join(' ')}`);
+  assert(!hasGrain(recs[0]) && hasGrain(recs[1]) && !hasGrain(recs[2]) && hasGrain(recs[3]), 'the grain rides the two grain records');
+  assert(!('mixer' in recs[2].brush), `the mixer's mask record carries no mixer: ${brief(recs[2])}`);
+  assert(recs[3].brush.erase === false, 'the eraser on a mask is a black brush');
+  const plainInk = inkAlong(h.maskStore, 12);
+  assert(plainInk.every((l) => l <= 1), `without the grain the centreline is black: ${plainInk.slice(0, 6).join()}`);
+  const grained = inkAlong(h.maskStore, 28);
+  assert(spread(grained) > 20, `with it the mask's luma varies along the centreline: ${grained.slice(0, 10).join()}`);
+  // the engine dithers as it quantises to 8 bits, so one stroke of one line reads a level apart from its twin's
+  const mixedInk = inkAlong(h.maskStore, 44);
+  assert(mixedInk.every((l, i) => Math.abs(l - plainInk[i]!) <= 1), `the mixer on a mask painted what the plain brush paints: ${mixedInk.slice(0, 6).join()} vs ${plainInk.slice(0, 6).join()}`);
+  const erased = inkAlong(h.maskStore, 56);
+  assert(spread(erased) > 20 && erased.every((l) => l < 255), `the eraser under the grain takes luma off unevenly: ${erased.slice(0, 10).join()}`);
+  assert(alphaAt(h.maskStore, 32, 28) === 255 && alphaAt(h.maskStore, 32, 56) === 255, 'the texture is luma: the mask plane stays opaque');
+  same(exportOf(h.store), white(), 'layer pixels stay untouched when painting the mask');
+  assert(h.history.join() === '笔刷,画布纹理,笔刷,画布纹理' && h.entries.every((x) => x.mask === true), `the history names the strokes, 混色笔 only when it ran: ${h.history.join()}`);
+  const diff = replaysTo(recs, base, h.maskStore, true);
+  assert(diff === null, `${diff} (mask records, the grain among them)`);
+  // without the engine in hand a mask stroke — under the grain too — is the density brush's
   injectV2Engine(null);
   try {
-    stroke(h, 44);
-    const fallback = records(h)[2];
+    h.state.v2Extras = GRAIN;
+    h.paint.setTool('brush');
+    stroke(h, 20);
+    const fallback = records(h)[4];
     assert(fallback?.kind === 'density' && fallback.target === 'mask' && fallback.space === 'doc', `unloaded engine on mask falls back to density: ${brief(fallback)}`);
   } finally {
     injectV2Engine(engine);
   }
 });
 
-await test('verifyHumanCard splits pixel records (addStrokes) and mask records (paint-strokes --mask) and verifies both byte-for-byte', async () => {
+await test('under the grain the eraser removes by the same factor, and the stroke keeps the brush\'s opacity and the layer\'s scale', () => {
+  // (1) the eraser: over a line laid down plain, erased with the grain on
+  const h = harness();
+  h.paint.setTool('brush');
+  stroke(h, 12);
+  assert(alphaAt(h.store, 32, 12) === 255, 'the line is opaque');
+  h.state.v2Extras = GRAIN;
+  h.paint.setTool('eraser');
+  stroke(h, 12, 0.9);
+  const erased: number[] = [];
+  for (let x = 20; x <= 44; x++) erased.push(alphaAt(h.store, x, 12));
+  assert(spread(erased) > 20, `the eraser removes unevenly along the line: ${erased.slice(0, 10).join()}`);
+  const recs = engineRecords(h);
+  assert(recs.length === 2 && recs[1].brush.erase === true && hasGrain(recs[1]) && recs[1].lockAlpha === undefined, `an eraser record carrying the grain: ${brief(recs[1])}`);
+  assert(h.history.join() === '笔刷,画布纹理', `the history: ${h.history.join()}`);
+  assert(replaysTo(recs, white(), h.store) === null, 'the eraser record replays byte for byte');
+  // (2) opacity: at half opacity no pixel of the grain stroke takes more than half the ink
+  const o = harness();
+  o.state.opacity = 0.5;
+  o.state.v2Extras = GRAIN;
+  o.paint.setTool('brush');
+  stroke(o, 20);
+  const least = Math.min(...inkAlong(o.store, 20));
+  assert(least >= 126, `at half opacity the most ink is half: red ${least}`);
+  assert(spread(inkAlong(o.store, 20)) > 10, `and the texture still shows: ${inkAlong(o.store, 20).slice(0, 10).join()}`);
+  assert(replaysTo(engineRecords(o), white(), o.store) === null, 'the half-opacity grain record replays byte for byte');
+  // (3) scale: a layer shown at 2× — the brush is 16 doc px, so 8 px of its own store
+  const s = harness({ scale: 2 });
+  s.state.v2Extras = GRAIN;
+  s.paint.setTool('brush');
+  stroke(s, 24); // doc row 24 is the store's row 12
+  const rec = engineRecords(s)[0];
+  assert(rec?.brush.size === 8, `the record's brush is in the layer's own px: size ${String(rec?.brush.size)}`);
+  let row9 = 255;
+  for (let x = 20; x <= 28; x++) row9 = Math.min(row9, redAt(s.store, x, 9));
+  assert(row9 < 255, `3 px from the centreline the stroke painted (red ${row9})`);
+  let row4 = 255;
+  for (let x = 20; x <= 28; x++) row4 = Math.min(row4, redAt(s.store, x, 4));
+  assert(row4 === 255, `8 px from the centreline it did not — at the document's size the tip would reach: red ${row4}`);
+  assert(replaysTo(engineRecords(s), white(), s.store) === null, 'the scaled grain record replays byte for byte');
+});
+
+await test('a grain stroke takes the brush\'s smoothing and symmetry, carries them on its record, and replays byte for byte', () => {
+  const h = harness();
+  h.state.v2Extras = GRAIN;
+  h.state.symmetryMode = 'vertical';
+  h.state.smoothing = 60;
+  h.state.smoothingMode = 'pulled';
+  h.paint.setTool('brush');
+  // a zigzag on the left half: its mirror lands on the right one
+  h.paint.pointerDown(ev(10, 20, 0.8, 1));
+  h.paint.pointerMove(ev(16, 26, 0.8, 1));
+  h.paint.pointerMove(ev(22, 20, 0.8, 1));
+  h.paint.pointerUp(ev(24, 24, 0, 0));
+  const recs = engineRecords(h);
+  assert(recs.length === 1 && hasGrain(recs[0]) && recs[0].symmetry !== undefined && typeof recs[0].brush.smoothing === 'object', `one grain record carrying the symmetry and the smoothing: ${brief(recs[0])}`);
+  let mirrored = 0;
+  for (let x = 40; x <= 54; x++) for (let y = 18; y <= 28; y++) if (redAt(h.store, x, y) < 255) mirrored++;
+  assert(mirrored > 0, 'the mirror pass painted the right half');
+  assert(replaysTo(recs, white(), h.store) === null, 'the symmetric, smoothed grain record replays byte for byte');
+});
+
+await test('the pen\'s eraser end under the grain erases along the whole drag — and its record says eraser', () => {
+  const h = harness();
+  h.paint.setTool('brush');
+  stroke(h, 12);
+  h.state.v2Extras = GRAIN;
+  // the eraser end: a pen whose every sample carries the eraser's bit (32), the tool still the brush
+  h.paint.pointerDown(ev(8, 12, 0.9, 32));
+  for (let i = 1; i <= 12; i++) h.paint.pointerMove(ev(8 + (48 * i) / 12, 12, 0.9, 32));
+  h.paint.pointerUp(ev(56, 12, 0, 0));
+  const recs = engineRecords(h);
+  assert(recs.length === 2 && recs[1].brush.erase === true && hasGrain(recs[1]) && recs[1].points.length >= 13, `an eraser record carrying the grain and the whole drag: ${recs[1]?.points.length} points`);
+  let far = 0;
+  for (let x = 44; x <= 52; x++) if (alphaAt(h.store, x, 12) < 255) far++;
+  assert(far > 0, `the drag's far end was erased: ${far} pixels`);
+  assert(replaysTo(recs, white(), h.store) === null, 'and it replays byte for byte');
+});
+
+await test('a tilted pen\'s pose reaches the record on the one-shot routes as it does on the live one', () => {
+  const h = harness();
+  h.paint.setTool('brush');
+  // a pen held at a tilt and twisted: every sample reports tiltX and twist, no tiltY, no wheel
+  const tilted = (x: number, y: number, buttons: number): PointerEvent =>
+    ({ offsetX: x, offsetY: y, pressure: 0.6, button: 0, buttons, altKey: false, shiftKey: false, pointerType: 'pen', tiltX: 30, tiltY: 0, twist: 45, tangentialPressure: 0 } as unknown as PointerEvent);
+  const drag = (y: number): void => {
+    h.paint.pointerDown(tilted(8, y, 1));
+    for (let i = 1; i <= 12; i++) h.paint.pointerMove(tilted(8 + (48 * i) / 12, y, 1));
+    h.paint.pointerUp(tilted(56, y, 0));
+  };
+  h.state.v2Extras = GRAIN;
+  drag(10);
+  h.state.v2Extras = { mixer: { enabled: true } };
+  drag(26);
+  h.state.v2Extras = {};
+  drag(42);
+  const recs = engineRecords(h);
+  assert(recs.length === 3, `three records, got ${recs.length}`);
+  // each route's first two samples: tiltX/rotation/tiltY/wheel, "-" where the field is absent
+  const pose = (i: number): string => (recs[i].points as Array<{ tiltX?: number; tiltY?: number; rotation?: number; wheel?: number }>).slice(0, 2)
+    .map((q) => `${q.tiltX ?? '-'}/${q.rotation ?? '-'}/${q.tiltY ?? '-'}/${q.wheel ?? '-'}`).join(';');
+  assert(pose(2) === '30/45/-/-;30/45/-/-', `the live route's record carries the pose on its points, and only what the pen reported: ${pose(2)}`);
+  assert(pose(0) === '30/45/-/-;30/45/-/-', `the grain stroke's record carries the same pose: ${pose(0)}`);
+  assert(pose(1) === '30/45/-/-;30/45/-/-', `the mixer's too: ${pose(1)}`);
+  assert(recs[0].points.length === 13 && recs[1].points.length === 13, `one sample per event — the press and its 12 moves — on the one-shot routes: ${recs[0].points.length} / ${recs[1].points.length}`);
+  assert(replaysTo(recs, white(), h.store) === null, 'and they replay byte for byte');
+});
+
+await test('fed as the live route is fed: every coalesced sample, the perspective snap, the pen\'s pose — three routes, one set of points', () => {
+  // a pen that tilts as it goes; its moves arrive as Chromium batches them, a
+  // few samples to an event, and wander off the row the assistant's ray runs along
+  const pen = (x: number, y: number, buttons: number, tiltX: number): PointerEvent =>
+    ({ offsetX: x, offsetY: y, pressure: 0.6, button: 0, buttons, altKey: false, shiftKey: false, pointerType: 'pen', tiltX, tiltY: 0, twist: 0, tangentialPressure: 0 } as unknown as PointerEvent);
+  const batch = (x: number, y: number, buttons: number, inner: Array<[number, number, number]>): PointerEvent => {
+    const e = pen(x, y, buttons, 5) as PointerEvent & { getCoalescedEvents?: () => PointerEvent[] };
+    e.getCoalescedEvents = () => inner.map(([ix, iy, it]) => pen(ix, iy, buttons, it));
+    return e;
+  };
+  const feed = (extras: Record<string, unknown>): Extract<Rec, { kind?: undefined }> => {
+    const h = harness();
+    // one vanishing point far to the left on row 40: every sample snaps onto that row
+    (h.doc as unknown as { manifest: { perspective: unknown } }).manifest.perspective = { mode: 'one', horizon: 40, vanishingPoints: [{ x: -400, y: 40 }] };
+    h.state.perspectiveSnap = true;
+    h.state.smoothing = 60;
+    h.state.smoothingMode = 'pulled';
+    h.state.v2Extras = extras;
+    h.paint.setTool('brush');
+    h.paint.pointerDown(pen(8, 40, 1, 0));
+    h.paint.pointerMove(batch(26, 47, 1, [[14, 44, 20], [20, 36, 35], [26, 47, 35]]));
+    h.paint.pointerMove(pen(32, 41, 1, 30));
+    h.paint.pointerMove(batch(44, 45, 1, [[38, 33, 10], [44, 45, 10]]));
+    h.paint.pointerUp(pen(44, 45, 0, 10));
+    const recs = engineRecords(h);
+    assert(recs.length === 1, `one record, got ${recs.length}`);
+    return recs[0];
+  };
+  const plain = feed({});
+  const grain = feed(GRAIN);
+  const mixer = feed({ mixer: { enabled: true } });
+  const pts = (r: Extract<Rec, { kind?: undefined }>): string => JSON.stringify(r.points);
+  const want = JSON.stringify([
+    { x: 8, y: 40, pressure: 0.6 }, { x: 14, y: 40, pressure: 0.6, tiltX: 20 }, { x: 20, y: 40, pressure: 0.6, tiltX: 35 }, { x: 26, y: 40, pressure: 0.6, tiltX: 35 },
+    { x: 32, y: 40, pressure: 0.6, tiltX: 30 }, { x: 38, y: 40, pressure: 0.6, tiltX: 10 }, { x: 44, y: 40, pressure: 0.6, tiltX: 10 },
+  ]);
+  assert(pts(plain) === want, `the live route's record: the press, all five batched samples and the lone one, each snapped onto the row, with its tilt: ${pts(plain)}`);
+  assert(pts(grain) === want, `the grain stroke's record holds the same points: ${pts(grain)}`);
+  assert(pts(mixer) === want, `the mixer's too: ${pts(mixer)}`);
+  // a grain stroke's record is the plain stroke's record plus its grain (the jitter seed is drawn per stroke)
+  const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon)
+    : (v && typeof v === 'object') ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v;
+  const shape = (r: Extract<Rec, { kind?: undefined }>): string => {
+    const copy = canon(JSON.parse(JSON.stringify(r))) as Record<string, unknown>;
+    delete copy.seed;
+    delete (copy.brush as Record<string, unknown>).seed;
+    delete copy.grain;
+    return JSON.stringify(copy);
+  };
+  assert(shape(grain) === shape(plain), `the grain record without its grain is the plain record — brush, points, smoothing, symmetry alike: ${shape(grain)} vs ${shape(plain)}`);
+});
+
+await test('with the engine not loaded, the mixer\'s and the grain\'s strokes land through the density brush too — painted, each with a record and a history entry', () => {
+  injectV2Engine(null);
+  try {
+    const h = harness();
+    h.paint.setTool('brush');
+    const ink = (x: number, y: number): number => {
+      const tile = h.store.tiles.get('0,0')!;
+      const i = (y * 256 + x) * 4;
+      return Math.round((tile[i] + tile[i + 1] + tile[i + 2]) / 3);
+    };
+    h.state.v2Extras = { mixer: { enabled: true } };
+    stroke(h, 10);
+    assert(ink(32, 10) < 128, `the mixer's stroke painted — the line is dark: luma ${ink(32, 10)}`);
+    h.state.v2Extras = GRAIN;
+    stroke(h, 26);
+    assert(ink(32, 26) < 128, `the grain's stroke painted: luma ${ink(32, 26)}`);
+    h.paint.setTool('eraser');
+    stroke(h, 10, 0.9);
+    const recs = records(h);
+    assert(recs.length === 3 && recs.every((r) => r.kind === 'density'), `three density records, got ${recs.map((r) => r.kind ?? 'engine').join(', ')}`);
+    assert(h.history.join() === '笔刷,笔刷,橡皮', `a history entry each: ${h.history}`);
+    assert(h.entries.every((e) => e.seqs?.length === 1), 'each history entry carries its record');
+  } finally {
+    injectV2Engine(engine);
+  }
+});
+
+await test('verifyHumanCard splits pixel records (addStrokes) and mask records (paint-strokes --mask) and verifies both byte-for-byte — the canvas grain carried', async () => {
   const h = harness();
   h.paint.setTool('brush');
   h.state.fg = [40, 120, 200];
@@ -581,8 +828,17 @@ await test('verifyHumanCard splits pixel records (addStrokes) and mask records (
   stroke(h, 24);
   h.paint.setTool('eraser');
   stroke(h, 44, 0.9);
+  // strokes under the canvas grain, on the mask and on pixels (format v30): a card that dropped the grain would replay them solid
+  h.paint.setTool('brush');
+  h.state.v2Extras = GRAIN;
+  stroke(h, 36);
+  h.paint.paintTarget = 'pixels';
+  h.state.fg = [10, 200, 60];
+  stroke(h, 30);
   const recs = engineRecords(h);
-  assert(recs.length === 3 && recs[0].target === undefined && recs[1].target === 'mask' && recs[2].target === 'mask', 'one pixel record and two mask records');
+  const isMask = (r: Extract<Rec, { kind?: undefined }>): boolean => r.target === 'mask';
+  assert(recs.length === 5 && [0, 4].every((i) => !isMask(recs[i])) && [1, 2, 3].every((i) => isMask(recs[i])), 'a plain pixel record, two plain mask records, a grained mask record and a grained pixel record');
+  assert(hasGrain(recs[3]) && hasGrain(recs[4]) && !hasGrain(recs[0]) && !hasGrain(recs[1]) && !hasGrain(recs[2]), 'the grain rides the two grained records alone');
 
   const tmp = mkdtempSync(join(tmpdir(), 'compo-verify-card-'));
   try {
@@ -598,19 +854,18 @@ await test('verifyHumanCard splits pixel records (addStrokes) and mask records (
     writeStore(h.store, join(tmp, 'images', 'paint.png'));
     writeStore(h.maskStore, join(tmp, 'images', 'paint.mask.png'));
     writeFileSync(join(tmp, 'manifest.json'), JSON.stringify({
-      format: 'compo-project', version: 28, canvas: { width: W, height: H },
+      format: 'compo-project', version: 30, canvas: { width: W, height: H },
       layers: [{ id: 'paint', kind: 'image', name: 'paint', imageFile: 'images/paint.png', mask: { file: 'images/paint.mask.png', enabled: true, linked: true } }],
     }));
+    // the card as 文件 › 导出笔画记录 writes it: each record under its layer's id, through the one copy, at the version the records need
     const strokesFile = join(tmp, 'compo-strokes.json');
     writeFileSync(strokesFile, JSON.stringify({
-      format: 'compo-strokes', version: 28,
-      strokes: recs.map((r) => ({
-        layer: 'paint', brush: r.brush, points: r.points, seed: r.seed,
-        ...(r.target === 'mask' ? { target: 'mask' } : {}),
-      })),
+      format: 'compo-strokes', version: versionToCarry(13, ...recs) ?? 13,
+      strokes: recs.map((r) => ({ layer: 'paint', ...copyEngineStroke(r) })),
     }));
+    assert(JSON.parse(readFileSync(strokesFile, 'utf8')).version === 30, 'a card with a grained record is a v30 file');
     const res = await verifyHumanCard(tmp, strokesFile, () => { /* quiet */ });
-    assert(res.pixelRecords === 1 && res.maskRecords === 2 && res.pixelDiff === 0 && res.maskDiff === 0, `both rasters byte-identical, got ${JSON.stringify(res)}`);
+    assert(res.pixelRecords === 2 && res.maskRecords === 3 && res.pixelDiff === 0 && res.maskDiff === 0, `both rasters byte-identical, grained strokes included, got ${JSON.stringify(res)}`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
