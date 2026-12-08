@@ -5764,3 +5764,16 @@ owner 用另一个工具落的三张已推送的提交（`8b5d446`、`3f5364f`�
   - **Rust 原生引擎**：**209 / 258 → 214 / 258**（**+5 份转绿、0 回退**；`rgb16` 19/19、`text-on-gradient-blend-multiply` 1/1）。
 - **分工与验收。** GLM-5.4 在一次性工作树 `scratch/dryrun-9` 编写、对拍并产出补丁 `scratch/u9/u9.patch`（哈希 `51b82753…` 在独立检出上一致）；`executor` 子代理（GLM-5.3-Flash）落地主树并重建 `compo-rs`；验收方核对主树暂存哈希一致并跑全量闸门。
 - **在这里跑过的。** 全量闸门一次跑绿：类型检查过，`npm test` 833 过 / 0 败（93 份汇总，+4 项 `psd-oracle-precision`），`manual:check` 绿（111 / 111 / 113），Rust 五项对拍全绿（ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 112/0），`cargo test` 130 + 189 + 0，`rust-psd-parity` PASS，`rust-export-parity` PASS (6/6)，TS 语料 228/258（+7、0 回退），Rust 语料 214/258（+5、0 回退）
+
+## 2026-12-08——参考吸收单元 10：刷新 `gui/` 生产快照与打包态 WebView2 冒烟（收官）
+
+把单元 1–9（设置中心与 MCP 接入、剪切/变换/合成精度修复、不透明度数字快捷键与曲线通道、软选区 zlib 记录与画布纹理、流式低内存 PSD 导出、PSD 语料精度对拍与 Blend-If 导入）全部打入仓库跟踪的 `gui/` 生产快照与 Tauri sidecar，并在打包态 `compo-gui.exe` 的 WebView2 窗口内实测验证，为十单元参考吸收计划收官。不改源码与格式版本。
+
+- **刷新了什么（`gui/` 18 个文件变动，旧哈希块已自动清理）。**
+  - **`npm run engine:wasm`**：重建 `engine-rs/target/wasm32-unknown-unknown/release/compo_paint_wasm.wasm`（832,534 字节，较 12 月 3 日 `e54b22b9` 的 806,238 字节纳入单元 7a/7b 的软选区 zlib 与画布纹理管线），sha256 `34d3db6c2a8bef13…` 与 `gui/assets/compo-paint.wasm` 逐字节一致。
+  - **`npm run editor:build`**：305 个模块 1.51 s 编出至 `gui/`（`gui/index.html` 27.03 kB、`index-BmcMPqUo.js` 1,788.74 kB、`compose-ChZly0Lx.js` 127.71 kB、`psd-write-DUe9RTiR.js` 11.45 kB、`v2-brush-dialog-CTRm8sFk.js` 19.53 kB、`psd-import.worker-BJ6Cgg4s.js` 349.03 kB），同时自动清理全部旧哈希块并同步 `u2netp.onnx` 与 `camera-raw-tables.gz`。
+  - **`node scripts/stage-sidecar.cjs`**：将最新单元 9 构建的 `compo-rs.exe`（8.7 MB，sha256 `2bdaba5f899d0430…`）暂存至 `src-tauri/binaries/compo-rs-x86_64-pc-windows-msvc.exe`（gitignored），两文件哈希逐字节一致。
+- **打包态构建与 WebView2 冒烟实测。**
+  - `npx tauri build --no-bundle` 零报错编出嵌入新版 `gui/` 的 `src-tauri/target/release/compo-gui.exe`（21 MB），且重跑 `editor:build` 后 `gui/` 无任何未暂存差异（构建完全确定性）。
+  - 通过 WebView2 CDP 实测运行的 `compo-gui.exe`（`scratch/u10/smoke-packaged.mjs`）：`http://tauri.localhost/` 加载 0 条控制台/异常报错，`window.__TAURI__` 在线且开发提示隐藏；`/assets/compo-paint.wasm`（832,534 字节、`\0asm` 魔数、`WebAssembly.compile` 17 个导出）200 加载；实时 Tauri IPC `mcp_host_info` 返回 `isNative: true` + `compo-rs` + 3 个客户端（`codex` / `claudeDesktop` / `cursor`）；顶部「设置 › 首选项 / 设置…」真实打开 `.dialog.settings-dialog`（`常规` / `AI / MCP 接入` 两页、原生引擎提示命中 `compo-rs.exe`、渲染 4 张卡片）；`#opt-v2-settings` 真实打开笔刷设置对话框并含「画布纹理」「启用画布纹理」及单元 7b 提示「无实时预览，抬笔落定」；嵌入的 `psd-write-DUe9RTiR.js` 写出合法 `8BPS` 且背衬缓冲精确 1.0×。
+- **分工与验收。** `executor`（GLM-5.3-Flash）按 `scratch/u10/order-u10.md` 零偏离刷新 `compo-paint.wasm`、`gui/` 与 sidecar 并暂存 `gui/`；验收方核对双哈希、确认除 `gui/` 外无任何源码改动（源码与 `c47db7c` 全量闸门 833 过 / 0 败时逐字节一致）、跑 `npm run manual:check`（111 / 111 / 113 绿）、编出 `compo-gui.exe` 并完成上述 WebView2 实测。未演练项：NSIS/MSI 安装包重打与安装卸载往返（留待下次发版）。
