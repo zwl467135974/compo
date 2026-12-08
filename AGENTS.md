@@ -133,6 +133,20 @@ system prompt names it, and `ListModels` marks the current row:
   nowhere. 5.4 does not execute it: hand the order to the executor — the
   `executor` subagent below, with the order's path as its task — and stop.
   Its report comes back to this session.
+- **A dry run runs what the change can reach (decided 2026-12-08 under the
+  owner's delegation: “我只要最正确的决策”).** The named test files are the
+  floor. When the order touches a format version, a validator, a fallback
+  rule, or anything that more than one file of the `test` script in
+  `package.json` reads, the dry run in the throwaway worktree goes through
+  the whole script — every command, one after another, not stopping at the
+  first failure — and through every file a past change of that kind touched
+  (`git log -S` finds the last format bump; `test/run-tests.ts` and
+  `scripts/rust-validate-parity.mjs` each hold a hard-coded "version after
+  the current one" that moves with `FORMAT_VERSION`). `npm test` stops at
+  its first red file, so finding stale tests by the gate finds one a run:
+  Unit 7a's acceptance spent three gate runs on two tests that one
+  whole-chain run would have listed together. The acceptance's single gate
+  run belongs to a tree that has already been through that.
 - **The `executor` subagent executes — the default.** `.zcode/agents/executor.md`
   defines it. Its frontmatter names the model,
   `account:bigmodel-individual-coding-plan/GLM-5.3-Flash` — any
