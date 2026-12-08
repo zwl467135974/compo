@@ -17,7 +17,7 @@ async function test(name: string, fn: () => Promise<void> | void): Promise<void>
   catch (e) { failed++; console.error(`FAIL  ${name}\n      ${e instanceof Error ? e.message : String(e)}`); }
 }
 
-function fixture(maskLinked = false, withLayerTransform = true) {
+function fixture(maskLinked = false, withLayerTransform = true, selected = false) {
   const layer: Layer = {
     id: 'l1', kind: 'image', name: 'photo', imageFile: 'photo.png',
     ...(withLayerTransform ? { transform: { x: 5, y: 6, width: 300, height: 200, rotation: 0 } } : {}),
@@ -35,7 +35,7 @@ function fixture(maskLinked = false, withLayerTransform = true) {
     activeLayerId: layer.id,
     assets: new Map(),
     activeLayer: () => manifest.layers[0],
-    selectionIds: () => [] as string[],
+    selectionIds: () => (selected ? [layer.id] : []) as string[],
     snapshot: () => JSON.stringify(doc.manifest),
     pushManifestHistory: (_before: string, label: string) => history.push(label),
     recompose: () => { recomposes++; },
@@ -103,12 +103,17 @@ await test('cancel restores the mask rect and leaves the layer alone', () => {
   assert(!f.tools.transforming, 'cancel did not leave transform mode');
 });
 
-await test('a linked mask never turns Free Transform into a layer transform', () => {
-  const f = fixture(true);
-  const original = JSON.stringify(f.layer.transform);
+await test('a linked mask under the mask target transforms the layer, as without the mask target', () => {
+  const f = fixture(true, true, true); // the layer is selected, as it is when its mask is the paint target
   f.tools.setTool('transform');
-  assert(!f.tools.transforming, 'a linked mask entered transform mode');
-  assert(JSON.stringify(f.layer.transform) === original, 'the linked-mask transform changed the layer');
+  assert(f.tools.transforming, 'Free Transform did not open on the layer');
+  // a press in the layer box moves the layer; the linked mask goes with it
+  f.tools.pointerDown(150, 120, 0, { ctrl: false });
+  f.tools.pointerMove(170, 140, { shift: false, alt: false });
+  f.tools.pointerUp();
+  assert(f.layer.transform?.x === 25 && f.layer.transform?.y === 26, `the layer is at ${JSON.stringify(f.layer.transform)}`);
+  assert(f.layer.mask?.maskPlacement === undefined, 'a linked mask grew a placement of its own');
+  assert(f.history.at(-1) === '变换图层', `history label ${f.history.at(-1)}`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

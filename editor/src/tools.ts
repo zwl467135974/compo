@@ -176,13 +176,12 @@ export class Tools {
 
   enterTransform(): void {
     // Mask-target transform owns the unlinked mask's document-space rect. It
-    // works even when the layer itself has no transform, and never falls
-    // through to moving the layer by accident.
-    if (this.moveMaskOnly) {
-      if (!this.maskTransformTarget()) {
-        this.onStatus('先选择一个未链接且有独立位置的蒙版');
-        return;
-      }
+    // works even when the layer itself has no transform. A linked mask moves
+    // with its layer, so under it Free Transform is the layer's own — the
+    // path below, as it is without the mask target (Compositor: maskAlone =
+    // isMaskSelected && !isLinked). Until 2026-12-08 it was refused here with
+    // a status line.
+    if (this.maskTransformTarget()) {
       this.mode = 'transform';
       this.inTransform = true;
       this.drag = null;
@@ -401,12 +400,12 @@ export class Tools {
     return layer.mask.maskPlacement ?? null;
   }
 
-  /** The rect Free Transform is currently editing. `mask` is true for an
-   *  unlinked mask; those are axis-aligned and cannot rotate. */
+  /** The rect Free Transform is currently editing: the unlinked mask's under
+   *  the mask target (`mask` is true; those are axis-aligned and cannot
+   *  rotate), else the layer's — a linked mask goes with its layer. */
   private transformBox(): { x: number; y: number; w: number; h: number; cx: number; cy: number; rotation: number; mask: boolean } | null {
     const mask = this.maskTransformTarget();
-    if (this.moveMaskOnly) {
-      if (!mask) return null;
+    if (mask) {
       return { x: mask.x, y: mask.y, w: mask.width, h: mask.height, cx: mask.x + mask.width / 2, cy: mask.y + mask.height / 2, rotation: 0, mask: true };
     }
     const layer = this.doc.activeLayer();

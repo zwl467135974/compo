@@ -13,10 +13,10 @@
  * Mask placement: image-layer masks are linked (they follow the layer
  * transform); adjustment-layer masks stretch to the full canvas.
  */
-import { applyAdjustment, isSpatialAdjustment } from './adjustments.js';
+import { applyAdjustment } from './adjustments.js';
 import { applyEffectsSplit } from './effects.js';
 import { throwIfCancelled } from './cancel.js';
-import type { BlendMode, Layer, Manifest } from './types.js';
+import type { Adjustment, BlendMode, Layer, Manifest } from './types.js';
 
 /** A document-space rectangle; renderTo can repaint only this. */
 export interface RenderRect { x: number; y: number; w: number; h: number }
@@ -985,10 +985,25 @@ export function applyAdjustmentLayer(
  *  adjustments) over a persistent flatten cache. compose() uses a fresh
  *  instance; the editor's live compositor reuses one and invalidates
  *  targeted layers. */
-/** The region path is only correct for per-pixel adjustments with no clip
- *  and normal blending; everything else keeps the full canvas. Masked
- *  adjustments take the region path too: their mask luma is a full-canvas
- *  plane, sliced to the rect before the strength mix. */
+/** The adjustments a rect can be evaluated on alone: each pixel from its own
+ *  value, whatever the plane's size or the pixel's place in it. Every other
+ *  type reads its neighbours (the blurs, bloom, sharpen, the denoisers,
+ *  camera-raw's shadows), is built from the whole plane's statistics
+ *  (camera-raw), or counts from the plane's origin and size (the vignettes,
+ *  scanlines, halftone, dither, grain, add-noise) — on a rect alone it
+ *  answers for a picture the size of the rect, and a stroke under it showed
+ *  those bytes until the next full recompose. A type not named here keeps
+ *  the full canvas: a new one is slow before it is wrong.
+ *  test/compose-region.test.ts holds this list against every type there is. */
+const RECT_ADJUSTMENT_TYPES: ReadonlySet<Adjustment['type']> = new Set<Adjustment['type']>([
+  'black-white', 'brightness-contrast', 'calibration', 'channel-mixer', 'color-balance', 'curves',
+  'defringe', 'exposure', 'gradient-map', 'hue-saturation', 'invert', 'levels', 'photo-filter',
+  'posterize', 'selective-color', 'threshold', 'tonal-contrast', 'vibrance',
+]);
+/** The region path is only correct for an adjustment a rect can be evaluated
+ *  on alone, with no clip and normal blending; everything else keeps the full
+ *  canvas. Masked adjustments take the region path too: their mask luma is a
+ *  full-canvas plane, sliced to the rect before the strength mix. */
 function needsFullCanvasRender(manifest: Manifest): boolean {
   for (const layer of manifest.layers) {
     if (layer.visible === false) continue;
@@ -996,7 +1011,7 @@ function needsFullCanvasRender(manifest: Manifest): boolean {
     if (layer.kind !== 'adjustment' || !layer.adjustment) continue;
     if ((layer.blendMode ?? 'normal') !== 'normal') return true;
     if (layer.clipTo) return true;
-    if (isSpatialAdjustment(layer.adjustment)) return true;
+    if (!RECT_ADJUSTMENT_TYPES.has(layer.adjustment.type)) return true;
   }
   return false;
 }
