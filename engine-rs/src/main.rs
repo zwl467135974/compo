@@ -973,9 +973,8 @@ fn main() {
         let mpath = dir.join("manifest.json");
         let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
         let m: Manifest = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
-        let bytes = export_psd_bytes(&m, &dir);
-        fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
-        println!("{} ({} bytes)", out.display(), bytes.len());
+        let bytes_written = export_psd_to_file(&m, &dir, &out);
+        println!("{} ({} bytes)", out.display(), bytes_written);
         return;
     }
     if cmd == "__psd" {
@@ -1202,11 +1201,13 @@ pub fn render_project_pub(dir: &Path) -> (u32, u32, Vec<u8>) {
     render_project(dir)
 }
 
-/// The export-psd walk (psd-write.ts buildTree): groups become divider
+/// Streaming export-psd walk (psd-write.ts buildTree): groups become divider
 /// records, adjustment layers write the live records PSD itself has (the
-/// rest bake), image layers flatten (transform/mask/clip/effects baked) and
-/// crop to ink bounds, the composite is the project's own render.
-fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
+/// rest bake), image layers flatten ONE AT A TIME, pack their 4 RLE channels
+/// directly from the premultiplied unit into a sequential temp spill file
+/// (dropping each layer's pixels immediately), stream headers + spill straight
+/// into the output file, then render and stream the composite row-by-row.
+fn export_psd_to_file(m: &Manifest, dir: &Path, out: &Path) -> u64 {
     let (w, h) = (m.canvas.width as usize, m.canvas.height as usize);
     let ctx = tree::TreeCtx {
         layers: &m.layers,
@@ -1221,15 +1222,32 @@ fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
         baked_adjustments: vec![],
         skipped: vec![],
     };
-    let mut recs: Vec<psd::write::ExportRec> = Vec::new();
+    let mut spill = psd::write::ChannelSpill::create()
+        .unwrap_or_else(|e| fail(&format!("psd channel spill: {e}")));
+    let mut recs: Vec<psd::write::StagedRec> = Vec::new();
+    let mut row_scratch: Vec<u8> = Vec::new();
+    let mut chan_scratch: Vec<u8> = Vec::new();
+
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         layers: &[Layer],
         parent: Option<&str>,
         inherited_hidden: bool,
         ctx: &tree::TreeCtx,
-        recs: &mut Vec<psd::write::ExportRec>,
+        recs: &mut Vec<psd::write::StagedRec>,
         report: &mut psd::write::ExportReport,
+        spill: &mut psd::write::ChannelSpill,
+        row_scratch: &mut Vec<u8>,
+        chan_scratch: &mut Vec<u8>,
     ) {
+        let empty = [0u8, 0u8];
+        let push_empty = |spill: &mut psd::write::ChannelSpill| -> [u32; 4] {
+            let mut lens = [0u32; 4];
+            for slot in &mut lens {
+                *slot = spill.push(&empty).unwrap_or_else(|e| fail(&format!("psd spill write: {e}")));
+            }
+            lens
+        };
         for layer in layers.iter().filter(|l| l.parent_id.as_deref() == parent) {
             let name = layer.name.clone().unwrap_or_else(|| layer.id.clone());
             let hidden = inherited_hidden || layer.visible == Some(false);
@@ -1237,28 +1255,31 @@ fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
             let opacity = layer.opacity;
             let clipping = layer.clip_to.is_some();
             if layer.is_group {
-                // bounding divider, children, then the open group record
-                recs.push(psd::write::ExportRec {
+                let chan_lens = push_empty(spill);
+                recs.push(psd::write::StagedRec {
                     name: "</Layer group>".into(),
                     kind: psd::write::RecKind::Divider(3),
-                    left: 0, top: 0,
+                    left: 0, top: 0, right: 0, bottom: 0,
+                    has_pixels: false,
                     opacity: 1.0,
                     blend_sig: "norm",
                     hidden,
                     clipping: false,
-                    pixels: None,
+                    chan_lens,
                     blocks: vec![],
                 });
-                walk(layers, Some(&layer.id), hidden, ctx, recs, report);
-                recs.push(psd::write::ExportRec {
+                walk(layers, Some(&layer.id), hidden, ctx, recs, report, spill, row_scratch, chan_scratch);
+                let chan_lens = push_empty(spill);
+                recs.push(psd::write::StagedRec {
                     name,
                     kind: psd::write::RecKind::Divider(1),
-                    left: 0, top: 0,
+                    left: 0, top: 0, right: 0, bottom: 0,
+                    has_pixels: false,
                     opacity,
                     blend_sig: blend,
                     hidden,
                     clipping,
-                    pixels: None,
+                    chan_lens,
                     blocks: vec![],
                 });
                 continue;
@@ -1267,15 +1288,17 @@ fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
                 let live = layer.adjustment.as_ref().filter(|a| psd::write::adjustment_live(a));
                 match live.and_then(psd::write::adjustment_blocks) {
                     Some(blocks) => {
-                        recs.push(psd::write::ExportRec {
+                        let chan_lens = push_empty(spill);
+                        recs.push(psd::write::StagedRec {
                             name,
                             kind: psd::write::RecKind::Adjustment,
-                            left: 0, top: 0,
+                            left: 0, top: 0, right: 0, bottom: 0,
+                            has_pixels: false,
                             opacity,
                             blend_sig: blend,
                             hidden,
                             clipping,
-                            pixels: None,
+                            chan_lens,
                             blocks,
                         });
                     }
@@ -1289,11 +1312,6 @@ fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
                 continue;
             }
             let flattened = if layer.clip_to.is_some() && tree::clips_fold_shape(layer, ctx) {
-                // a clip child of the fold shape exports its OWN pixels: the
-                // re-import flags every PSD clip child clipFold and folds it
-                // into the base, which then reproduces the source render — a
-                // coverage-baked export would count the base's edge alpha
-                // twice (the round-trip gate's clip-effects fixture)
                 let mut bare = layer.clone();
                 bare.clip_to = None;
                 tree::flatten_layer_full(&bare, ctx, &mut Vec::new())
@@ -1304,7 +1322,6 @@ fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
                 report.skipped.push(name);
                 continue;
             };
-            // ink bounds within the unit rect (document-absolute for export)
             let (bw, bh) = (unit.bw, unit.bh);
             let (mut bl, mut bt, mut br, mut bb) = (bw as i64, bh as i64, -1i64, -1i64);
             for (i, p) in unit.body.chunks_exact(4).enumerate() {
@@ -1323,44 +1340,61 @@ fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
             }
             let cw = (br - bl + 1) as usize;
             let ch = (bb - bt + 1) as usize;
-            // the unit body is the PM store — the PSD wants straight RGBA
-            // (the PNG encoder's U_enc applied per pixel)
-            let mut px = vec![0u8; cw * ch * 4];
-            for y in 0..ch {
-                for x in 0..cw {
-                    let si = (((bt + y as i64) as usize) * bw + bl as usize + x) * 4;
-                    let di = (y * cw + x) * 4;
-                    let a = unit.body[si + 3];
-                    px[di] = sk_uenc(a, unit.body[si]);
-                    px[di + 1] = sk_uenc(a, unit.body[si + 1]);
-                    px[di + 2] = sk_uenc(a, unit.body[si + 2]);
-                    px[di + 3] = a;
-                }
+            let mut chan_lens = [0u32; 4];
+            for (slot, off) in [3usize, 0, 1, 2].into_iter().enumerate() {
+                psd::write::pack_channel_from_pm(
+                    &unit.body,
+                    bw,
+                    bl as usize,
+                    bt as usize,
+                    cw,
+                    ch,
+                    off,
+                    sk_uenc,
+                    row_scratch,
+                    chan_scratch,
+                );
+                chan_lens[slot] = spill.push(chan_scratch)
+                    .unwrap_or_else(|e| fail(&format!("psd spill write: {e}")));
             }
+            let left = (unit.x0 + bl) as i32;
+            let top = (unit.y0 + bt) as i32;
+            drop(unit);
             report.layers_written += 1;
-            let blocks = layer
-                .adjustment
-                .as_ref()
-                .and_then(psd::write::adjustment_blocks)
-                .unwrap_or_default();
-            let _ = blocks; // pixel layers never carry adjustment records
-            recs.push(psd::write::ExportRec {
+            recs.push(psd::write::StagedRec {
                 name,
                 kind: psd::write::RecKind::Pixel,
-                left: (unit.x0 + bl) as i32,
-                top: (unit.y0 + bt) as i32,
+                left,
+                top,
+                right: left + cw as i32,
+                bottom: top + ch as i32,
+                has_pixels: true,
                 opacity,
                 blend_sig: blend,
                 hidden,
                 clipping,
-                pixels: Some((cw, ch, px)),
+                chan_lens,
                 blocks: vec![],
             });
         }
     }
-    walk(&m.layers, None, false, &ctx, &mut recs, &mut report);
+    walk(&m.layers, None, false, &ctx, &mut recs, &mut report, &mut spill, &mut row_scratch, &mut chan_scratch);
+    row_scratch.clear();
+    row_scratch.shrink_to_fit();
+    chan_scratch.clear();
+    chan_scratch.shrink_to_fit();
+
+    let file = fs::File::create(out).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+    let mut dst = std::io::BufWriter::with_capacity(256 * 1024, file);
+    let layer_count_off = psd::write::write_psd_header_and_layers(&mut dst, w, h, &recs, &mut spill)
+        .unwrap_or_else(|e| fail(&format!("write psd layers: {e}")));
+    drop(spill);
+    let layer_count = recs.len();
+    drop(recs);
+
     let (_, _, composite) = render_project_manifest(m, dir);
-    psd::write::export_psd(w, h, &recs, &composite)
+    psd::write::write_psd_composite_stream(&mut dst, w, h, layer_count, layer_count_off, &composite)
+        .unwrap_or_else(|e| fail(&format!("write psd composite: {e}")))
 }
 
 /// Renders the document's animation to a GIF (render.ts renderProjectGif):

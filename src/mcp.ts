@@ -410,13 +410,12 @@ server.tool(
     const p = loadProject(projectDir);
     const name = p.root.split(/[\\/]/).pop() ?? 'export';
     const target = out ? resolve(out) : resolve(p.root, '..', `${name}.psd`);
-    const { exportPsd } = await import('./psd-write.js');
+    const { exportPsdToFile } = await import('./psd-write-node.js');
     const { preloadAssetsDeep } = await import('./render.js');
     const { createCanvas } = await import('@napi-rs/canvas');
     const { assets } = await preloadAssetsDeep(p);
-    const { bytes, report } = exportPsd(p.manifest, assets, { createCanvas } as never);
-    writeFileSync(target, bytes);
-    return JSON.stringify({ path: target, bytes: bytes.byteLength, ...report }, null, 2);
+    const { bytesWritten, report } = exportPsdToFile(p.manifest, assets, { createCanvas } as never, target);
+    return JSON.stringify({ path: target, bytes: bytesWritten, ...report }, null, 2);
   }),
 );
 

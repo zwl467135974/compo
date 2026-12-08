@@ -5717,3 +5717,26 @@ owner 用另一个工具落的三张已推送的提交（`8b5d446`、`3f5364f`�
 - **没有演练到的。** 真实数位板——笔的姿态、合并样本、橡皮端都只有合成事件覆盖；高 DPI；打包后的 Tauri 外壳；编辑器里带平滑或对称的纹理笔画、透视助手下的笔画（只有测试文件里的合成事件）；真实颜料上的混色笔（实测只核对了它的记录与历史，这条路径本身没有动）；「文件 › 导出笔画记录」的菜单动作本身（它的记录映射与卡片校验经同一个 `copyEngineStroke`，卡片那一项测试覆盖了它）。
 - **分工之下。** GLM-5.4 在一次性工作树 `scratch/dryrun-7b` 里写、测：7b-1 出补丁 `scratch/u7b/7b-1.patch`（20 个文件，+815/−119），在第二个一次性检出（`a7afdc1`）上真落一次核对（完整 diff 哈希 `92cd78cf…`）；`executor` 子代理（GLM-5.3-Flash）落地：零偏离，重建了 wasm 与原生引擎，点名的检查全绿，主树上的完整 diff 哈希一致。7b-2 出补丁 `scratch/u7b/7b-2.patch`（15 个文件，+565/−159），叠在第二个一次性检出上算合并后的完整 diff 哈希 `2e3c07d5…`；`executor` 落 7b-2：19 次工具调用、约 4.8 分钟，在点名的 `npx tsc --noEmit` 停下——`test/journal.test.ts` 新加的那一项有 3 个类型错误（`style` 的字面量类型没收窄；联合类型没先判定 `kind`），没有擅自改动，也没有暂存。这是工单的错：这几项测试加完之后只用 `tsx` 跑过（它不做类型检查），类型检查是加它们之前跑的。验收方照规矩自己修（两行）：在一次性工作树里修完、类型检查过、重出补丁，第二个一次性检出上的合并哈希随之从 `56f452e6…` 变成 `2e3c07d5…`；主树换上新补丁、暂存 15 个文件后哈希一致。工单里另有一处笔误：落补丁后的行数写成 36，实际是 34（18 + 13 + 2 + 1）。
 - **在这里跑过的。** 一次跑绿。在主树上、33 个文件都已暂存、合并哈希与第二个一次性检出一致之后：类型检查过；`npm test` **825 过 / 0 败**（91 份汇总，比单元 7a 多 15 项：`stroke-context` 3、`stroke-op` 3、`review` 1、`stroke-records` 6、`hand-strokes` 1、`journal` 1），`manual:check` 绿（111 / 111 / 113）；Rust 五项对拍全绿（ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 112/0——这一项按仓库里 `demo`、`cases`、`materials`、`test`、`docs` 下的 compo 项目逐个数，主树 43 个、一次性工作树 40 个，所以试跑里记的是 109）；`cargo test` `engine-rs` 130 + 188 + 0。
+
+## 2026-12-08——参考吸收单元 8：流式低内存 PSD 导出（TS + Rust）
+
+对标 `Compositor v1.8.2` 的 `PSDWriter.swift`（`48bc310`：一次只持有一份像素拷贝、按通道写出后立即释放）与 `PhotoCraft` 的 `psd_export` 通道落盘思路，把 TS 与 Rust 两条 PSD 导出管线改造成流式低内存写出，不改变格式版本。
+
+- **在这里量到的（单元之前，2000×1500、8 层，产出 64.7 MB PSD）。**
+  - **TS（`src/psd-write.ts` 走 `ag-psd` 整块写盘）**：`TreeRenderer.flattenedUnit` 把每层扩展到整幅画布并永久留在 `fx.memo` 里；`buildTree` 同时持有全部裁切画布与 4 倍膨胀的 RGBA 蒙版画布；`ag-psd` 再分配 96 MB 临时缓冲、从 4 KiB 翻倍扩容（返回切片背后的 `ArrayBuffer` 钉住 **128 MB**）并再拷贝整幅合成图。RSS 峰值从 245.4 MB 飙至 **1028.9 MB**（**+783.5 MB**，输出的 12.1 倍），ArrayBuffer 峰值增量 **+230.2 MB**。
+  - **Rust（`engine-rs/src/psd/write.rs` + `main.rs`）**：同时持有全部图层的未压缩裁切像素、全部 RLE 通道包、整幅合成图拷贝（`matte`）以及多次翻倍扩容的输出 `Vec<u8>`。峰值工作集 **334.8 MB**，峰值提交 **383.5 MB**（输出的 5.9 倍），耗时 **756.0 ms**。
+  - **顺带查出的编辑器缺陷**：`editor/src/main.ts` 导出 PSD 时 `createCanvas: (w, h) => document.createElement('canvas')` 漏设宽高，任何非 300×150 画布在浏览器端都会报错。
+  - **顺带查出的 Rust 写盘缺口**：旧 `engine-rs/src/psd/write.rs` 写 `luni` / `lsct` 附加块时漏写 `8BIM` + 标签名，导致 Rust 导出的分组和中文层名无法按真实分组/Unicode 名读回。
+- **落了什么（10 个文件，+1729/−268）。**
+  - **`src/compose.ts`**：`TreeRenderer` 新增 `ephemeral` 选项（导出路径仅保留被 `clipTo` / `maskSourceId` 引用的共享层，其余用完即释）与 `flattenedUnitTight`（直接返回文档坐标下的紧包围盒，不再分配整幅画布）。
+  - **`src/psd-write.ts`（双目标，零 Node 依赖）**：改写为自有流式 PSD 容器写出（仅复用 `ag-psd` 的 `infoHandlers` 序列化调整层、`TySh` 活文本、`luni`、`lsct` 等小元数据块，从不把像素交给 `ag-psd`）：逐层拍平→在紧包围盒内原地求墨边界→单通道 PackBits RLE（复用行与通道缓冲）→立即释放图层像素；蒙版通道 `-2` 直接从单字节蒙版平面编码；合成图逐行现场做白底融合（`Math.round`），零整幅拷贝。导出两个入口：`exportPsdStream`（通用 `PsdStreamSink`）与 `exportPsd`（按精确总字节数一次分配 `Uint8Array`，`backingMB === outMB`）。修复原 `BLEND_TO_PS` 中多处非 4 字节签名。
+  - **`src/psd-write-node.ts`（新）** + **`src/cli.ts`** + **`src/mcp.ts`**：Node 端 `exportPsdToFile` 用顺序临时落盘文件承载压缩后的层通道数据（256 KiB 分块回流至目标文件后立即删除，`finally` 与取消回调保证清理），并在合成图逐行写盘后 `writeAt` 回填头部通道数、层数符号与行长表；CLI `compo export-psd` 与 MCP `compo_export_psd` 均切换至此路径。
+  - **`editor/src/main.ts`**：补齐导出 PSD 时 `createCanvas` 的 `width` / `height` 赋值。
+  - **`engine-rs/src/psd/write.rs` + `engine-rs/src/main.rs`**：新增 `ChannelSpill`（`Drop` 自动清理）、`StagedRec`、`pack_channel_from_pm`（直接从预乘单元按单通道去预乘并 PackBits 编码，零裁切副本）、`write_psd_header_and_layers` 与 `write_psd_composite_stream`（逐行现场白底融合 + `Seek` 回填行长表与头字段）；`compo-rs export-psd` 改走 `BufWriter<File>` 流式直写；内存接口 `export_psd` 保留兼容并改为预估容量、逐层释放通道包、零 `matte` 拷贝；补齐 `8BIMluni` 与 `8BIMlsct` 块头。
+  - **测试与接线**：新增 `test/psd-export-stream.test.ts`（4 项：内存版与流式落盘逐字节一致含不透明/半透明画布、精确背衬缓冲、真实蒙版/剪贴/分组/活调整/烘焙调整/活文本/混合模式/越界裁切往返、非寻址 sink 一致、空文档、成功与取消后临时落盘文件清理）并接进 `package.json` `test` 链；Rust 侧新增 `psd::write::tests::streaming_matches_in_memory_export_psd_for_opaque_and_translucent`。
+- **实测对比（同一 2000×1500、8 层夹具，64.77 MB PSD）。**
+  - **TS 流式落盘（`exportPsdToFile`）**：ArrayBuffer 峰值增量 **+230.2 MB → 0.0 MB**；RSS 峰值 **1028.9 MB → 632.1 MB**（−397 MB；剩余增量来自 `@napi-rs/canvas` 原生 Skia 位图延迟回收）。
+  - **TS 内存版（`exportPsd`）**：背衬缓冲 **128.0 MB → 64.77 MB**（精确 1.0×）；ArrayBuffer 峰值增量 **+230.2 MB → +133.4 MB**；RSS 峰值 **1028.9 MB → 773.2 MB**（−258 MB）。
+  - **Rust 流式落盘（`compo-rs export-psd`）**：峰值提交 **383.5 MB → 128.0 MB**（降 3.0 倍）；峰值工作集 **334.8 MB → 132.7 MB**（降 2.5 倍）；耗时 **756.0 ms → 667.6 ms**（提速 12%）。
+- **分工与验收。** GLM-5.4 在一次性工作树 `scratch/dryrun-8` 编写、实测并产出补丁 `scratch/u8/u8.patch`（哈希 `5df502d9…` 在独立检出上一致，Vite 生产构建 1.06 s 通过）；`executor` 子代理（GLM-5.3-Flash）13 次工具调用零偏离落地主树并重建原生 `compo-rs`；验收方核对主树暂存哈希一致并跑全量闸门。
+- **在这里跑过的。** 一次跑绿：类型检查过；`npm test` **829 过 / 0 败**（92 份汇总，比单元 7b 多 4 项 `psd-export-stream`），`manual:check` 绿（111 / 111 / 113）；Rust 五项对拍全绿（ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 112/0）；`cargo test` `engine-rs` 130 + 189 + 0；`rust-export-parity` **PASS (6/6)**。

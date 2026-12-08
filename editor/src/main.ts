@@ -4033,7 +4033,7 @@ async function openExportDialog(): Promise<void> {
       void (async () => {
         const { exportPsd } = await import('../../src/psd-write.js');
         const { bytes, report } = exportPsd(doc.manifest!, doc.assets, {
-          createCanvas: (w: number, h: number) => document.createElement('canvas'),
+          createCanvas: (w: number, h: number) => Object.assign(document.createElement('canvas'), { width: w, height: h }),
         } as never);
         let bin = '';
         for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

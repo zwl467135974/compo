@@ -504,6 +504,11 @@ interface FlattenCtx {
    *  editor's live compositor and GIF export pass one; compose() doesn't,
    *  so plain renders stay deterministic on the still frame. */
   animationFrame?: (layer: Layer) => number;
+  /** one-shot export mode: retain only layers referenced by another layer
+   *  (`clipTo` / `maskSourceId`) so flattening a large stack never holds
+   *  every layer's pixels in memory at once. */
+  ephemeral?: boolean;
+  sharedIds?: Set<string>;
 }
 
 /** The file an animated layer draws at the picked frame (frame 0 = the
@@ -665,8 +670,12 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | nu
     }
     out = { body: unit, under, full };
   }
-  fx.memo.set(layer.id, out);
-  fx.sigs.set(layer.id, unitSignature(layer));
+  if (!fx.ephemeral || fx.sharedIds?.has(layer.id)) {
+    fx.memo.set(layer.id, out);
+    fx.sigs.set(layer.id, unitSignature(layer));
+  } else {
+    fx.memo.delete(layer.id);
+  }
   return out;
 }
 
@@ -1034,7 +1043,15 @@ export class TreeRenderer {
   private clipDependents: Map<string, Set<string>>;
   private regionBlocked: boolean;
 
-  constructor(manifest: Manifest, assets: AssetMap, platform: ComposePlatform, opts?: { animationFrame?: (layer: Layer) => number }) {
+  constructor(manifest: Manifest, assets: AssetMap, platform: ComposePlatform, opts?: { animationFrame?: (layer: Layer) => number; ephemeral?: boolean }) {
+    let sharedIds: Set<string> | undefined;
+    if (opts?.ephemeral) {
+      sharedIds = new Set<string>();
+      for (const l of manifest.layers) {
+        if (l.clipTo) sharedIds.add(l.clipTo);
+        if (l.maskSourceId) sharedIds.add(l.maskSourceId);
+      }
+    }
     this.fx = {
       manifest,
       assets,
@@ -1045,6 +1062,8 @@ export class TreeRenderer {
       memo: new Map(),
       sigs: new Map(),
       animationFrame: opts?.animationFrame,
+      ephemeral: opts?.ephemeral,
+      sharedIds,
     };
     this.clipDependents = clipDepsOf(manifest);
     this.regionBlocked = needsFullCanvasRender(manifest);
@@ -1076,6 +1095,16 @@ export class TreeRenderer {
     this.fx.byId = new Map(manifest.layers.map((l) => [l.id, l]));
     this.clipDependents = clipDepsOf(manifest);
     return true;
+  }
+
+  /** The layer's fully flattened unit in its tight document-space rect (no
+   *  full-canvas allocation) — for streaming exporters that trim directly. */
+  flattenedUnitTight(layerId: string): { surf: Surface; x: number; y: number; w: number; h: number } | null {
+    const layer = this.fx.byId.get(layerId);
+    if (!layer) return null;
+    const unit = flattenWithDeps(layer, this.fx)?.full;
+    if (!unit) return null;
+    return { surf: unit.surf, x: unit.x, y: unit.y, w: unit.w, h: unit.h };
   }
 
   /** The layer's fully flattened unit (effects, clip chain, mask applied) —

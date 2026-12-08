@@ -435,17 +435,16 @@ try {
       const p = loadProject(rest[0] ?? usage());
       const oIdx = rest.indexOf('-o');
       const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', 'out.psd');
-      const { exportPsd } = await import('./psd-write.js');
+      const { exportPsdToFile } = await import('./psd-write-node.js');
       const { preloadAssetsDeep } = await import('./render.js');
       const { createCanvas } = await import('@napi-rs/canvas');
       const { assets } = await preloadAssetsDeep(p);
-      const { bytes, report } = exportPsd(p.manifest, assets, { createCanvas } as never);
-      writeFileSync(out, bytes);
+      const { bytesWritten, report } = exportPsdToFile(p.manifest, assets, { createCanvas } as never, out);
       const baked = report.bakedAdjustments.length
         ? `, ${report.bakedAdjustments.length} adjustment layer(s) baked into the composite`
         : '';
       const skipped = report.skipped.length ? `, skipped (no pixels): ${report.skipped.join(', ')}` : '';
-      console.log(`${out} (${bytes.byteLength} bytes, ${report.layersWritten} layer(s)${baked}${skipped})`);
+      console.log(`${out} (${bytesWritten} bytes, ${report.layersWritten} layer(s)${baked}${skipped})`);
       break;
     }
     case 'cmyk': {
