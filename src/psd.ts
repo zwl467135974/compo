@@ -354,7 +354,10 @@ export function remapTextCoverage(canvas: { width: number; height: number; getCo
  *  through Photoshop's layer-style pipeline, where the stored grid alpha
  *  already matches the composite — the curve applies to unstyled text only
  *  (styled real file measured: identity beats the curve by 0.5 mean). */
-export function remapTextCoverageForLayer(layer: { text?: unknown; effects?: unknown }, canvas: { width: number; height: number; getContext: (id: '2d') => CanvasRenderingContext2D | null }): void {
+export function remapTextCoverageForLayer(
+  layer: { text?: unknown; effects?: unknown; blendMode?: string; opacity?: number },
+  canvas: { width: number; height: number; getContext: (id: '2d') => CanvasRenderingContext2D | null },
+): void {
   if ((layer as { text?: unknown }).text === undefined) return;
   const e = (layer as { effects?: Record<string, unknown> }).effects;
   if (e) {
@@ -363,7 +366,55 @@ export function remapTextCoverageForLayer(layer: { text?: unknown; effects?: unk
         : v != null && (v as { enabled?: boolean }).enabled !== false);
     if (enabled) return;
   }
+  // Non-normal blend or partial opacity uses exact gamma-1.45 blending in the
+  // compositor (`blendTextGamma`), so skip the 1D alpha-remap approximation.
+  const mode = layer.blendMode ?? 'normal';
+  const op = layer.opacity ?? 1;
+  if (mode !== 'normal' || op < 1) return;
   remapTextCoverage(canvas);
+}
+
+/** Maps PSD `blendingRanges` onto compo's `layer.blendIf` when non-default. */
+function mapBlendingRanges(child: PsdLayer): Layer['blendIf'] | undefined {
+  const br = (child as {
+    blendingRanges?: {
+      compositeGrayBlendSource?: number[];
+      compositeGraphBlendDestinationRange?: number[];
+      ranges?: Array<{ sourceRange?: number[]; destRange?: number[] }>;
+    };
+  }).blendingRanges;
+  if (!br) return undefined;
+  const isDefault = (r?: number[]): boolean =>
+    !r || r.length < 4 || (r[0] === 0 && r[1] === 0 && r[2] === 255 && r[3] === 255);
+  const toRange = (r?: number[]): { black?: number; white?: number; feather?: number } | undefined => {
+    if (isDefault(r)) return undefined;
+    const b0 = Math.min(250, Math.max(0, Math.round(r![0])));
+    const b1 = Math.min(255, Math.max(b0, Math.round(r![1])));
+    const w1 = Math.min(255, Math.max(5, Math.round(r![3])));
+    const w0 = Math.min(w1, Math.max(0, Math.round(r![2])));
+    const feather = Math.max(b1 - b0, w1 - w0);
+    const out: { black?: number; white?: number; feather?: number } = {};
+    if (b0 > 0) out.black = b0;
+    if (w1 < 255) out.white = w1;
+    if (feather > 0) out.feather = Math.min(255, feather);
+    return Object.keys(out).length ? out : undefined;
+  };
+  const gThis = toRange(br.compositeGrayBlendSource);
+  const gUnder = toRange(br.compositeGraphBlendDestinationRange);
+  if (gThis || gUnder) {
+    return { ...(gThis ? { this: gThis } : {}), ...(gUnder ? { under: gUnder } : {}) };
+  }
+  const chNames = ['red', 'green', 'blue'] as const;
+  for (let i = 0; i < 3; i++) {
+    const cr = br.ranges?.[i];
+    if (!cr) continue;
+    const cThis = toRange(cr.sourceRange);
+    const cUnder = toRange(cr.destRange);
+    if (cThis || cUnder) {
+      return { channel: chNames[i], ...(cThis ? { this: cThis } : {}), ...(cUnder ? { under: cUnder } : {}) };
+    }
+  }
+  return undefined;
 }
 
 /** Maps an ag-psd adjustment (levl/curv/hue2/… descriptors) onto the compo
@@ -1309,6 +1360,10 @@ export async function convertPsd(
       else if (child.blendMode && !blend) report.notes.push(`图层 "${child.name}" 的混合模式 "${child.blendMode}" 映射为 normal`);
       layer.effects = mapEffects(child, droppedEffects);
       attachPatternOverlay(child, layer, id);
+      if (!layer.effects) {
+        const bi = mapBlendingRanges(child);
+        if (bi) layer.blendIf = bi;
+      }
       const left = child.left ?? 0;
       const top = child.top ?? 0;
       if (left !== 0 || top !== 0 || raster.width !== psd.width || raster.height !== psd.height) {

@@ -5740,3 +5740,27 @@ owner 用另一个工具落的三张已推送的提交（`8b5d446`、`3f5364f`�
   - **Rust 流式落盘（`compo-rs export-psd`）**：峰值提交 **383.5 MB → 128.0 MB**（降 3.0 倍）；峰值工作集 **334.8 MB → 132.7 MB**（降 2.5 倍）；耗时 **756.0 ms → 667.6 ms**（提速 12%）。
 - **分工与验收。** GLM-5.4 在一次性工作树 `scratch/dryrun-8` 编写、实测并产出补丁 `scratch/u8/u8.patch`（哈希 `5df502d9…` 在独立检出上一致，Vite 生产构建 1.06 s 通过）；`executor` 子代理（GLM-5.3-Flash）13 次工具调用零偏离落地主树并重建原生 `compo-rs`；验收方核对主树暂存哈希一致并跑全量闸门。
 - **在这里跑过的。** 一次跑绿：类型检查过；`npm test` **829 过 / 0 败**（92 份汇总，比单元 7b 多 4 项 `psd-export-stream`），`manual:check` 绿（111 / 111 / 113）；Rust 五项对拍全绿（ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 112/0）；`cargo test` `engine-rs` 130 + 189 + 0；`rust-export-parity` **PASS (6/6)**。
+
+## 2026-12-08——参考吸收单元 9：PSD 语料精度对拍与 Blend-If 导入（TS + Rust）
+
+对标 `PhotoCraft` 的 `crates/compose/src/adjust/color.rs`、`crates/compose/src/psblend.rs`（`TEXT_GAMMA = 1.45`）并在 258 份 Photoshop 语料（`../photocraft-corpus`，固定提交 `b2e1dcb`）上逐项实测，把 TS 与 Rust 两端的四处 PSD 渲染/导入精度缺口一次对齐，不升格式版本。
+
+- **基线实测（`c3d20e5`）。** TS 引擎 **221 / 258**（37 份未通过），Rust 原生引擎 **209 / 258**。主要可收口失分项：
+  - `selective-color` 在相对模式下把单色滑块与黑滑块直接相加再乘以油墨量，导致 `rgb8`（mean 1.07 / max 11）、`rgb16`（1.16 / 11）、`cmyk8`（1.42 / 11）、`cmyk16`（1.46 / 11）4 份语料在低亮度蓝区全偏 11/255。
+  - `applyAdjustment` 对 32-bit 线性文档（`canvas.linear: true`）先把 8-bit 视图缓冲量化到 8-bit 线性整数再调核，且 `hue-saturation` / `photo-filter` / `black-white` 缺少 32-bit HDR 公式（`rgb32/hue-saturation` mean 9.76 / max 70、`hue-saturation-colorize` 1.40、`black-white-tint` 4.93、`photo-filter` 3.08）。
+  - `text/text-on-gradient-blend-multiply.psd`（mean 1.34 / p98 24 / max 24）：`TEXT_COVERAGE` 1D 透明映射曲线只改半透明边缘，无法处理非 normal 混合与半透明字内像素的 Photoshop 伽马 1.45 混合（`Blend Text Colors Using Gamma`）。
+  - TS 与 Rust 合成器均已支持 `layer.blendIf`，但两端 PSD 导入器未将 `blendingRanges` 映射为 `layer.blendIf`（Rust `psd/mod.rs` 原先直接跳过该段）。
+- **落了什么（11 个文件，+742/−45）。**
+  - **`src/adjustments.ts` + `engine-rs/src/adjustments.rs`**：
+    - `selective-color` 相对模式改为顺序叠算：先施加单色滑块并钳位油墨到 `[0, 1]`，再在其结果上施加黑滑块并钳位到 `[0, 1]`，最后乘以范围权重。
+    - `applyAdjustment` 的 `linear: true` 直通集合加入 `hue-saturation`、`photo-filter`、`black-white`（直接在 `f64` 内做 gamma-2.2 `viewToLin` / `linToView`，消除 8-bit 线性量化损失）；`hue-saturation` 实现 Photoshop 32-bit HDR 饱和度因子（`hdrSaturationFactor` 绕亮度缩放色度，不提前截断）与 32-bit Colorize 饱和度系数 `1 − |lightness|`；`black-white` 32-bit 着色改用高亮不截断的 `setLum`。
+  - **`src/compose.ts` + `engine-rs/src/blend.rs` + `engine-rs/src/tree.rs` + `src/psd.ts` + `engine-rs/src/psd/convert.rs`**：
+    - 新增 `blendTextGamma` / `composite_text_gamma`（`TEXT_GAMMA = 1.45`，在 `srgbToLin(v)^(1/1.45)` 空间内混合背景、源色与混合结果），用于无效果、无 `blendIf`、非 normal 或不透明度 `< 1` 的可分离模式文字层；两端 `remapTextCoverageForLayer` / `pixels_to_rgba8` 在该分支跳过 1D 透明曲线重映射。
+  - **`src/psd.ts` + `engine-rs/src/psd/{model,mod,convert}.rs`**：
+    - Rust 解析层记录中的 `blendingRanges`（复合灰 + R/G/B 通道源/目标四元组），TS 与 Rust 按同一规则将非默认范围映射至 `layer.blendIf`（无效果的普通图像层，边界与 `loader.ts` 校验一致，默认范围保持省略）。
+  - **测试与接线**：新增 `test/psd-oracle-precision.test.ts`（4 项：Selective Color 相对顺序叠算、32-bit 线性 Hue/Sat 与 Colorize、Multiply 70% 文字伽马 1.45 混合、PSD `blendingRanges` → `layer.blendIf` 导入）并接进 `package.json` `test` 链。
+- **语料对拍结果（258 份 Photoshop 语料，`b2e1dcb`）。**
+  - **TS 引擎**：**221 / 258 → 228 / 258**（**+7 份转绿、0 回退**）：`rgb8/selective-color`（1.07 → 0.13）、`rgb16/selective-color`（1.16 → 0.17，`rgb16` 达 **19/19**）、`cmyk8/selective-color`、`cmyk16/selective-color`、`rgb32/hue-saturation`（9.76 → 0.33）、`rgb32/hue-saturation-colorize`（1.40 → 0.19）、`text/text-on-gradient-blend-multiply`（1.34 → PASS，`text` 达 **66/67**）；`rgb32/black-white-tint` 由 4.93 降至 1.21、`rgb32/photo-filter` 由 3.08 降至 2.84。
+  - **Rust 原生引擎**：**209 / 258 → 214 / 258**（**+5 份转绿、0 回退**；`rgb16` 19/19、`text-on-gradient-blend-multiply` 1/1）。
+- **分工与验收。** GLM-5.4 在一次性工作树 `scratch/dryrun-9` 编写、对拍并产出补丁 `scratch/u9/u9.patch`（哈希 `51b82753…` 在独立检出上一致）；`executor` 子代理（GLM-5.3-Flash）落地主树并重建 `compo-rs`；验收方核对主树暂存哈希一致并跑全量闸门。
+- **在这里跑过的。** 全量闸门一次跑绿：类型检查过，`npm test` 833 过 / 0 败（93 份汇总，+4 项 `psd-oracle-precision`），`manual:check` 绿（111 / 111 / 113），Rust 五项对拍全绿（ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 112/0），`cargo test` 130 + 189 + 0，`rust-psd-parity` PASS，`rust-export-parity` PASS (6/6)，TS 语料 228/258（+7、0 回退），Rust 语料 214/258（+5、0 回退）

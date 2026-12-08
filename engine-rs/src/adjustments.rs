@@ -1143,7 +1143,7 @@ pub fn apply_adjustment(
     }
     let ty = adj.get("type").and_then(|v| v.as_str()).unwrap_or("");
     if linear {
-        let encoded_lut = matches!(ty, "exposure" | "levels" | "brightness-contrast")
+        let encoded_lut = matches!(ty, "exposure" | "levels" | "brightness-contrast" | "hue-saturation" | "photo-filter" | "black-white")
             || (ty == "curves" && adj.get("channels").is_none());
         if encoded_lut {
             apply_kernel(data, adj, strength, w, h, true, gray);
@@ -1380,6 +1380,82 @@ fn apply_kernel(
             let colorize = adj.get("colorize").and_then(|v| v.as_bool()).unwrap_or(false);
             let ds = clamp(saturation / 100.0, -1.0, 1.0);
             let dl = clamp(lightness / 100.0, -1.0, 1.0);
+            if linear {
+                let hdr_sat_factor = |s: f64| -> f64 {
+                    if s <= 0.0 {
+                        1.0 - (-s * 256.0 + 1e-4).floor() / 256.0
+                    } else {
+                        let steps = (s * 254.0 + 1e-4).floor() as u32;
+                        (65280u32 / 255u32.saturating_sub(steps).max(1)).min(32767) as f64 / 256.0
+                    }
+                };
+                let hue_rgb = |hh: f64, lo: f64, hi: f64| -> [f64; 3] {
+                    let h6 = hh.rem_euclid(1.0) * 6.0;
+                    let c = hi - lo;
+                    let x = c * (1.0 - ((h6 % 2.0) - 1.0).abs());
+                    if h6 < 1.0 {
+                        [hi, lo + x, lo]
+                    } else if h6 < 2.0 {
+                        [lo + x, hi, lo]
+                    } else if h6 < 3.0 {
+                        [lo, hi, lo + x]
+                    } else if h6 < 4.0 {
+                        [lo, lo + x, hi]
+                    } else if h6 < 5.0 {
+                        [lo + x, lo, hi]
+                    } else {
+                        [hi, lo, lo + x]
+                    }
+                };
+                let lighten_lin = |v: f64| if dl > 0.0 { v + (1.0 - v) * dl } else { v * (1.0 + dl) };
+                if colorize {
+                    let sat = ds.abs() * (1.0 - dl.abs());
+                    let hh = hue.rem_euclid(360.0) / 360.0;
+                    for p in data.chunks_exact_mut(4) {
+                        let lr = view_to_lin(p[0] as f64 / 255.0);
+                        let lg = view_to_lin(p[1] as f64 / 255.0);
+                        let lb = view_to_lin(p[2] as f64 / 255.0);
+                        let ll0 = (lr.max(lg).max(lb) + lr.min(lg).min(lb)) * 0.5;
+                        let ll = lighten_lin(ll0);
+                        let ch = (1.0 - (2.0 * ll - 1.0).abs()) * sat;
+                        let out = hue_rgb(hh, ll - ch * 0.5, ll + ch * 0.5);
+                        for c in 0..3 {
+                            let v = lin_to_view(clamp(out[c], 0.0, 1.0)) * 255.0;
+                            p[c] = ties_even_u8_f64(p[c] as f64 + (v - p[c] as f64) * strength);
+                        }
+                    }
+                    return;
+                }
+                let sf = hdr_sat_factor(ds);
+                let dh = hue / 360.0;
+                for p in data.chunks_exact_mut(4) {
+                    let r = lighten_lin(view_to_lin(p[0] as f64 / 255.0));
+                    let g = lighten_lin(view_to_lin(p[1] as f64 / 255.0));
+                    let b = lighten_lin(view_to_lin(p[2] as f64 / 255.0));
+                    let mx = r.max(g).max(b);
+                    let mn = r.min(g).min(b);
+                    let ll = (mx + mn) * 0.5;
+                    let delta = mx - mn;
+                    let hh = if delta > 0.0 {
+                        (if mx == r {
+                            (g - b) / delta + if g < b { 6.0 } else { 0.0 }
+                        } else if mx == g {
+                            (b - r) / delta + 2.0
+                        } else {
+                            (r - g) / delta + 4.0
+                        }) / 6.0
+                    } else {
+                        0.0
+                    };
+                    let d2 = delta * sf;
+                    let out = hue_rgb(hh + dh, ll - d2 * 0.5, ll + d2 * 0.5);
+                    for c in 0..3 {
+                        let v = lin_to_view(clamp(out[c], 0.0, 1.0)) * 255.0;
+                        p[c] = ties_even_u8_f64(p[c] as f64 + (v - p[c] as f64) * strength);
+                    }
+                }
+                return;
+            }
             let lighten = |v: f64| if dl > 0.0 { v + (255.0 - v) * dl } else { v * (1.0 + dl) };
             for p in data.chunks_exact_mut(4) {
                 if colorize {
@@ -1536,13 +1612,17 @@ fn apply_kernel(
                     }
                     for ch in 0..3 {
                         let ink = 1.0 - c[ch];
-                        let raw = a[ch] + a[3];
                         let d = if relative {
-                            raw * ink
-                        } else if raw > 0.0 {
-                            raw * (2.0 * (1.0 - ink)).min(1.0)
+                            let ink1 = clamp(ink + a[ch] * ink, 0.0, 1.0);
+                            let ink2 = clamp(ink1 + a[3] * ink1, 0.0, 1.0);
+                            ink2 - ink
                         } else {
-                            raw * (2.0 * ink).min(1.0)
+                            let raw = a[ch] + a[3];
+                            if raw > 0.0 {
+                                raw * (2.0 * (1.0 - ink)).min(1.0)
+                            } else {
+                                raw * (2.0 * ink).min(1.0)
+                            }
                         };
                         delta[ch] += d * wr;
                     }
@@ -1585,10 +1665,14 @@ fn apply_kernel_rest(
                 f_of(Some(adj), "density") / 100.0,
                 adj.get("preserveLuminosity").and_then(|v| v.as_bool()) != Some(false),
             );
+            let mut lin_lut = [0.0f64; 256];
+            for (v, o) in lin_lut.iter_mut().enumerate() {
+                *o = view_to_lin(v as f64 / 255.0);
+            }
             for p in data.chunks_exact_mut(4) {
-                let c = [p[0] as f64 / 255.0, p[1] as f64 / 255.0, p[2] as f64 / 255.0];
+                let c = [lin_lut[p[0] as usize], lin_lut[p[1] as usize], lin_lut[p[2] as usize]];
                 for r in 0..3 {
-                    let v = clamp(m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2], 0.0, 1.0) * 255.0;
+                    let v = lin_to_view(clamp(m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2], 0.0, 1.0)) * 255.0;
                     p[r] = ties_even_u8_f64(p[r] as f64 + (v - p[r] as f64) * strength);
                 }
             }
@@ -1691,6 +1775,49 @@ fn apply_kernel_rest(
                 f_of(Some(adj), "green"),
                 f_of(Some(adj), "blue"),
             );
+            if linear {
+                let mut lin_lut = [0.0f64; 256];
+                for (v, o) in lin_lut.iter_mut().enumerate() {
+                    *o = view_to_lin(v as f64 / 255.0);
+                }
+                let t = tint.map(|c| [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0]);
+                let tl = t.map(|c| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]).unwrap_or(0.0);
+                for p in data.chunks_exact_mut(4) {
+                    let (r, g, b) = (lin_lut[p[0] as usize], lin_lut[p[1] as usize], lin_lut[p[2] as usize]);
+                    let gray = if let Some(sx) = six {
+                        let max = r.max(g).max(b);
+                        let min = r.min(g).min(b);
+                        let mid = r + g + b - max - min;
+                        let primary = if r >= g && r >= b { 0 } else if g >= b { 2 } else { 4 };
+                        let secondary = if b <= r && b <= g { 1 } else if r <= g { 3 } else { 5 };
+                        clamp(min + (mid - min) * sx[secondary] + (max - mid) * sx[primary], 0.0, 16.0)
+                    } else {
+                        clamp(r * r_w + g * g_w + b * b_w, 0.0, 16.0)
+                    };
+                    let mut out = [gray; 3];
+                    if let Some(tc) = t {
+                        let d = gray - tl;
+                        out = [tc[0] + d, tc[1] + d, tc[2] + d];
+                        let mn = out[0].min(out[1]).min(out[2]);
+                        if mn < 0.0 {
+                            let ll = 0.3 * out[0] + 0.59 * out[1] + 0.11 * out[2];
+                            let dd = ll - mn;
+                            if ll > 0.0 && dd > 0.0 {
+                                for c in &mut out {
+                                    *c = ll + ((*c - ll) * ll) / dd;
+                                }
+                            } else {
+                                out = [ll; 3];
+                            }
+                        }
+                    }
+                    for ch in 0..3 {
+                        let v = lin_to_view(clamp(out[ch], 0.0, 1.0)) * 255.0;
+                        p[ch] = ties_even_u8_f64(p[ch] as f64 + (v - p[ch] as f64) * strength);
+                    }
+                }
+                return;
+            }
             for p in data.chunks_exact_mut(4) {
                 let gray;
                 if let Some(sx) = six {

@@ -574,3 +574,66 @@ pub fn custom(acc: &mut [u8], s: [u8; 4], layer_alpha: f64, mode: Mode, x: i64, 
     acc[2] = crate::sk_p(out[2], ao8);
     acc[3] = ao8;
 }
+
+/// Photoshop's "Blend Text Colors Using Gamma" (1.45): separable blend modes
+/// for unstyled text layers at non-normal blend or partial opacity (mirrors
+/// compose.ts `blendTextGamma`).
+pub fn is_text_gamma_mode(mode: Mode) -> bool {
+    !matches!(
+        mode,
+        Mode::Dissolve
+            | Mode::DarkerColor
+            | Mode::LighterColor
+            | Mode::Hue
+            | Mode::Saturation
+            | Mode::ColorMode
+            | Mode::Luminosity
+    )
+}
+
+#[inline]
+fn text_encode(v: f64) -> f64 {
+    let c = v.clamp(0.0, 1.0);
+    let lin = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    lin.powf(1.0 / 1.45)
+}
+
+#[inline]
+fn text_decode(v: f64) -> f64 {
+    let lin = v.max(0.0).powf(1.45);
+    if lin <= 0.0031308 { lin * 12.92 } else { 1.055 * lin.powf(1.0 / 2.4) - 0.055 }
+}
+
+pub fn composite_text_gamma(acc: &mut [u8], s: [u8; 4], layer_alpha: f64, mode: Mode) {
+    let sa = s[3];
+    let a = sa as f64 / 255.0 * layer_alpha;
+    if a <= 0.0 {
+        return;
+    }
+    let ss = [crate::sk_u(sa, s[0]), crate::sk_u(sa, s[1]), crate::sk_u(sa, s[2])];
+    let da = acc[3];
+    let ds = [crate::sk_u(da, acc[0]), crate::sk_u(da, acc[1]), crate::sk_u(da, acc[2])];
+    let b = da as f64 / 255.0;
+    let ao = a + b * (1.0 - a);
+    if ao <= 0.0 {
+        acc.fill(0);
+        return;
+    }
+    let wb = (1.0 - a) * b / ao;
+    let ws = (1.0 - b) * a / ao;
+    let wbs = a * b / ao;
+    let mut out = [0u8; 3];
+    for ch in 0..3 {
+        let cs = ss[ch] as f64 / 255.0;
+        let cb = ds[ch] as f64 / 255.0;
+        let gb = text_encode(cb);
+        let gs = text_encode(cs);
+        let gbl = if mode == Mode::Normal { gs } else { text_encode(blend_channel(mode, cb, cs)) };
+        out[ch] = crate::ties_even_u8_f64(text_decode(wb * gb + ws * gs + wbs * gbl) * 255.0);
+    }
+    let ao8 = crate::ties_even_u8_f64(ao * 255.0);
+    acc[0] = crate::sk_p(out[0], ao8);
+    acc[1] = crate::sk_p(out[1], ao8);
+    acc[2] = crate::sk_p(out[2], ao8);
+    acc[3] = ao8;
+}

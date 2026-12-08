@@ -410,6 +410,16 @@ pub struct PsdLayer {
     /// the layer's SoLd/SoLE tagged block bytes (smart-object placement
     /// descriptor: transform, warp mesh) — None unless the block exists
     pub sold: Option<Vec<u8>>,
+    /// PSD layer blending ranges (composite gray + optional R/G/B pairs),
+    /// each `[b0, b1, w0, w1]` for source and destination.
+    pub blending_ranges: Option<BlendingRanges>,
+}
+
+#[derive(Clone, Default)]
+pub struct BlendingRanges {
+    pub gray_src: [u8; 4],
+    pub gray_dst: [u8; 4],
+    pub channels: Vec<([u8; 4], [u8; 4])>,
 }
 
 #[derive(Default)]

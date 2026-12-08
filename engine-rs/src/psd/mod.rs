@@ -401,9 +401,22 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
         }
         r.p = mend;
     }
-    // blending ranges
+    // blending ranges: composite gray src/dst (8 bytes), followed by per-channel pairs
+    let mut blending_ranges: Option<BlendingRanges> = None;
     {
         let bend = r.section(true, false);
+        if r.p + 8 <= bend {
+            let mut read4 = |r: &mut Reader| [r.u8(), r.u8(), r.u8(), r.u8()];
+            let gray_src = read4(r);
+            let gray_dst = read4(r);
+            let mut channels = Vec::new();
+            while r.p + 8 <= bend {
+                let src = read4(r);
+                let dst = read4(r);
+                channels.push((src, dst));
+            }
+            blending_ranges = Some(BlendingRanges { gray_src, gray_dst, channels });
+        }
         r.p = bend;
     }
     // Pascal name (padded to 4, sometimes not)
@@ -422,6 +435,7 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
         ..Default::default()
     };
     layer.mask = mask;
+    layer.blending_ranges = blending_ranges;
     // additional layer info blocks
     while r.left_in(extra_end) >= 12 {
         let sig = r.sig();

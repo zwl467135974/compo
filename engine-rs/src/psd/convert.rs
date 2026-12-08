@@ -63,6 +63,57 @@ fn blend_map(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Maps PSD blending ranges onto compo's `layer.blendIf` when non-default
+/// (mirrors src/psd.ts `mapBlendingRanges`).
+fn map_blending_ranges(child: &PsdLayer) -> Option<Value> {
+    let br = child.blending_ranges.as_ref()?;
+    let is_default = |r: [u8; 4]| r[0] == 0 && r[1] == 0 && r[2] == 255 && r[3] == 255;
+    let to_range = |r: [u8; 4]| -> Option<Value> {
+        if is_default(r) {
+            return None;
+        }
+        let b0 = r[0].min(250);
+        let b1 = r[1].max(b0);
+        let w1 = r[3].max(5);
+        let w0 = r[2].min(w1);
+        let feather = b1.saturating_sub(b0).max(w1.saturating_sub(w0));
+        let mut m = Map::new();
+        if b0 > 0 {
+            m.insert("black".into(), json!(b0));
+        }
+        if w1 < 255 {
+            m.insert("white".into(), json!(w1));
+        }
+        if feather > 0 {
+            m.insert("feather".into(), json!(feather));
+        }
+        if m.is_empty() { None } else { Some(Value::Object(m)) }
+    };
+    let g_this = to_range(br.gray_src);
+    let g_under = to_range(br.gray_dst);
+    if g_this.is_some() || g_under.is_some() {
+        let mut out = Map::new();
+        if let Some(v) = g_this { out.insert("this".into(), v); }
+        if let Some(v) = g_under { out.insert("under".into(), v); }
+        return Some(Value::Object(out));
+    }
+    let ch_names = ["red", "green", "blue"];
+    for (i, &name) in ch_names.iter().enumerate() {
+        if let Some(&(sr, dr)) = br.channels.get(i) {
+            let c_this = to_range(sr);
+            let c_under = to_range(dr);
+            if c_this.is_some() || c_under.is_some() {
+                let mut out = Map::new();
+                out.insert("channel".into(), json!(name));
+                if let Some(v) = c_this { out.insert("this".into(), v); }
+                if let Some(v) = c_under { out.insert("under".into(), v); }
+                return Some(Value::Object(out));
+            }
+        }
+    }
+    None
+}
+
 /// psd.ts's TEXT_COVERAGE alpha remap (unstyled text composites).
 const TEXT_COVERAGE: [(u8, f64); 17] = [
     (0, 0.0), (16, 0.039), (32, 0.082), (48, 0.125), (64, 0.169), (80, 0.216),
@@ -591,7 +642,9 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
             ctx.notes.push(format!("跳过空图层 \"{}\"", child.name));
             continue;
         };
-        let styled_text = child.effects.as_ref().map(effects_enabled).unwrap_or(false);
+        let styled_text = child.effects.as_ref().map(effects_enabled).unwrap_or(false)
+            || child.blend_mode != "normal"
+            || child.opacity < 1.0;
         let deep32 = ctx.deep32;
         let (mut rgba, mut w, mut h) = pixels_to_rgba8(canvas_px, child.text.is_some(), styled_text);
         let mut mask_rgba: Option<(Vec<u8>, u32, u32)> = None;
@@ -644,8 +697,14 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
             ctx.notes.push(format!("图层 \"{}\" 的混合模式 \"{}\" 映射为 normal", child.name, child.blend_mode));
         }
         let fx = map_effects(child, ctx);
+        let has_fx = fx.is_some();
         if let Some(f) = fx {
             layer.insert("effects".into(), f);
+        }
+        if !has_fx {
+            if let Some(bi) = map_blending_ranges(child) {
+                layer.insert("blendIf".into(), bi);
+            }
         }
         let (left, top): (i64, i64) = warp_rect.map(|(l, t, _, _)| (l, t)).unwrap_or((child.left as i64, child.top as i64));
         if warp_rect.is_some() || left != 0 || top != 0 || w != psd.width as u32 || h != psd.height as u32 {

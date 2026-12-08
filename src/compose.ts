@@ -190,6 +190,70 @@ function blendCustom(
   actx.putImageData(back as never, flat.x, flat.y);
 }
 
+/** Photoshop's "Blend Text Colors Using Gamma" (default 1.45): mixes text
+ *  coverage and blend output in linear light raised to 1/1.45, matching
+ *  Photoshop on non-normal blend modes and partial opacity where the 1D
+ *  TEXT_COVERAGE alpha remap cannot act on opaque glyph interiors. */
+const TEXT_GAMMA = 1.45;
+const TEXT_ENCODE_LUT = (() => {
+  const lut = new Float64Array(256);
+  for (let i = 0; i < 256; i++) {
+    const v = i / 255;
+    const lin = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    lut[i] = Math.pow(lin, 1 / TEXT_GAMMA);
+  }
+  return lut;
+})();
+
+function textEncode(v: number): number {
+  const c = Math.max(0, Math.min(1, v));
+  const lin = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  return Math.pow(lin, 1 / TEXT_GAMMA);
+}
+
+function textDecode(v: number): number {
+  const lin = Math.pow(Math.max(0, v), TEXT_GAMMA);
+  return lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055;
+}
+
+const TEXT_GAMMA_SKIP = new Set(['dissolve', 'darker-color', 'lighter-color', 'hue', 'saturation', 'color', 'luminosity']);
+
+function blendTextGamma(
+  actx: Ctx2D,
+  flat: Bounded,
+  mode: string,
+  layerAlpha: number,
+): void {
+  const back = actx.getImageData(flat.x, flat.y, flat.w, flat.h);
+  const src = flat.surf.getContext('2d').getImageData(0, 0, flat.w, flat.h).data;
+  const b = back.data;
+  for (let i = 0; i < b.length; i += 4) {
+    const as = (src[i + 3] / 255) * layerAlpha;
+    if (as <= 0) continue;
+    const ab = b[i + 3] / 255;
+    const ao = as + ab * (1 - as);
+    if (ao <= 0) {
+      b[i] = b[i + 1] = b[i + 2] = b[i + 3] = 0;
+      continue;
+    }
+    const wb = ((1 - as) * ab) / ao;
+    const ws = ((1 - ab) * as) / ao;
+    const wbs = (as * ab) / ao;
+    for (let ch = 0; ch < 3; ch++) {
+      const s8 = src[i + ch];
+      const b8 = b[i + ch];
+      const cs = s8 / 255;
+      const cb = b8 / 255;
+      const gb = TEXT_ENCODE_LUT[b8];
+      const gs = TEXT_ENCODE_LUT[s8];
+      const gbl = mode === 'normal' ? gs : textEncode(blendChannel(mode, cb, cs));
+      b[i + ch] = textDecode(wb * gb + ws * gs + wbs * gbl) * 255;
+    }
+    b[i + 3] = ao * 255;
+  }
+  actx.putImageData(back as never, flat.x, flat.y);
+}
+
 /** PS Blend If: the whole-pixel composite with gray-range gates — the
  *  gates multiply into the effective source alpha (this from the source's
  *  luminance/channel, under from the backdrop's), then the W3C formula
@@ -898,15 +962,19 @@ function renderSubtree(
       actx.drawImage(u.surf, flat.body.x, flat.body.y);
       actx.restore();
     }
-    if (CUSTOM_BLEND.has(mode)) {
-      blendCustom(actx, bodyDraw, mode, alpha);
-      continue;
-    }
     if (layer.blendIf && (layer.blendIf.this || layer.blendIf.under)) {
       if (mode === 'hue' || mode === 'saturation' || mode === 'color' || mode === 'luminosity') {
         throw new Error(`blend-if: the ${mode} mode is non-separable — switch to a separable mode`);
       }
       blendIfCustom(actx, bodyDraw, mode, alpha, layer.blendIf);
+      continue;
+    }
+    if (layer.text && !layer.effects && (mode !== 'normal' || alpha < 1) && !TEXT_GAMMA_SKIP.has(mode)) {
+      blendTextGamma(actx, bodyDraw, mode, alpha);
+      continue;
+    }
+    if (CUSTOM_BLEND.has(mode)) {
+      blendCustom(actx, bodyDraw, mode, alpha);
       continue;
     }
     actx.save();

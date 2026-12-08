@@ -1000,7 +1000,8 @@ export function applyAdjustment(
     // built per entry (decode → kernel → encode), which is exact; decoding
     // the whole buffer to 8-bit linear first would lose the shadows
     const encodedLut = adj.type === 'exposure' || adj.type === 'levels'
-      || adj.type === 'brightness-contrast' || (adj.type === 'curves' && !adj.channels);
+      || adj.type === 'brightness-contrast' || (adj.type === 'curves' && !adj.channels)
+      || adj.type === 'hue-saturation' || adj.type === 'photo-filter' || adj.type === 'black-white';
     if (encodedLut) {
       applyKernel(data, adj, strength, W, H, true, gray);
       return;
@@ -1208,6 +1209,66 @@ function applyKernel(
   if (adj.type === 'hue-saturation') {
     const { hue, saturation, lightness, colorize } = adj;
     const ds = clamp(saturation / 100, -1, 1), dl = clamp(lightness / 100, -1, 1);
+    if (linear) {
+      // 32-bit float PSDs are stored gamma-2.2 encoded in the 8-bit buffer:
+      // decode to linear light, apply Photoshop's unclipped 32-bit HDR
+      // Hue/Saturation (chroma scaled by hdrSaturationFactor; Colorize scales
+      // saturation by 1 − |lightness|), and re-encode gamma-2.2.
+      const toLin22 = (v: number): number => Math.pow(Math.max(0, v), 2.2);
+      const fromLin22 = (v: number): number => Math.pow(clamp(v, 0, 1), 1 / 2.2) * 255;
+      const hdrSatFactor = (s: number): number => {
+        if (s <= 0) return 1 - Math.floor(-s * 256 + 1e-4) / 256;
+        const steps = Math.floor(s * 254 + 1e-4);
+        return Math.min(32767, Math.floor(65280 / Math.max(1, 255 - steps))) / 256;
+      };
+      const hueRgb = (hh: number, lo: number, hi: number): [number, number, number] => {
+        const h6 = (((hh % 1) + 1) % 1) * 6;
+        const c = hi - lo;
+        const x = c * (1 - Math.abs((h6 % 2) - 1));
+        if (h6 < 1) return [hi, lo + x, lo];
+        if (h6 < 2) return [lo + x, hi, lo];
+        if (h6 < 3) return [lo, hi, lo + x];
+        if (h6 < 4) return [lo, lo + x, hi];
+        if (h6 < 5) return [lo + x, lo, hi];
+        return [hi, lo, lo + x];
+      };
+      const lightenLin = (v: number): number => (dl > 0 ? v + (1 - v) * dl : v * (1 + dl));
+      if (colorize) {
+        const sat = Math.abs(ds) * (1 - Math.abs(dl));
+        const hh = (((hue % 360) + 360) % 360) / 360;
+        for (let i = 0; i < data.length; i += 4) {
+          const lr = toLin22(data[i] / 255), lg = toLin22(data[i + 1] / 255), lb = toLin22(data[i + 2] / 255);
+          const ll0 = (Math.max(lr, lg, lb) + Math.min(lr, lg, lb)) * 0.5;
+          const ll = lightenLin(ll0);
+          const ch = (1 - Math.abs(2 * ll - 1)) * sat;
+          const [r2, g2, b2] = hueRgb(hh, ll - ch * 0.5, ll + ch * 0.5);
+          data[i] += (fromLin22(r2) - data[i]) * strength;
+          data[i + 1] += (fromLin22(g2) - data[i + 1]) * strength;
+          data[i + 2] += (fromLin22(b2) - data[i + 2]) * strength;
+        }
+        return;
+      }
+      const sf = hdrSatFactor(ds);
+      const dh = hue / 360;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = lightenLin(toLin22(data[i] / 255));
+        const g = lightenLin(toLin22(data[i + 1] / 255));
+        const b = lightenLin(toLin22(data[i + 2] / 255));
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        const ll = (mx + mn) * 0.5;
+        const delta = mx - mn;
+        let hh = 0;
+        if (delta > 0) {
+          hh = (mx === r ? (g - b) / delta + (g < b ? 6 : 0) : mx === g ? (b - r) / delta + 2 : (r - g) / delta + 4) / 6;
+        }
+        const d2 = delta * sf;
+        const [r2, g2, b2] = hueRgb(hh + dh, ll - d2 * 0.5, ll + d2 * 0.5);
+        data[i] += (fromLin22(r2) - data[i]) * strength;
+        data[i + 1] += (fromLin22(g2) - data[i + 1]) * strength;
+        data[i + 2] += (fromLin22(b2) - data[i + 2]) * strength;
+      }
+      return;
+    }
     // Photoshop's Hue/Saturation (clean-room spec, corpus-verified):
     //  1. Lightness moves each channel toward white (+) / black (−) FIRST.
     //  2. Then the hue rotates and saturation SCALES (s/(1−s) up, s·(1+s) down),
@@ -1342,26 +1403,41 @@ function applyKernel(
         const a0 = table[r * 4], a1 = table[r * 4 + 1], a2 = table[r * 4 + 2], a3 = table[r * 4 + 3];
         {
           const ink = 1 - c0;
-          const raw = a0 + a3;
-          const d = adj.relative
-            ? raw * ink
-            : raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          let d: number;
+          if (adj.relative) {
+            const ink1 = clamp(ink + a0 * ink, 0, 1);
+            const ink2 = clamp(ink1 + a3 * ink1, 0, 1);
+            d = ink2 - ink;
+          } else {
+            const raw = a0 + a3;
+            d = raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          }
           d0 += d * wr;
         }
         {
           const ink = 1 - c1;
-          const raw = a1 + a3;
-          const d = adj.relative
-            ? raw * ink
-            : raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          let d: number;
+          if (adj.relative) {
+            const ink1 = clamp(ink + a1 * ink, 0, 1);
+            const ink2 = clamp(ink1 + a3 * ink1, 0, 1);
+            d = ink2 - ink;
+          } else {
+            const raw = a1 + a3;
+            d = raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          }
           d1 += d * wr;
         }
         {
           const ink = 1 - c2;
-          const raw = a2 + a3;
-          const d = adj.relative
-            ? raw * ink
-            : raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          let d: number;
+          if (adj.relative) {
+            const ink1 = clamp(ink + a2 * ink, 0, 1);
+            const ink2 = clamp(ink1 + a3 * ink1, 0, 1);
+            d = ink2 - ink;
+          } else {
+            const raw = a2 + a3;
+            d = raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          }
           d2 += d * wr;
         }
       }
@@ -1372,13 +1448,16 @@ function applyKernel(
     return;
   }
   if (adj.type === 'photo-filter' && linear) {
-    // 32-bit: the matrix runs on the linear samples, preserve-luminosity
-    // normalizes Y instead of restoring the encoded luminosity, no clipping
+    // 32-bit: decode gamma-2.2 view samples to linear float (avoiding 8-bit
+    // linear quantization), apply the Y-normalized linear matrix, and encode
+    // back to gamma-2.2.
     const m = photoFilterMatrix(adj.color.map((v) => v / 255), adj.density / 100, adj.preserveLuminosity !== false);
+    const linLut = new Float64Array(256);
+    for (let v = 0; v < 256; v++) linLut[v] = viewToLin(v / 255);
     for (let i = 0; i < data.length; i += 4) {
-      const c = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
+      const c0 = linLut[data[i]], c1 = linLut[data[i + 1]], c2 = linLut[data[i + 2]];
       for (let r = 0; r < 3; r++) {
-        const v = clamp(m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2], 0, 1) * 255;
+        const v = linToView(clamp(m[r][0] * c0 + m[r][1] * c1 + m[r][2] * c2, 0, 1)) * 255;
         data[i + r] += (v - data[i + r]) * strength;
       }
     }
@@ -1491,6 +1570,49 @@ function applyKernel(
     const six = (adj as { reds?: number }).reds !== undefined
       ? (['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'] as const).map(k => ((adj as unknown as Record<string, number>)[k] ?? 0) / 100)
       : null;
+    if (linear) {
+      // 32-bit: evaluate in linear float (gamma-2.2 view decode/encode); tint
+      // sets luminosity without clipping highlights at 1.0 (matches PS 27.11)
+      const linLut = new Float64Array(256);
+      for (let v = 0; v < 256; v++) linLut[v] = viewToLin(v / 255);
+      const t0 = tint ? tint[0] / 255 : 0;
+      const t1 = tint ? tint[1] / 255 : 0;
+      const t2 = tint ? tint[2] / 255 : 0;
+      const tl = 0.3 * t0 + 0.59 * t1 + 0.11 * t2;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = linLut[data[i]], g = linLut[data[i + 1]], b = linLut[data[i + 2]];
+        let gray: number;
+        if (six) {
+          const mx = Math.max(r, g, b), mn = Math.min(r, g, b), md = r + g + b - mx - mn;
+          const primary = r >= g && r >= b ? 0 : g >= b ? 2 : 4;
+          const secondary = b <= r && b <= g ? 1 : r <= g ? 3 : 5;
+          gray = clamp(mn + (md - mn) * six[secondary] + (mx - md) * six[primary], 0, 16);
+        } else {
+          gray = clamp(r * adj.red + g * adj.green + b * adj.blue, 0, 16);
+        }
+        let u0 = gray, u1 = gray, u2 = gray;
+        if (tint) {
+          const d = gray - tl;
+          u0 = t0 + d; u1 = t1 + d; u2 = t2 + d;
+          const mn = Math.min(u0, u1, u2);
+          if (mn < 0) {
+            const ll = 0.3 * u0 + 0.59 * u1 + 0.11 * u2;
+            const dd = ll - mn;
+            if (ll > 0 && dd > 0) {
+              u0 = ll + ((u0 - ll) * ll) / dd;
+              u1 = ll + ((u1 - ll) * ll) / dd;
+              u2 = ll + ((u2 - ll) * ll) / dd;
+            } else {
+              u0 = u1 = u2 = ll;
+            }
+          }
+        }
+        data[i] += (linToView(clamp(u0, 0, 1)) * 255 - data[i]) * strength;
+        data[i + 1] += (linToView(clamp(u1, 0, 1)) * 255 - data[i + 1]) * strength;
+        data[i + 2] += (linToView(clamp(u2, 0, 1)) * 255 - data[i + 2]) * strength;
+      }
+      return;
+    }
     for (let i = 0; i < data.length; i += 4) {
       let gray: number;
       if (six) {

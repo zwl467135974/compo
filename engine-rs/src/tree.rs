@@ -591,7 +591,7 @@ fn unit_full(u: &Unit) -> Vec<u8> {
 /// their own mode, then the body — paint byte + raw f64 alpha for the
 /// custom modes).
 fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: blend::Mode,
-                  blend_if: Option<&serde_json::Value>) {
+                  blend_if: Option<&serde_json::Value>, text_gamma: bool) {
     let k = paint_byte(alpha);
     let _ = ctx;
     for (plane, umode) in &unit.under {
@@ -615,16 +615,21 @@ fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: 
                 continue;
             }
             let di = (((unit.y0 + y as i64) * ctx.w + unit.x0 + x as i64) * 4) as usize;
-            sk_composite(
-                &mut acc[di..di + 4],
-                [unit.body[si], unit.body[si + 1], unit.body[si + 2], unit.body[si + 3]],
-                k,
-                alpha,
-                mode,
-                unit.x0 + x as i64,
-                unit.y0 + y as i64,
-                blend_if,
-            );
+            let px = [unit.body[si], unit.body[si + 1], unit.body[si + 2], unit.body[si + 3]];
+            if text_gamma {
+                blend::composite_text_gamma(&mut acc[di..di + 4], px, alpha, mode);
+            } else {
+                sk_composite(
+                    &mut acc[di..di + 4],
+                    px,
+                    k,
+                    alpha,
+                    mode,
+                    unit.x0 + x as i64,
+                    unit.y0 + y as i64,
+                    blend_if,
+                );
+            }
         }
     }
 }
@@ -741,7 +746,12 @@ pub fn render_subtree(
                     fail(&format!("layer {}: opacity {alpha} out of range", layer.id));
                 }
                 let mode = crate::blend_mode_of(layer);
-                composite_unit(acc, ctx, &unit, alpha, mode, layer.blend_if.as_ref());
+                let text_gamma = layer.text.is_some()
+                    && layer.effects.is_none()
+                    && layer.blend_if.is_none()
+                    && (mode != blend::Mode::Normal || alpha < 1.0)
+                    && blend::is_text_gamma_mode(mode);
+                composite_unit(acc, ctx, &unit, alpha, mode, layer.blend_if.as_ref(), text_gamma);
             }
             "adjustment" => {
                 let adj = layer.adjustment.as_ref().unwrap_or_else(|| fail(&format!("layer {}: adjustment layer without adjustment", layer.id)));
