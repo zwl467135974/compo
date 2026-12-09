@@ -12,13 +12,14 @@ import { heldClips, relinkCopiedClipping, settleClipping, stackUnder } from '../
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { STAMP_WHY, type HandPoint, type HandStroke } from '../../src/paint/hand-strokes.js';
+import { localMappingOf, mapPoint, type LocalMapping } from '../../src/paint/selection-map.js';
 import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
 import type { Backend, ProjectData, FileStat, ProjectStat } from './backend.js';
 import { keepForSnapshots, loadSnapshots, type Snapshot } from './snapshots.js';
 import { reconcile, sameRecord, type ReconcileResult, type Side } from './reconcile.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
-import { rasterizeShapePixels, shapeSubpaths } from './shape.js';
+import { rasterizeShapePixels, shapeSubpaths, strokeRoom } from './shape.js';
 import { rasterizeSubpathsCoverage } from '../../src/paint/pathfill.js';
 import { decodePng16, pngInfo, encodePng16 } from '../../src/png16.js';
 import { readExr, writeExr } from '../../src/exr.js';
@@ -454,22 +455,29 @@ export class DocumentModel {
         shape.x0 *= sx; shape.y0 *= sy; shape.x1 *= sx; shape.y1 *= sy;
       }
     }
-    // a stroke that leaves the geometry (center/outside) needs room outside
-    // the old ink box: pad the raster and rebase the geometry into it
-    const pad = opts.alignEdges === undefined && shape.kind === 'path' && shape.stroke && (shape.stroke.align ?? 'center') !== 'inside'
-      ? Math.ceil(shape.stroke.width / 2) : 0;
-    if (pad > 0) {
+    // a stroke that leaves the geometry (centre/outside) needs room outside
+    // it: the raster is given what it lacks on each side and the geometry
+    // moves in by as much. What it already has counts, so a re-raster at the
+    // same size leaves the raster and the box where they were — until
+    // 2026-12-09 half a stroke width was added on every pass, and each OK of
+    // the shape dialog and each committed transform grew the layer and moved
+    // its box out
+    const room = opts.alignEdges === undefined && shape.kind === 'path' && shape.stroke && (shape.stroke.align ?? 'center') !== 'inside'
+      ? strokeRoom(shape, w, h) : null;
+    const padX = room?.left ?? 0;
+    const padY = room?.top ?? 0;
+    const pw = w + (room ? room.left + room.right : 0);
+    const ph = h + (room ? room.top + room.bottom : 0);
+    if (room && (padX || padY)) {
       const off = (p: PathAnchor): PathAnchor => ({
-        x: p.x + pad, y: p.y + pad,
-        ...(p.h1 ? { h1: { x: p.h1.x + pad, y: p.h1.y + pad } } : {}),
-        ...(p.h2 ? { h2: { x: p.h2.x + pad, y: p.h2.y + pad } } : {}),
+        x: p.x + padX, y: p.y + padY,
+        ...(p.h1 ? { h1: { x: p.h1.x + padX, y: p.h1.y + padY } } : {}),
+        ...(p.h2 ? { h2: { x: p.h2.x + padX, y: p.h2.y + padY } } : {}),
       });
       if (shape.points) shape.points = shape.points.map(off);
       if (shape.subpaths) shape.subpaths = shape.subpaths.map((s) => ({ op: s.op, points: s.points.map(off) }));
-      shape.x0 += pad; shape.y0 += pad; shape.x1 += 2 * pad; shape.y1 += 2 * pad;
+      shape.x0 += padX; shape.y0 += padY; shape.x1 = pw; shape.y1 = ph;
     }
-    const pw = w + 2 * pad;
-    const ph = h + 2 * pad;
     const cv = document.createElement('canvas');
     cv.width = pw;
     cv.height = ph;
@@ -489,9 +497,9 @@ export class DocumentModel {
       target.imageFile = rel;
       target.shape = shape;
       if (target.transform) target.transform = { ...target.transform, width: pw, height: ph };
-      // the padded raster keeps the geometry at the same doc position
-      if (pad > 0 && target.transform) target.transform = { ...target.transform, x: (target.transform.x ?? 0) - pad, y: (target.transform.y ?? 0) - pad };
-      if (opts.origin && target.transform) target.transform = { ...target.transform, x: opts.origin.x - pad, y: opts.origin.y - pad };
+      // the wider raster keeps the geometry at the same doc position
+      if ((padX || padY) && target.transform) target.transform = { ...target.transform, x: (target.transform.x ?? 0) - padX, y: (target.transform.y ?? 0) - padY };
+      if (opts.origin && target.transform) target.transform = { ...target.transform, x: opts.origin.x - padX, y: opts.origin.y - padY };
       // subpaths are the v10 form — first use bumps the file (readers ≤9 reject loudly)
       if (shape.subpaths && (this.manifest!.version as number) < 10) this.manifest!.version = 10;
     };
@@ -1419,8 +1427,11 @@ export class DocumentModel {
     return { x: lx, y: ly, scale: sx };
   }
 
-  /** Layer-local px → doc point (inverse of docToLocal; uniform scale + flips). */
-  localToDoc(layerId: string, lx: number, ly: number): { x: number; y: number } | null {
+  /** The placing `localToDoc` maps a layer's raster by — flip, uniform
+   *  scale, offset — resolved once, for code that walks a whole raster
+   *  (src/paint/selection-map.ts) instead of looking the layer up per pixel.
+   *  Null where every point maps nowhere: not a pixel layer, or anisotropic. */
+  localMapping(layerId: string): LocalMapping | null {
     const layer = this.layers.find((l) => l.id === layerId);
     if (!layer || layer.kind !== 'image') return null;
     const p = this.painted.get(layerId);
@@ -1428,14 +1439,13 @@ export class DocumentModel {
     const t = layer.transform;
     const nw = p?.store.width ?? asset?.width ?? t?.width ?? this.manifest?.canvas.width ?? 1;
     const nh = p?.store.height ?? asset?.height ?? t?.height ?? this.manifest?.canvas.height ?? 1;
-    const tw = t?.width ?? nw;
-    const th = t?.height ?? nh;
-    const sx = tw / nw;
-    const sy = th / nh;
-    if (Math.abs(sx - sy) > 1e-6) return null; // anisotropic: not paintable
-    const x = (t?.flipX ? nw - lx : lx) * sx + (t?.x ?? 0);
-    const y = (t?.flipY ? nh - ly : ly) * sy + (t?.y ?? 0);
-    return { x, y };
+    return localMappingOf(t, nw, nh); // anisotropic: not paintable
+  }
+
+  /** Layer-local px → doc point (inverse of docToLocal; uniform scale + flips). */
+  localToDoc(layerId: string, lx: number, ly: number): { x: number; y: number } | null {
+    const m = this.localMapping(layerId);
+    return m ? mapPoint(m, lx, ly) : null;
   }
 
   /** Bakes a pixel-space filter directly into the layer's raster (PS "direct
@@ -2363,7 +2373,8 @@ export class DocumentModel {
    * Ctrl+J, and the panel's Alt+drop: a copy of each of `ids`, as one step —
    * one right above its source, several together above the topmost of them,
    * or, given a gap, together directly above its `above`, in the sources' own
-   * order. A pixel layer's file is copied; a solid or an adjustment is cloned
+   * order. A pixel layer is copied with its pixels and its mask as they stand,
+   * this session's paint included; a solid or an adjustment is cloned
    * as it stands; a folder, or pixels that have no file yet, is not
    * duplicated. Copies of a stack stay a stack (`relinkCopiedClipping`), a
    * copy right above its source takes over what was clipped to the source,
@@ -2377,22 +2388,47 @@ export class DocumentModel {
     const sources = m.layers.filter((l) => ids.includes(l.id) && !l.isGroup && (l.kind !== 'image' || !!l.imageFile));
     const copiesOf = new Map<string, string>();
     const copies: Array<{ source: string; layer: Layer }> = [];
+    const dir = this.dir;
     for (const layer of sources) {
       const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-dup`).slice(0, 8);
       const copy: Layer = structuredClone(layer);
       copy.id = newId;
       copy.name = `${layer.name} 拷贝`;
-      if (layer.imageFile) {
-        const src = layer.imageFile;
-        const dst = `images/${newId}${src.slice(src.lastIndexOf('.'))}`;
-        await this.backend.copyImage(this.dir, src, dst);
+      // A copy carries its pixels and its mask as they are now. A layer or a
+      // mask painted on this session is not on disk until the next save — the
+      // file still holds the last save's picture, and a mask made this session
+      // has no file at all. Painted, the current picture is written to the
+      // copy's own file as a save would write it; else the file is copied.
+      const carry = async (src: string, dst: string, painted: string | null): Promise<void> => {
+        if (painted) {
+          await this.backendWriteImage(dst, painted);
+          this.dataUrls.set(dst, painted);
+          this.installAsset(dst, await loadBitmap(painted));
+          return;
+        }
+        await this.backend.copyImage(dir, src, dst);
         // load the copy as an asset so redo after undo still renders; a cold
         // source simply stays lazy — the copy is on disk either way
         const dataUrl = this.dataUrls.get(src);
         if (dataUrl) this.dataUrls.set(dst, dataUrl);
-        const srcAsset = this.assets.get(src);
-        if (srcAsset) this.installAsset(dst, srcAsset);
+        const asset = this.assets.get(src);
+        if (asset) this.installAsset(dst, asset);
+      };
+      if (layer.imageFile) {
+        const src = layer.imageFile;
+        const dst = `images/${newId}${src.slice(src.lastIndexOf('.'))}`;
+        await carry(src, dst, this.exportPaintedPng(layer.id));
         copy.imageFile = dst;
+      }
+      // a mask's file is its own — it is overwritten in place (`writeMaskPixels`,
+      // the save) — and named as `addMask` names one (`images/<id>.mask.png`).
+      // Until 2026-12-09 a copy was left on its source's file, and painting
+      // one repainted the other
+      const maskFile = layer.mask?.file;
+      if (maskFile) {
+        const maskDst = `images/${newId}.mask${maskFile.slice(maskFile.lastIndexOf('.'))}`;
+        await carry(maskFile, maskDst, this.exportMaskPng(layer.id));
+        copy.mask = { ...copy.mask!, file: maskDst };
       }
       copiesOf.set(layer.id, newId);
       copies.push({ source: layer.id, layer: copy });

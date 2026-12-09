@@ -20,7 +20,7 @@ Put a layer where it belongs, scale and rotate it. The first move of almost ever
 - You move whatever the Layers panel has selected — check it first
 - With the mask targeted, dragging moves the mask, not the pixels
 - A drag rotates on whole degrees, Shift in steps of 15°; for a fraction, type it into the angle field or Exact Transform
-- With the move tool, 0–9 set the selected layers’ opacity (0 = 100%, 4 then 5 typed quickly = 45%)
+- With the move tool, 0–9 set the selected layers’ opacity (0 = 100%, 4 then 5 typed quickly = 45%) — not while a transform is open
 
 ## Verify
 ```

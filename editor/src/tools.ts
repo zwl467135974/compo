@@ -14,6 +14,7 @@ import { applyLayerWarp, warpPixels, affineFrom3 } from './distort.js';
 import { BOX_RING, draggedRotation, hudAngle, hudSize, resizeCursor, rotateFacing, transformHit, type Pt } from './transform-geometry.js';
 import { rotateCursor } from './rotate-cursor.js';
 import type { Viewport } from './viewport.js';
+import type { Layer } from '../../src/types.js';
 
 type Mode = 'idle' | 'move-drag' | 'transform';
 
@@ -123,11 +124,15 @@ export class Tools {
     if (!m) return null;
     for (let i = m.layers.length - 1; i >= 0; i--) {
       const l = m.layers[i];
-      if (l.visible === false || l.isGroup || l.kind !== 'image' || !l.imageFile) continue;
+      // a solid picks too: its pixels are its whole box, a file or not
+      const solid = l.kind === 'solid';
+      if (l.visible === false || l.isGroup || (l.kind !== 'image' && !solid) || (!solid && !l.imageFile)) continue;
       const t = l.transform;
       if (!(t?.rotation)) {
-        const w = t?.width ?? this.doc.assets.get(l.imageFile)?.width ?? 0;
-        const h = t?.height ?? this.doc.assets.get(l.imageFile)?.height ?? 0;
+        // a solid's own size is the canvas's
+        const own = solid ? m.canvas : this.doc.assets.get(l.imageFile!);
+        const w = t?.width ?? own?.width ?? 0;
+        const h = t?.height ?? own?.height ?? 0;
         const bx = t?.x ?? 0;
         const by = t?.y ?? 0;
         if (x < bx - 1 || y < by - 1 || x > bx + w + 1 || y > by + h + 1) continue;
@@ -384,7 +389,8 @@ export class Tools {
 
   private layerGeometry(): { w: number; h: number; cx: number; cy: number } | null {
     const layer = this.doc.activeLayer();
-    if (!layer || layer.kind !== 'image' || !layer.transform) return null;
+    // a solid has pixels too, over its transform's box
+    if (!layer || (layer.kind !== 'image' && layer.kind !== 'solid') || !layer.transform) return null;
     const asset = this.doc.assets.get(layer.imageFile ?? '');
     const t = layer.transform!;
     const w = t.width ?? asset?.width ?? 0;
@@ -478,9 +484,19 @@ export class Tools {
     ctx.restore();
   }
 
+  /** A solid that was never moved has no transform: its box is the whole
+   *  canvas, and a move gives it that — as a nudge does. */
+  private ensureSolidBox(layer: Layer): void {
+    if (layer.kind === 'solid' && !layer.transform) {
+      layer.transform = { x: 0, y: 0, width: this.doc.manifest!.canvas.width, height: this.doc.manifest!.canvas.height };
+    }
+  }
+
   /** Expand the selection into transformable targets: groups contribute
-   *  their whole subtree, each layer keeps its pre-op rect. */
-  private selectionTargets(): TransformTarget[] {
+   *  their whole subtree, each layer keeps its pre-op rect. `movable` (a
+   *  drag of the whole selection) takes solids too: they move and nudge like
+   *  pixels, where Free Transform is a pixel layer's. */
+  private selectionTargets(movable = false): TransformTarget[] {
     const wanted = new Set(this.doc.selectionIds());
     if (!wanted.size) return [];
     // groups selected → pull in every descendant image layer
@@ -505,8 +521,11 @@ export class Tools {
     }
     const out: TransformTarget[] = [];
     for (const l of this.doc.layers) {
-      if (!wanted.has(l.id) || l.kind !== 'image' || l.isGroup) continue;
+      if (!wanted.has(l.id) || l.isGroup || (l.kind !== 'image' && !(movable && l.kind === 'solid'))) continue;
       const asset = this.doc.assets.get(l.imageFile ?? '');
+      // a drag's targets: a solid never moved yet is given its box here, so the
+      // step's snapshot is taken after
+      if (movable && l.kind === 'solid') this.ensureSolidBox(l);
       const t = l.transform;
       if (!t) continue;
       out.push({
@@ -606,7 +625,7 @@ export class Tools {
         }
       }
       // multi-selection: dragging any selected layer moves the whole set
-      const targets = this.selectionTargets();
+      const targets = this.selectionTargets(true);
       if (targets.length > 1) {
         const hitId = this.viewport.layerAt(docP.x, docP.y);
         if (hitId && targets.some((t) => t.id === hitId)) {
@@ -629,9 +648,10 @@ export class Tools {
         targetId = this.doc.activeLayerId;
       }
       this.doc.activeLayerId = targetId;
-      const layer = this.doc.activeLayer()!;
+      const layer = this.doc.activeLayer();
       // a locked layer still SELECTS on click (PS) — it just refuses the drag
-      if (layer.locked) return;
+      if (!layer || layer.locked) return;
+      this.ensureSolidBox(layer);
       // mask-target move: an unlinked mask moves even on a transformless
       // layer (its placement lives in document space, not the layer box)
       const unlinked = this.moveMaskOnly && layer.mask?.maskLinked === false && layer.mask.maskPlacement;
@@ -1105,6 +1125,14 @@ export class Tools {
 
   get transforming(): boolean {
     return this.mode === 'transform';
+  }
+
+  /** The snapshot the transform's open step is undone to: the first
+   *  gesture's, kept across the handle drags that follow it and cleared by
+   *  Ctrl+Z inside the transform. Null with no step open — a numeric edit of
+   *  the options bar then opens one of its own. */
+  stepBefore(): string | null {
+    return this.drag?.before ?? this.multi?.before ?? null;
   }
 
   /** Ctrl+Z during transform mode: revert the current step (live drag /

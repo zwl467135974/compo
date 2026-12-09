@@ -442,6 +442,26 @@ export function paintedBox(shape: LayerShape): PaintedBox | null {
   return { minX, minY, maxX, maxY };
 }
 
+/** The room, on each side, that a path's stroke still needs outside its
+ *  geometry — whole pixels, to add to a raster of `w × h`. The rasterizer
+ *  paints a band of the stroke's width centred on the boundary and, for an
+ *  outside stroke, keeps its outer half: either way half the width reaches
+ *  past the geometry. What the raster already leaves on a side counts, so a
+ *  raster that has the room is given none: re-rasterizing at the same size
+ *  leaves the box where it is. */
+export function strokeRoom(shape: LayerShape, w: number, h: number): { left: number; top: number; right: number; bottom: number } {
+  const need = Math.ceil(shape.stroke!.width / 2);
+  const add = (have: number): number => (have >= need ? 0 : Math.ceil(need - have));
+  const box = paintedBox({ ...shape, stroke: undefined });
+  if (!box) return { left: need, top: need, right: need, bottom: need };
+  return {
+    left: add(box.minX),
+    top: add(box.minY),
+    right: add(w - box.maxX),
+    bottom: add(h - box.maxY),
+  };
+}
+
 /** Align Edges (`alignEdges`, PhotoCraft's rule): the box the shape paints
  *  fitted to whole pixels — left and top to the nearer one, a half up; the
  *  width and height likewise — by translating and scaling the whole shape

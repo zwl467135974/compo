@@ -17,7 +17,9 @@ const DEFAULTS: Binding[] = [
   { id: 'undo', label: '撤销', key: 'ctrl+z' },
   { id: 'redo', label: '重做', key: 'ctrl+shift+z' },
   { id: 'duplicate', label: '复制图层', key: 'ctrl+j' },
-  { id: 'deleteLayer', label: '删除图层', key: '' },
+  // Delete itself clears the selection's pixels (PS: never the layer), so
+  // deleting layers takes the key with Shift
+  { id: 'deleteLayer', label: '删除图层', key: 'shift+delete' },
   { id: 'transform', label: '自由变换', key: 'ctrl+t' },
   { id: 'fit', label: '适配画布', key: 'ctrl+0' },
   { id: 'zoom100', label: '实际像素', key: 'ctrl+1' },

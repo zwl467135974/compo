@@ -255,6 +255,20 @@ await test('liveStroke.free() releases its wasm canvas buffer (repeated large st
   assert(growthMB < 24, `wasm memory did not grow linearly across 25 strokes (growth ${growthMB.toFixed(1)} MB)`);
 });
 
+await test('the preset list is the engine\'s, and a preset comes back as its brush — not the wrapper round it', () => {
+  const list = engine!.presets();
+  assert(list.length > 0 && list.every((p) => typeof p.name === 'string' && typeof p.group === 'string'), `presets: ${list.length}`);
+  // wasm_preset_brush answers with { name, group, builtin, brush }; the brush
+  // dialog reads the brush, and read the wrapper every field came out undefined
+  const hard = engine!.presetBrush('hard round');
+  assert(hard !== null, 'found by name, case-insensitively');
+  assert(!('brush' in hard) && !('builtin' in hard), 'the brush, not the preset round it');
+  assert(hard.size === 30 && hard.hardness === 1 && hard.tip === 'round', `Hard Round: size ${hard.size}, hardness ${hard.hardness}, tip ${JSON.stringify(hard.tip)}`);
+  const flat = engine!.presetBrush('Calligraphy Flat')!;
+  assert(Math.abs((flat.angle as number) - 45) < 1e-6 && Math.abs((flat.roundness as number) - 0.2) < 1e-5, `Calligraphy Flat: angle ${flat.angle}, roundness ${flat.roundness}`);
+  assert(engine!.presetBrush('no such preset') === null, 'an unknown name is null');
+});
+
 rmSilent();
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

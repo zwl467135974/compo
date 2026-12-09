@@ -5,7 +5,7 @@
  * goldens mirror engine-rs curve.rs tests). These gates matter because a
  * dropped key here means a control that silently does nothing.
  */
-import { translateExtras, v2Grain, fcSample, mirrorPasses, symmetryAxes, symmetryMirrorCount } from '../editor/src/v2-brush.js';
+import { translateExtras, v2Grain, v2Carry, fcSample, mirrorPasses, symmetryAxes, symmetryMirrorCount } from '../editor/src/v2-brush.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -150,6 +150,90 @@ function testFcMatchesRustGoldens(): void {
   assert(fcSample([[0, 0], [1, 1]], 8) === null || true, 'identity handled');
 }
 
+/** A preset in the engine's own shape — every section on, fields the dialog has no control for in each. */
+function enginePreset(): Record<string, any> {
+  const linear = [[0, 0], [1, 1]];
+  return {
+    size: 40, hardness: 0.8, spacing: 0.12, spacingEnabled: true, spacingInRadii: true,
+    color: [1, 0, 0, 1], opacity: 0.6, flow: 0.8, erase: false, seed: 7, pressureSize: true,
+    angle: 30, roundness: 0.6, flipX: true, aliased: false, mode: 'multiply', square: false,
+    smoothing: { enabled: true, strength: 0.4 }, protectTexture: true, locks: { texture: true },
+    buildUp: true, buildUpRate: 25,
+    tip: { sampled: { width: 4, height: 4, data: 'AAAA' } },
+    scattering: { enabled: true, scatter: { jitter: 0.3, control: 'fade', fadeSteps: 12 }, bothAxes: true, count: 3, countJitter: { jitter: 0.2 } },
+    shapeDynamics: {
+      enabled: true, size: { jitter: 0.5, control: 'penPressure' },
+      angle: { jitter: 0.1, control: 'initialDirection', curve: linear },
+      roundness: { jitter: 0.2, curve: linear }, tiltScale: 1, brushProjection: true,
+    },
+    transfer: { enabled: true, opacity: { control: 'penPressure', curve: linear }, flow: { control: 'off' }, wetness: { jitter: 0.1 } },
+    colorDynamics: { enabled: true, perTip: true, fgBg: { jitter: 0.5, control: 'penPressure' }, hueJitter: 0.2, saturationJitter: 0.1, brightnessJitter: 0.3 },
+    texture: {
+      enabled: true, pattern: { procedural: { style: 'canvas', size: 128, seed: 1 } },
+      invert: true, scale: 1.5, brightness: 0.2, contrast: -0.3, eachTip: true, mode: 'multiply', depth: 0.8,
+    },
+    dualBrush: { enabled: true, mode: 'multiply', size: 20, hardness: 1, roundness: 0.5, angle: 15, spacing: 0.25, scatter: 0.1, bothAxes: true, count: 2, flip: true },
+    pose: { enabled: false },
+    mixer: { enabled: true, wet: 0.7, load: 0.4, mix: 0.6, flow: 0.9, sampleAllLayers: true, cleanAfterStroke: false, loadAfterStroke: true },
+    wetEdges: true, noise: false,
+    aSectionTheDialogNeverHeardOf: { amount: 3 },
+  };
+}
+
+function testCarry(): void {
+  // A pick used to mirror what had a control and drop the rest: a mixer preset
+  // painted as a plain brush, a scatter count, a fg/bg jitter, a texture's
+  // brightness, a dual brush's mode and the tip's angle were all lost.
+  const preset = enginePreset();
+  const carry = v2Carry(preset);
+  const keys = Object.keys(carry).sort();
+  assert(keys.join() === 'aliased,angle,aSectionTheDialogNeverHeardOf,buildUp,buildUpRate,colorDynamics,dualBrush,flipX,mode,mixer,protectTexture,roundness,scattering,shapeDynamics,smoothing,square,texture'.split(',').sort().join(), `carried: ${keys.join()}`);
+  // the bar's, the tool's and the preset-switch state are not the preset's to carry
+  for (const k of ['size', 'hardness', 'opacity', 'flow', 'color', 'erase', 'seed', 'pressureSize', 'locks', 'tip', 'pose', 'wetEdges', 'noise', 'carry']) {
+    assert(!(k in carry), `${k} is not carried`);
+  }
+  // a section: its leaves minus what the controls write
+  assert(JSON.stringify(carry.scattering) === JSON.stringify({ scatter: { control: 'fade', fadeSteps: 12 }, count: 3, countJitter: { jitter: 0.2 } }), `scattering: ${JSON.stringify(carry.scattering)}`);
+  assert(JSON.stringify(carry.shapeDynamics) === JSON.stringify({ angle: { curve: [[0, 0], [1, 1]] }, roundness: { curve: [[0, 0], [1, 1]] } }), `shapeDynamics: ${JSON.stringify(carry.shapeDynamics)}`);
+  assert(!('transfer' in carry), 'a section the controls write whole carries nothing');
+  assert(JSON.stringify(carry.colorDynamics) === JSON.stringify({ perTip: true, fgBg: { jitter: 0.5, control: 'penPressure' }, brightnessJitter: 0.3 }), `colorDynamics: ${JSON.stringify(carry.colorDynamics)}`);
+  assert(JSON.stringify(carry.texture) === JSON.stringify({ invert: true, brightness: 0.2, contrast: -0.3, eachTip: true }), `texture: ${JSON.stringify(carry.texture)}`);
+  assert(JSON.stringify(carry.dualBrush) === JSON.stringify({ mode: 'multiply', roundness: 0.5, angle: 15, bothAxes: true, count: 2, flip: true }), `dualBrush: ${JSON.stringify(carry.dualBrush)}`);
+  // a section the preset switched off is not carried: switched on in the dialog it starts from the dialog's defaults
+  const off = v2Carry({ ...preset, dualBrush: { ...preset.dualBrush, enabled: false }, scattering: { count: 9 } });
+  assert(!('dualBrush' in off) && !('scattering' in off), 'a section that is off, or says nothing, is not carried');
+  assert(JSON.stringify(v2Carry({ size: 12 })) === '{}' && JSON.stringify(v2Carry({})) === '{}', 'nothing to carry');
+  // the carried values are the preset's own copies
+  preset.mixer.wet = 0;
+  assert((carry.mixer as { wet: number }).wet === 0.7, 'a copy, not the preset');
+
+  // ---- under the controls ----
+  const picked = translateExtras({
+    // what applyPreset mirrors
+    angleJitter: 0.1, scatterEnabled: true, scatterJitter: 0.3, scatterBothAxes: true,
+    hueJitter: 0.2, saturationJitter: 0.1, textureEnabled: true, textureScale: 1.5,
+    dualEnabled: true, dualSize: 20, mixer: { enabled: true, wet: 0.7, load: 0.5, mix: 0.5, flow: 1, sampleAllLayers: false, cleanAfterStroke: true, loadAfterStroke: true },
+    carry: v2Carry(enginePreset()),
+  }) as Record<string, any>;
+  assert(picked.mode === 'multiply' && picked.angle === 30 && picked.flipX === true && picked.protectTexture === true, 'the tip and the blend mode follow the preset');
+  assert(picked.scattering.count === 3 && picked.scattering.scatter.control === 'fade', 'the scatter count and control ride along');
+  assert(picked.scattering.scatter.jitter === 0.3 && picked.scattering.bothAxes === true, 'the controls keep what is theirs');
+  assert(JSON.stringify(picked.shapeDynamics.angle.curve) === JSON.stringify([[0, 0], [1, 1]]) && picked.shapeDynamics.angle.jitter === 0.1, 'an angle curve rides under its jitter');
+  assert(picked.colorDynamics.fgBg.jitter === 0.5 && picked.colorDynamics.hueJitter === 0.2, 'the fg/bg jitter rides under the hue');
+  assert(picked.texture.brightness === 0.2 && picked.texture.scale === 1.5, 'the texture brightness rides under the scale');
+  assert(picked.dualBrush.mode === 'multiply' && picked.dualBrush.size === 20, "the dual brush's mode rides under its size");
+  assert(picked.mixer.enabled === true && picked.mixer.wet === 0.7 && picked.mixer.cleanAfterStroke === true, "the mixer is the dialog's, read from the preset");
+  assert(picked.aSectionTheDialogNeverHeardOf.amount === 3, 'a section the dialog never heard of passes whole');
+  for (const k of ['size', 'hardness', 'opacity', 'flow', 'color', 'erase', 'locks', 'tip']) assert(!(k in picked), `${k} is the bar's, not the extras'`);
+  // a section the controls left off is not opened by its carried leaves
+  const bare = translateExtras({ carry: v2Carry(enginePreset()) }) as Record<string, any>;
+  for (const k of ['scattering', 'shapeDynamics', 'colorDynamics', 'texture', 'dualBrush']) assert(!(k in bare), `${k} stays off`);
+  assert(bare.mode === 'multiply' && bare.mixer.enabled === true, 'what is whole the preset carries without a section to open');
+  // a carried leaf never replaces one of the controls'
+  const turned = translateExtras({ angle: 90, carry: v2Carry(enginePreset()) }) as Record<string, any>;
+  assert(turned.angle === 90, "the control's angle wins");
+}
+
 const tests: Array<[string, () => void]> = [
   ['translateExtras: scattering', testTranslateScattering],
   ['translateExtras: shape dynamics + taper', testTranslateShapeDynamics],
@@ -160,6 +244,7 @@ const tests: Array<[string, () => void]> = [
   ['symmetry mirror math (ports of symmetry.rs)', testSymmetryMirrorMath],
   ['translateExtras: mixer wetness + mixer passthrough', testMixerWetness],
   ['v2Grain: the canvas grain beside the brush', testGrainChannel],
+  ['v2Carry: what a picked preset carries beyond the controls', testCarry],
 ];
 
 let failed = 0;

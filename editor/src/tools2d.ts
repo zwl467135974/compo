@@ -16,6 +16,7 @@ import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
 import { rasterizeSubpathsCoverage, powerStrokeCoverage, splitSubpathAtRadius, snapAngle } from '../../src/paint/pathfill.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
+import { mapSelectionLocal } from '../../src/paint/selection-map.js';
 import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, shapeSubpaths, flatShapeAnchors, hitSubpathSegment, fittedBox, paintedBox, type PathAnchor } from './shape.js';
 import { evalRamp } from '../../src/paint/ramp.js';
 import { penEraserEnd, penPose, penPressure } from './pen-input.js';
@@ -832,8 +833,10 @@ export class PaintTools {
       for (let i = 1; i <= steps; i++) {
         x += (mapped.x - x) / (steps - i + 1);
         y += (mapped.y - y) / (steps - i + 1);
-        this.convolutionStamp(x, y);
+        this.convolutionStamp(x, y, false);
       }
+      // one recompose over every tile the trail touched, not one a stamp
+      this.convolutionFlush();
       return;
     }
     if (t === 'rotate-view' && this.rotateDrag && (e.buttons & 1) === 1) {
@@ -1305,29 +1308,38 @@ export class PaintTools {
   }
 
   /** The doc-space selection remapped into the layer's LOCAL frame — local
-   *  strokes clip against a mask that lives in the same coordinate frame. */
+   *  strokes clip against a mask that lives in the same coordinate frame. A
+   *  layer that maps nowhere (anisotropic) clips everything: an empty mask. */
   localSelectionFor(layerId: string, store: RasterStore): Uint8Array | null {
     if (!this.selection.active) return null;
-    const sel = this.selection.mask!;
-    const docW = this.selection.width;
-    const docH = this.selection.height;
-    const out = new Uint8Array(store.width * store.height);
-    for (let y = 0; y < store.height; y++) {
-      for (let x = 0; x < store.width; x++) {
-        const d = this.doc.localToDoc(layerId, x + 0.5, y + 0.5);
-        if (!d || d.x < 0 || d.y < 0 || d.x >= docW || d.y >= docH) continue;
-        out[y * store.width + x] = sel[(d.y | 0) * docW + (d.x | 0)];
-      }
+    const mapping = this.doc.localMapping(layerId);
+    if (!mapping) return new Uint8Array(store.width * store.height);
+    return mapSelectionLocal(this.selection.mask!, this.selection.width, this.selection.height, mapping, store.width, store.height);
+  }
+
+  /** Puts a convolution stroke's touched tiles on screen. */
+  private convolutionFlush(): void {
+    const conv = this.conv;
+    if (!conv || !conv.touched.size) return;
+    const store = this.doc.getRaster(conv.layerId);
+    const p = this.doc.paintedLayer(conv.layerId);
+    if (!store || !p) return;
+    const display = new Map<string, Uint8ClampedArray>();
+    for (const key of conv.touched) {
+      display.set(key, store.tiles.get(key)!);
+      p.dirtyTiles.add(key);
     }
-    return out;
+    this.doc.live.invalidateLayer(conv.layerId);
+    this.doc.strokeTilesUpdated(conv.layerId, [...conv.touched], display, 'pixels');
   }
 
   /** One blur/smudge stamp at layer-local (lx,ly): reads the tip region from
    *  the tiles, convolves (3× separable box ≈ gaussian for blur; iterated
    *  color drag for smudge), then writes back weighted by a radial falloff ×
    *  strength × selection. Tiles mutate in place; history is captured by the
-   *  pointerUp handler. */
-  private convolutionStamp(lx: number, ly: number): void {
+   *  pointerUp handler. `show` false leaves the screen to the caller — a
+   *  pointer event lays down a whole trail of stamps and shows them once. */
+  private convolutionStamp(lx: number, ly: number, show = true): void {
     const conv = this.conv;
     if (!conv) return;
     const store = this.doc.getRaster(conv.layerId);
@@ -1337,15 +1349,7 @@ export class PaintTools {
     // the EXACT interactive math; this wrapper adds live display + undo
     conv.points.push({ x: lx, y: ly });
     convStamp(store, conv, lx, ly);
-    if (conv.touched.size) {
-      const display = new Map<string, Uint8ClampedArray>();
-      for (const key of conv.touched) {
-        display.set(key, store.tiles.get(key)!);
-        p.dirtyTiles.add(key);
-      }
-      this.doc.live.invalidateLayer(conv.layerId);
-      this.doc.strokeTilesUpdated(conv.layerId, [...conv.touched], display, 'pixels');
-    }
+    if (show) this.convolutionFlush();
   }
 
 

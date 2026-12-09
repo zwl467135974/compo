@@ -11,6 +11,7 @@
 import { tileCoordsFor, tileKey, TILE } from '../../src/paint/tiles.js';
 import { replaceStamp, type ReplaceSettings, type ReplaceStroke } from '../../src/paint/replace.js';
 import { eraseStamp, type EraseSettings, type EraseStroke } from '../../src/paint/erase.js';
+import { mapSelectionLocal } from '../../src/paint/selection-map.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 
@@ -61,21 +62,15 @@ export class ReplaceTool {
     const H = store.height;
     const pre = new Uint8ClampedArray(W * H * 4);
     store.exportTo(pre, W);
-    // the selection remapped layer-local — localSelectionFor's math (each
-    // local pixel centre maps to doc space and samples the selection mask)
+    // the selection remapped layer-local (src/paint/selection-map.ts — each
+    // local pixel centre maps to doc space and samples the selection mask);
+    // a layer that maps nowhere (anisotropic) clips everything: an empty mask
     let selLocal: Uint8Array | null = null;
+    const mapping = this.doc.localMapping(layerId);
     if (this.selection.active && this.selection.mask) {
-      const sel = this.selection.mask;
-      const docW = this.selection.width;
-      const docH = this.selection.height;
-      selLocal = new Uint8Array(W * H);
-      for (let y = 0; y < H; y++) {
-        for (let x = 0; x < W; x++) {
-          const d = this.doc.localToDoc(layerId, x + 0.5, y + 0.5);
-          if (!d || d.x < 0 || d.y < 0 || d.x >= docW || d.y >= docH) continue;
-          selLocal[y * W + x] = sel[(d.y | 0) * docW + (d.x | 0)];
-        }
-      }
+      selLocal = mapping
+        ? mapSelectionLocal(this.selection.mask, this.selection.width, this.selection.height, mapping, W, H)
+        : new Uint8Array(W * H);
     }
     const erase = this.mode === 'erase';
     this.active = {

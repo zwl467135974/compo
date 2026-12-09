@@ -225,7 +225,13 @@ function wrap(e: WasmExports): PaintEngine {
       if (packed === 0n) return null;
       const p2 = Number(packed >> 32n);
       const l2 = Number(packed & 0xffffffffn);
-      return JSON.parse(new TextDecoder().decode(new Uint8Array(e.memory.buffer, p2, l2)));
+      const value = JSON.parse(new TextDecoder().decode(new Uint8Array(e.memory.buffer, p2, l2))) as Record<string, unknown>;
+      // wasm_preset_brush hands back the whole preset — { name, group, builtin,
+      // brush } — read here as the brush it was asked for: taken whole, every
+      // field the brush dialog mirrored came out undefined and a picked
+      // preset was the defaults under its own name
+      const brush = value.brush;
+      return brush && typeof brush === 'object' ? (brush as Record<string, unknown>) : value;
     },
     session(pixels, width, height) {
       const len = width * height * 4;

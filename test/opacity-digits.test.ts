@@ -4,7 +4,7 @@
  * selected layers' both read through this (main.ts `typeOpacityDigit`).
  * Run: npx tsx test/opacity-digits.test.ts
  */
-import { DIGIT_WINDOW_MS, typedPercent } from '../editor/src/opacity-digits.js';
+import { DIGIT_WINDOW_MS, typedPercent, isOpacityDigit } from '../editor/src/opacity-digits.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -56,6 +56,18 @@ await test('typedPercent: a finished number does not wait for a third digit', ()
   const empty = state.buffer === '';
   const again = typedPercent(state, 5, 200);
   assert(empty && again === 50 && state.buffer === '5', 'after two digits the buffer is empty, and the next digit opens a number');
+});
+
+await test('isOpacityDigit: a bare digit — and never while a Free Transform is up', () => {
+  const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) =>
+    ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+  for (const d of '0123456789') assert(isOpacityDigit(key(d), false), `${d} is an opacity digit`);
+  for (const k of ['a', 'F5', 'Enter', '', '12', '⑤']) assert(!isOpacityDigit(key(k), false), `${JSON.stringify(k)} is not`);
+  assert(!isOpacityDigit(key('5', { ctrlKey: true }), false) && !isOpacityDigit(key('5', { metaKey: true }), false), 'Ctrl or ⌘ held');
+  assert(!isOpacityDigit(key('5', { altKey: true }), false) && !isOpacityDigit(key('5', { shiftKey: true }), false), 'Alt or Shift held');
+  // the transform box is up: the digits are not the layers' to set — until
+  // 2026-12-09 they changed the opacity of the layer under it
+  assert(!isOpacityDigit(key('5'), true), 'inside a transform');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

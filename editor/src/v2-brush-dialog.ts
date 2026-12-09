@@ -13,7 +13,7 @@
  */
 
 import { openShell } from './dialogs.js';
-import { fcSample } from './v2-brush.js';
+import { fcSample, v2Carry } from './v2-brush.js';
 
 /** 画笔姿态（引擎 brush.rs 的 `Pose`，serde camelCase）：固定的倾斜 / 笔杆角度 / 压力。 */
 export interface BrushPose {
@@ -95,6 +95,8 @@ export interface V2Extras {
     cleanAfterStroke: boolean;
     loadAfterStroke: boolean;
   };
+  /** 所选预设里既不归选项栏、也不归本对话框控件的字段（v2Carry）：随规格原样带过去 */
+  carry?: Record<string, unknown>;
   wetEdges?: boolean;
   noise?: boolean;
   textureEnabled?: boolean;
@@ -414,10 +416,12 @@ export function openV2BrushDialog(
     const tr = sec('transfer');
     const trOp = (tr.opacity ?? {}) as Record<string, unknown>;
     const trFlow = (tr.flow ?? {}) as Record<string, unknown>;
+    const trWet = (tr.wetness ?? {}) as Record<string, unknown>;
     ex.opacityControl = controlOf(trOp.control) ?? 'off';
     ex.opacityCurve = Array.isArray(trOp.curve) ? (trOp.curve as [number, number][]) : undefined;
     ex.flowControl = controlOf(trFlow.control) ?? 'off';
     ex.flowCurve = Array.isArray(trFlow.curve) ? (trFlow.curve as [number, number][]) : undefined;
+    ex.wetnessJitter = typeof trWet.jitter === 'number' ? trWet.jitter : undefined;
     const cdy = sec('colorDynamics');
     ex.hueJitter = typeof cdy.hueJitter === 'number' ? cdy.hueJitter : 0;
     ex.saturationJitter = typeof cdy.saturationJitter === 'number' ? cdy.saturationJitter : 0;
@@ -440,6 +444,12 @@ export function openV2BrushDialog(
     ex.dualHardness = typeof db.hardness === 'number' ? db.hardness : 1;
     ex.dualSpacing = typeof db.spacing === 'number' ? db.spacing : 0.25;
     ex.dualScatter = typeof db.scatter === 'number' ? db.scatter : 0;
+    // the mixer is the preset's own: what the last preset left behind must not
+    // ride on under the next one's name
+    ex.mixer = typeof b.mixer === 'object' && b.mixer !== null ? (structuredClone(b.mixer) as V2Extras['mixer']) : undefined;
+    ex.spacingInRadii = b.spacingInRadii === true ? true : undefined;
+    // what the preset carries beyond these controls rides along unchanged
+    ex.carry = v2Carry(b);
     sizeCurveEd?.setPoints(ex.sizeCurve);
     opacityCurveEd?.setPoints(ex.opacityCurve);
     flowCurveEd?.setPoints(ex.flowCurve);

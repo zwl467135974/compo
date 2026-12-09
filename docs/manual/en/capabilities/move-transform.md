@@ -21,14 +21,14 @@ Put a layer where it belongs, scale and rotate it. The first move of almost ever
 
 ## Parameters
 
-No standalone parameters — use the tool options bar or the menu value.
+No standalone parameters — use the tool options bar or the menu value. While a transform is open the options bar carries X, Y, W, H and the angle: a value typed there applies at once and is an undo step of its own; ✓ commits, ✗ cancels. A solid layer moves, nudges and duplicates like a pixel layer.
 
 ## Traps
 
 - You move whatever the Layers panel has selected — check it first
 - With the mask targeted, dragging moves the mask, not the pixels
 - A drag rotates on whole degrees, Shift in steps of 15°; for a fraction, type it into the angle field or Exact Transform
-- With the move tool, 0–9 set the selected layers’ opacity (0 = 100%, 4 then 5 typed quickly = 45%)
+- With the move tool, 0–9 set the selected layers’ opacity (0 = 100%, 4 then 5 typed quickly = 45%) — not while a transform is open
 
 ## Difference from Photoshop
 

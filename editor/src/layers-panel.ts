@@ -12,7 +12,13 @@ import { BLEND_MODES } from '../../src/types.js';
 import { dropLayers, stackUnder } from '../../src/clip-stack.js';
 import { planMergeDown } from '../../src/merge-down.js';
 import { showContextMenu, type MenuItem } from './context-menu.js';
+import { edgeScrollDelta } from './drag-scroll.js';
 import type { DocumentModel } from './document.js';
+
+/** A drag held this near the list's top or bottom scrolls it that way, up to
+ *  this many pixels a frame at the very edge. */
+const DRAG_EDGE = 40;
+const DRAG_SPEED = 18;
 
 /** Where a drop puts rows: directly above `above` (null: at the bottom of the
  *  list), and — over a clipping stack — which side of the gap it came down on. */
@@ -94,6 +100,11 @@ export class LayersPanel {
   private readonly dropLine: HTMLElement;
   /** the rows a drag of this list carries, from `dragstart` to the drop */
   private dragging: string[] | null = null;
+  /** a drag's last pointer height and Alt state, and the frame its edge
+   *  scrolling waits for — while the pointer sits in an edge band the list
+   *  scrolls under it and the line follows rows it did not move over */
+  private dragPoint: { y: number; alt: boolean } | null = null;
+  private dragScrollFrame: number | null = null;
   /** an eye swipe under way: the state every eye passed gets, the snapshot
    *  its one undo step returns to, and the last row it reached */
   private swipe: { visible: boolean; before: string; last: number } | null = null;
@@ -185,10 +196,14 @@ export class LayersPanel {
     this.list.addEventListener('dragover', (e) => this.followDrag(e));
     this.list.addEventListener('drop', (e) => this.dropAt(e));
     this.list.addEventListener('dragleave', (e) => {
-      if (!this.list.contains(e.relatedTarget as Node | null)) this.hideDropLine();
+      if (!this.list.contains(e.relatedTarget as Node | null)) {
+        this.hideDropLine();
+        this.stopDragScroll();
+      }
     });
     window.addEventListener('dragend', () => {
       this.hideDropLine();
+      this.stopDragScroll();
       this.dragging = null;
     });
     // an eye swipe runs on past its own row: every eye the pointer passes takes its state
@@ -249,12 +264,22 @@ export class LayersPanel {
     if (!ids?.length) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move';
-    const target = this.dropTarget(e.clientY, ids);
+    this.dragPoint = { y: e.clientY, alt: e.altKey };
+    this.startDragScroll();
+    this.dragLineAt(e.clientY, e.altKey);
+  }
+
+  /** The drop line for a drag's pointer at `clientY` — from a `dragover`, or
+   *  again after the list scrolled under a pointer that did not move. */
+  private dragLineAt(clientY: number, alt: boolean): void {
+    const ids = this.dragging;
+    if (!ids?.length) return;
+    const target = this.dropTarget(clientY, ids);
     if (!target) return this.hideDropLine();
     const rows = this.rows();
     if (!target.row && !rows.length) {
       // an empty list: the line lies in its top padding
-      this.placeDropLine(4, 4, e.altKey);
+      this.placeDropLine(4, 4, alt);
       return;
     }
     // the line sits in the 2px margin under the row above the gap, and starts
@@ -262,7 +287,34 @@ export class LayersPanel {
     // one clip's marker further in when it joins the stack
     const edge = target.row ?? rows[rows.length - 1];
     const indent = edge.offsetLeft + parseFloat(getComputedStyle(edge).paddingLeft) + (target.side === 'join' ? 14 : 0);
-    this.placeDropLine(target.row ? target.row.offsetTop - 2 : edge.offsetTop + edge.offsetHeight, indent, e.altKey);
+    this.placeDropLine(target.row ? target.row.offsetTop - 2 : edge.offsetTop + edge.offsetHeight, indent, alt);
+  }
+
+  /** While a drag is over the list, one frame at a time: the list scrolls by
+   *  what the pointer's edge band asks (`edgeScrollDelta`) and the line is
+   *  placed again. Until 2026-12-09 a drag past the visible end of a long
+   *  list just stopped there. */
+  private startDragScroll(): void {
+    if (this.dragScrollFrame !== null) return;
+    const tick = (): void => {
+      this.dragScrollFrame = null;
+      const point = this.dragPoint;
+      if (!point || !this.dragging) return;
+      const r = this.list.getBoundingClientRect();
+      const delta = edgeScrollDelta(point.y, r.top, r.bottom, DRAG_EDGE, DRAG_SPEED);
+      if (delta && this.list.scrollHeight > this.list.clientHeight) {
+        this.list.scrollTop += delta;
+        this.dragLineAt(point.y, point.alt);
+      }
+      this.dragScrollFrame = requestAnimationFrame(tick);
+    };
+    this.dragScrollFrame = requestAnimationFrame(tick);
+  }
+
+  private stopDragScroll(): void {
+    if (this.dragScrollFrame !== null) cancelAnimationFrame(this.dragScrollFrame);
+    this.dragScrollFrame = null;
+    this.dragPoint = null;
   }
 
   private placeDropLine(top: number, indent: number, copy: boolean): void {
@@ -281,6 +333,7 @@ export class LayersPanel {
     const ids = this.dragging;
     this.dragging = null;
     this.hideDropLine();
+    this.stopDragScroll();
     if (!ids?.length) return;
     e.preventDefault();
     const target = this.dropTarget(e.clientY, ids);

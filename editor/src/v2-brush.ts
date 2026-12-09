@@ -144,6 +144,89 @@ export function fcSample(raw: [number, number][], steps: number): [number, numbe
   return out;
 }
 
+type Json = Record<string, unknown>;
+
+const isJsonObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The options bar's and the tool's own — `buildV2Brush` writes them after
+ *  the extras, from the bar and the tool. `locks` is preset-switch state
+ *  (which sections survive the next pick), not a brush's behaviour. */
+const NOT_CARRIED = new Set(['size', 'hardness', 'opacity', 'flow', 'color', 'erase', 'pressureSize', 'seed', 'locks', 'carry']);
+/** Written by `translateExtras` from the flat keys: `applyPreset` mirrors a
+ *  preset's values into them, so a preset has nothing left to carry here. */
+const FLAT_OWNED = new Set(['spacing', 'spacingEnabled', 'spacingInRadii', 'wetEdges', 'noise', 'tip', 'pose']);
+/** Per section, the leaves `translateExtras` writes from the flat keys. The
+ *  rest of a section the preset has switched on is carried; a section it has
+ *  switched off is not carried at all — switched on in the dialog, that one
+ *  starts from the dialog's defaults and not from another preset's numbers. */
+const SECTION_OWNED: Record<string, string[]> = {
+  scattering: ['enabled', 'bothAxes', 'scatter.jitter'],
+  shapeDynamics: [
+    'enabled', 'flipXJitter', 'flipYJitter', 'tiltScale', 'brushProjection',
+    'size.jitter', 'size.control', 'size.fadeSteps', 'size.curve', 'size.minimum',
+    'angle.jitter', 'angle.control', 'angle.fadeSteps',
+    'roundness.jitter', 'roundness.control', 'roundness.fadeSteps', 'roundness.minimum',
+  ],
+  transfer: ['enabled', 'opacity.control', 'opacity.curve', 'opacity.fadeSteps', 'flow.control', 'flow.curve', 'flow.fadeSteps', 'wetness.jitter'],
+  colorDynamics: ['enabled', 'hueJitter', 'saturationJitter'],
+  texture: ['enabled', 'scale', 'depth', 'mode', 'pattern.procedural.style', 'pattern.procedural.size', 'pattern.procedural.seed'],
+  dualBrush: ['enabled', 'size', 'hardness', 'spacing', 'scatter'],
+};
+
+/** A section minus the leaves at `owned` (dotted paths); null when nothing is left. */
+function unowned(src: Json, owned: string[], prefix = ''): Json | null {
+  const out: Json = {};
+  for (const [k, v] of Object.entries(src)) {
+    const path = prefix ? `${prefix}.${k}` : k;
+    if (owned.includes(path)) continue;
+    const inner = isJsonObject(v) ? unowned(v, owned, path) : null;
+    if (inner) out[k] = inner;
+    else if (!isJsonObject(v)) out[k] = structuredClone(v);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** What a picked preset carries that neither the bar nor the dialog's
+ *  controls write: the tip's angle, roundness and flips, the blend mode, the
+ *  smoothing, a scatter count, a foreground/background jitter, a texture's
+ *  brightness, a dual brush's mode, and every section the dialog never heard
+ *  of — the rest of the spec the controls edit (预设即规格基础). It rides the
+ *  extras as `carry`, and `translateExtras` writes it back under what the
+ *  controls wrote. Until 2026-12-09 a pick mirrored what had a control and
+ *  dropped the rest. Exported for the tests. */
+export function v2Carry(preset: Json): Json {
+  const carry: Json = {};
+  for (const [k, v] of Object.entries(preset)) {
+    if (NOT_CARRIED.has(k) || FLAT_OWNED.has(k)) continue;
+    const owned = SECTION_OWNED[k];
+    if (owned) {
+      if (!isJsonObject(v) || v.enabled !== true) continue;
+      const rest = unowned(v, owned);
+      if (rest) carry[k] = rest;
+      continue;
+    }
+    carry[k] = structuredClone(v);
+  }
+  return carry;
+}
+
+/** The carried fields under what the controls wrote: a carried leaf never
+ *  replaces one of theirs, and a section they left off is not opened. */
+function fillCarry(out: Json, carry: Json): void {
+  for (const [k, v] of Object.entries(carry)) {
+    const have = out[k];
+    // a section the controls left off stays off: its carried leaves alone
+    // would be a section without `enabled`
+    if (k in SECTION_OWNED && !isJsonObject(have)) continue;
+    if (!isJsonObject(v)) {
+      if (have === undefined) out[k] = v;
+      continue;
+    }
+    if (have === undefined) out[k] = structuredClone(v);
+    else if (isJsonObject(have)) fillCarry(have, v);
+  }
+}
+
 /**
  * The dialog's flat extras keys → the engine's section-shaped brush JSON
  * (serde camelCase). Every dynamics section carries `enabled: true` when
@@ -307,6 +390,8 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
   for (const k of ['mode', 'aliased', 'angle', 'roundness', 'flipX', 'flipY', 'smoothing', 'pose', 'mixer', 'protectTexture', 'locks', 'background']) {
     if (ex[k] !== undefined) out[k] = ex[k];
   }
+  // what a picked preset carries beyond the controls, under what they wrote
+  if (isJsonObject(ex.carry)) fillCarry(out, ex.carry);
   return out;
 }
 
@@ -862,11 +947,30 @@ export class V2StrokeEngine {
 let v2Engine: PaintEngine | null = null;
 let v2Warm = false;
 
+/** The brush dialog reads the built-in presets off the page — the list and
+ *  one preset's brush — where the caller that injected the engine was to put
+ *  them. Until 2026-12-09 nothing wrote them: the dialog's 内置笔刷 dropdown
+ *  was empty from the day it was built, the engine's list never reaching it. */
+function publishPresets(engine: PaintEngine | null): void {
+  const g = globalThis as unknown as {
+    __compoV2Presets?: () => Array<{ name: string; group: string }>;
+    __compoV2PresetBrush?: (name: string) => Record<string, unknown> | null;
+  };
+  if (engine) {
+    g.__compoV2Presets = () => engine.presets();
+    g.__compoV2PresetBrush = (name: string) => engine.presetBrush(name);
+  } else {
+    delete g.__compoV2Presets;
+    delete g.__compoV2PresetBrush;
+  }
+}
+
 /** Boot-time hook: resolve the engine promise into the sync-ready handle. */
 export function initV2(): void {
   void warmV2().then((eng) => {
     v2Engine = eng;
     v2Warm = true;
+    publishPresets(eng);
   });
 }
 
@@ -875,6 +979,7 @@ export function initV2(): void {
 export function injectV2Engine(engine: PaintEngine | null): void {
   v2Engine = engine;
   v2Warm = engine !== null;
+  publishPresets(engine);
 }
 
 /** Is the engine in hand — may a stroke land through the one-shot session entry?

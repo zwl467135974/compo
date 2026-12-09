@@ -374,9 +374,10 @@ function nudgeActive(dx: number, dy: number, big: boolean, alt = false): void {
     }
   }
   const ids = doc.selectedIds.size ? [...doc.selectedIds] : doc.activeLayerId ? [doc.activeLayerId] : [];
+  // pixels and solids both: a solid's box is the canvas until it is moved
   const targets = ids
     .map((id) => doc.layers.find((l) => l.id === id))
-    .filter((l): l is NonNullable<typeof l> => !!l && l.kind === 'image' && !l.isGroup && !l.locked);
+    .filter((l): l is NonNullable<typeof l> => !!l && (l.kind === 'image' || l.kind === 'solid') && !l.isGroup && !l.locked);
   if (!targets.length) return;
   if (alt) {
     void doc.duplicateLayers(targets.map((t) => t.id), undefined, { dx: d, dy: e }).then(renderChrome).catch(showError);
@@ -453,7 +454,11 @@ function renderChrome(): void {
   viewport.draw();
   refreshTimeline();
   renderTabs(); // active-tab dirty dot (✗41)
-  if (paint && paint.tool === 'transform') syncTransformBar();
+  // the transform bar follows the transform itself, not the canvas tool:
+  // Ctrl+T opens a transform inside the Move tool and never switched tools
+  const transformBar = $('opt-transform') as HTMLElement | null;
+  if (transformBar) transformBar.hidden = !tools?.transforming;
+  if (tools?.transforming) syncTransformBar();
   // the shape tools' and the pen's 对齐边缘 follows the selection
   if (paint && (paint.tool.startsWith('shape-') || paint.tool === 'pen')) syncShapeAlignBox();
   // no-document state shows the welcome screen, not dead editor chrome (✗33)
@@ -904,9 +909,10 @@ function setToolUI(tool: string): void {
   ($('opt-align') as HTMLElement | null)!.hidden = !(tool.startsWith('shape-') || tool === 'pen');
   ($('opt-text') as HTMLElement).hidden = tool !== 'type';
   ($('opt-move') as HTMLElement | null)!.hidden = !(tool === 'move' || tool === 'transform');
-  // PS transform options bar (✗35): numeric workbench + visible ✓/✗
-  ($('opt-transform') as HTMLElement).hidden = tool !== 'transform';
-  if (tool === 'transform') syncTransformBar();
+  // the PS transform options bar (✗35) — numeric workbench + visible ✓/✗ — is
+  // shown by renderChrome while a transform is open: no key, button or menu
+  // ever selected "transform" as the canvas tool, and read off that tool the
+  // bar was unreachable from the day it was built
   ($('opt-crop') as HTMLElement | null)!.hidden = tool !== 'crop';
 }
 
@@ -917,12 +923,17 @@ function syncTransformBar(): void {
   const mask = tools.maskTransformTarget();
   const t = mask ?? l?.transform;
   if (!t) return;
-  ($('tf-x') as HTMLInputElement).value = String(Math.round((t.x ?? 0) * 10) / 10);
-  ($('tf-y') as HTMLInputElement).value = String(Math.round((t.y ?? 0) * 10) / 10);
+  // a field being typed in keeps what is typed: its live edit already moved the layer
+  const set = (id: string, v: number): void => {
+    const field = $(id) as HTMLInputElement;
+    if (document.activeElement !== field) field.value = String(v);
+  };
+  set('tf-x', Math.round((t.x ?? 0) * 10) / 10);
+  set('tf-y', Math.round((t.y ?? 0) * 10) / 10);
   const asset = doc.assets.get(l?.imageFile ?? '');
-  ($('tf-w') as HTMLInputElement).value = String(Math.round((t.width ?? asset?.width ?? 0) * 10) / 10);
-  ($('tf-h') as HTMLInputElement).value = String(Math.round((t.height ?? asset?.height ?? 0) * 10) / 10);
-  ($('tf-r') as HTMLInputElement).value = String(Math.round(((t as { rotation?: number }).rotation ?? 0) * 10) / 10);
+  set('tf-w', Math.round((t.width ?? asset?.width ?? 0) * 10) / 10);
+  set('tf-h', Math.round((t.height ?? asset?.height ?? 0) * 10) / 10);
+  set('tf-r', Math.round(((t as { rotation?: number }).rotation ?? 0) * 10) / 10);
   ($('tf-r') as HTMLInputElement).disabled = !!mask;
 }
 
@@ -2092,7 +2103,7 @@ function wireActions(): ShortcutActions {
         paint.clearSelection();
         renderChrome();
       } else {
-        status.history.textContent = 'Delete：先建立选区（清除选区内像素）';
+        status.history.textContent = 'Delete：先建立选区（清除选区内像素）；删除图层用 Shift+Delete';
       }
     },
     openSettings: () => openSettingsHub(),
@@ -2143,7 +2154,19 @@ function deleteLayers(ids: string[]): void {
     showToast('图层已锁定——点击图层面板的锁图标解锁');
     return;
   }
+  const order = doc.layers.map((l) => l.id);
+  const lowest = order.findIndex((id) => gone.includes(id));
+  const wasActive = gone.includes(doc.activeLayerId ?? '');
   doc.withUndo('删除图层', (m) => removeLayers(m.layers, gone));
+  // the deleted rows leave the selection, and when the active layer was among
+  // them the row under the lowest — the top one, when the bottom row went —
+  // becomes the active layer, as Photoshop's does (until 2026-12-09 the id
+  // stayed on a deleted layer until another was chosen)
+  for (const id of gone) doc.selectedIds.delete(id);
+  if (wasActive) {
+    const below = doc.layers.filter((l) => order.indexOf(l.id) < lowest).at(-1);
+    doc.activeLayerId = (below ?? doc.layers[0])?.id ?? null;
+  }
 }
 
 /** Group the active layer (with any children) under a new group marker. */
@@ -6062,7 +6085,7 @@ function exportStrokeRecords(): void {
   // file as the whole session — the correction revision carries them
   const others = handSummary(live.filter((r) => r.kind !== undefined));
   if (engine.length === 0) {
-    showToast('本文档还没有可导出的 v2 笔画记录（开启 v2 笔刷并画几笔）');
+    showToast('本文档还没有可导出的笔画记录（用画笔画几笔）');
     return;
   }
   // a record that carries what it was painted under makes this v27, a mask
@@ -6082,7 +6105,7 @@ function exportStrokeRecords(): void {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   void backend.exportFile('compo-strokes.json', `data:application/json;base64,${btoa(bin)}`);
   const missing = [others.total ? `${others.total} 笔经别的引擎（${others.tools.map((t) => `${handToolLabel(t.tool)} ${t.count}`).join('、')}）` : '', undone ? `${undone} 笔已撤销` : ''].filter(Boolean).join('，');
-  showToast(`已导出 ${engine.length} 条 v2 笔画记录${missing ? `（另有${missing}，未含）` : ''}`, missing ? 6000 : 1600);
+  showToast(`已导出 ${engine.length} 条笔画记录${missing ? `（另有${missing}，未含）` : ''}`, missing ? 6000 : 1600);
 }
 
 /** 文件 › 导出柔化记录 (v16, human→data): write this session's convolution
@@ -6833,11 +6856,23 @@ async function boot(): Promise<void> {
     doc.dirty = true;
     doc.recompose();
   };
-  ($('tf-x') as HTMLInputElement).addEventListener('input', (e) => tfApply('x', (e.target as HTMLInputElement).value));
-  ($('tf-y') as HTMLInputElement).addEventListener('input', (e) => tfApply('y', (e.target as HTMLInputElement).value));
-  ($('tf-w') as HTMLInputElement).addEventListener('input', (e) => tfApply('width', (e.target as HTMLInputElement).value));
-  ($('tf-h') as HTMLInputElement).addEventListener('input', (e) => tfApply('height', (e.target as HTMLInputElement).value));
-  ($('tf-r') as HTMLInputElement).addEventListener('input', (e) => tfApply('rotation', (e.target as HTMLInputElement).value));
+  // An edit commits as its own undo step when the field is left (its change
+  // event): it used to leave no entry, so Ctrl+Z walked past it. The step
+  // opens at the transform's own when one is open — a gesture shares it —
+  // and at the edit otherwise.
+  let tfBefore: string | null = null;
+  const tfCommit = (): void => {
+    const before = tfBefore;
+    tfBefore = null;
+    if (before === null || doc.snapshot() === before) return;
+    doc.pushManifestHistory(before, tools.maskTransformTarget() ? '变换蒙版' : '变换图层');
+  };
+  for (const [id, key] of [['tf-x', 'x'], ['tf-y', 'y'], ['tf-w', 'width'], ['tf-h', 'height'], ['tf-r', 'rotation']] as const) {
+    const field = $(id) as HTMLInputElement;
+    field.addEventListener('focus', () => { tfBefore = tools.stepBefore() ?? doc.snapshot(); });
+    field.addEventListener('input', () => tfApply(key, field.value));
+    field.addEventListener('change', tfCommit);
+  }
   $('tf-ok').addEventListener('click', () => { tools.commitTransform(); actions.setMoveTool(); });
   $('tf-cancel').addEventListener('click', () => { tools.cancelTransform(); actions.setMoveTool(); });
   // zoom/hand options bar: the view quick buttons (PS zoom bar)

@@ -39,6 +39,7 @@ import { decodeSelection, encodeSelection, maskPlane, versionToCarry } from '../
 import { injectV2Engine } from '../editor/src/v2-brush.js';
 import { loadPaintEngineFromBytes } from '../editor/src/paint-engine.js';
 import { RasterStore } from '../src/paint/tiles.js';
+import { localMappingOf } from '../src/paint/selection-map.js';
 import { verifyHumanCard } from '../scripts/verify-human-card.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -90,6 +91,8 @@ function harness(opts: { sel?: Uint8Array; size?: number; scale?: number } = {})
     getMaskRaster: () => maskStore,
     docToLocal: (_id: string, x: number, y: number) => ({ x: x / scale, y: y / scale, scale }),
     localToDoc: (_id: string, x: number, y: number) => ({ x: x * scale, y: y * scale }),
+    // the placing localToDoc maps by, resolved once (src/paint/selection-map.ts): the store covers a `scale`× larger piece
+    localMapping: () => localMappingOf({ width: S * scale, height: S * scale }, S, S),
     paintedLayer: () => ({ dirtyTiles }),
     paintedMaskLayers,
     live: { invalidateLayer() { /* headless: nothing composited */ } },

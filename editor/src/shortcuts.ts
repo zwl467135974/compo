@@ -5,6 +5,7 @@
 import type { DocumentModel } from './document.js';
 import type { Viewport } from './viewport.js';
 import type { Tools } from './tools.js';
+import { isOpacityDigit } from './opacity-digits.js';
 
 export interface ShortcutActions {
   open(): void;
@@ -134,7 +135,7 @@ export function wireShortcuts(
       viewport.draw();
       return;
     }
-    if (/^[0-9]$/.test(e.key) && !ctrl && !e.altKey && !e.shiftKey) {
+    if (isOpacityDigit(e, tools.transforming)) {
       e.preventDefault();
       actions.typeOpacityDigit(Number(e.key));
       return;
@@ -153,7 +154,9 @@ export function wireShortcuts(
         return;
       }
     } else {
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      // Shift held, the key is the keymap's own: Shift+Delete deletes the
+      // layers (删除图层) — the bare key never does (PS)
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !e.shiftKey) {
         e.preventDefault();
         // the keymap dispatcher below this handler binds Delete too — without
         // this stop it runs the clear twice (two undo entries, the second a

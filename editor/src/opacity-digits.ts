@@ -25,3 +25,13 @@ export function typedPercent(state: DigitBuffer, digit: number, now: number, win
   state.ts = now;
   return value;
 }
+
+/** Whether a key event is one of the opacity digits: a bare 0–9, no modifier.
+ *  Inside a Free Transform the digits are not the layers' to set (Photoshop's
+ *  rule) — until 2026-12-09 they changed the opacity under the transform box. */
+export function isOpacityDigit(
+  e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean },
+  transforming: boolean,
+): boolean {
+  return !transforming && /^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+}
