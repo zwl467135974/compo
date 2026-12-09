@@ -251,6 +251,34 @@ await test('the loader refuses a provenance it cannot read, and reads it at any 
   }
 });
 
+await test('a folder is removed with everything under it: a locked layer anywhere inside refuses the removal, and so does the owner\'s', async () => {
+  // the guard reads the same closure the removal takes — until 2026-12-09 it
+  // saw the folder's row alone, and a folder took its contents with it unseen
+  const locked = fresh('folder-locked');
+  await applyOps(locked, [
+    { op: 'addLayer', layer: { id: 'bg', kind: 'image' }, imageSource: BLUE },
+    { op: 'addLayer', layer: { id: 'g', kind: 'image', isGroup: true } },
+    { op: 'addLayer', layer: { id: 'in', kind: 'image', parentId: 'g' }, imageSource: RED },
+    { op: 'addLayer', layer: { id: 'deep', kind: 'image', parentId: 'g', locked: true }, imageSource: RED },
+  ]);
+  await refused(locked, { op: 'removeLayer', id: 'g' }, 'layer "deep" is locked and refuses being removed');
+  assert(loadProject(locked).manifest.layers.length === 4, 'the folder, its contents and the rest are as they were');
+  await applyOps(locked, [{ op: 'removeLayer', id: 'g', force: true }]);
+  assert(loadProject(locked).manifest.layers.map((l) => l.id).join() === 'bg', 'forced: the folder with everything under it');
+
+  const owners = fresh('folder-owners');
+  await applyOps(owners, [
+    { op: 'addLayer', layer: { id: 'g', kind: 'image', isGroup: true } },
+    { op: 'addLayer', layer: { id: 'in', kind: 'image', parentId: 'g' }, imageSource: RED, force: true },
+    { op: 'updateLayer', id: 'in', patch: { madeBy: null } },
+  ]);
+  await refused(owners, { op: 'removeLayer', id: 'g' }, 'layer "in" carries no record of who made it');
+  // an inner folder's contents are reached too, and the way in is the same
+  await applyOps(owners, [{ op: 'updateLayer', id: 'in', patch: { madeBy: 'agent' }, force: true }]);
+  await applyOps(owners, [{ op: 'removeLayer', id: 'g' }]);
+  assert(loadProject(owners).manifest.layers.length === 0, "released, the folder goes with its contents, without force");
+});
+
 rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

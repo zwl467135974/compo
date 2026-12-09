@@ -83,6 +83,32 @@ fn settle_clipping(layers: &mut [serde_json::Value], was: &HashSet<String>) -> V
     released
 }
 
+/// `removalClosure`: the layers a removal of `ids` takes off the document —
+/// themselves, and through `parentId` everything under them at any depth: a
+/// folder goes with its contents, as Photoshop's "group and contents" does.
+/// In stack order among each other, the ids given first. Until 2026-12-09 a
+/// folder left its children behind on a `parentId` that named no layer, and
+/// validation refused what the batch left.
+fn removal_closure(layers: &[serde_json::Value], ids: &[String]) -> Vec<String> {
+    let mut gone: Vec<String> = Vec::new();
+    for id in ids {
+        if !gone.iter().any(|g| g == id) { gone.push(id.clone()); }
+    }
+    loop {
+        let mut grew = false;
+        for l in layers {
+            let Some(parent) = l.get("parentId").and_then(|v| v.as_str()) else { continue };
+            if !gone.iter().any(|g| g == parent) { continue; }
+            let id = l.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if !id.is_empty() && !gone.iter().any(|g| g == id) {
+                gone.push(id.to_string());
+                grew = true;
+            }
+        }
+        if !grew { return gone; }
+    }
+}
+
 /// `adoptClipping`: a layer dropped inside a clipping stack joins it — a
 /// clipped layer lies right above it, and right below it that layer's base
 /// or another layer clipped to the same base. What it was clipped to before
@@ -422,9 +448,15 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
         "removeLayer" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("removeLayer without id"));
             let layers = layers_mut(m);
+            // an id that names no layer fails the batch, before anything is read off it
+            find_idx(layers, id);
+            // the layer, and with a folder everything under it
+            let gone = removal_closure(layers, &[id.to_string()]);
             let was = held_clips(layers);
-            let i = find_idx(layers, id);
-            layers.remove(i);
+            layers.retain(|l| {
+                let Some(lid) = l.get("id").and_then(|v| v.as_str()) else { return true };
+                !gone.iter().any(|g| g == lid)
+            });
             // a clip whose base left with the layer, or that the gap left behind cut off
             // from its base, is released — and nothing else is touched (src/clip-stack.ts)
             settle_clipping(layers, &was);
@@ -2349,7 +2381,9 @@ fn op_targets(op: &serde_json::Value, m: &serde_json::Value) -> Vec<(String, Wha
         .filter_map(|l| l.get("id").and_then(|v| v.as_str()).map(|id| (id.to_string(), What::Pixels, false)))
         .collect::<Vec<_>>();
     match name {
-        "removeLayer" => one(&text("id"), What::Existence),
+        // a folder goes with everything under it (removal_closure), and so does
+        // the guard: a locked layer anywhere inside refuses, and so does the owner's
+        "removeLayer" => removal_closure(&layers, &[text("id")]).into_iter().map(|id| (id, What::Existence, false)).collect(),
         "updateLayer" => {
             // properties are free on a locked layer; a patch that swaps the mask
             // is a mask change, one that replaces the stroke records a whole rewrite
@@ -2737,5 +2771,47 @@ mod tests {
         // once read, force carries it
         with_unread["revisions"][0]["read"] = json!({ "by": "agent", "at": 2 });
         assert!(guard(&with_unread, &json!({ "op": "removeLayer", "id": "mine", "force": true })).is_ok());
+    }
+
+    #[test]
+    fn a_folder_is_removed_with_what_is_under_it_and_the_guard_reads_them_all() {
+        let folder = json!({
+            "format": "compo-project", "version": 28, "canvas": { "width": 32, "height": 32 },
+            "layers": [
+                { "id": "base", "kind": "image", "imageFile": "images/a.png", "madeBy": "agent" },
+                { "id": "g", "kind": "image", "isGroup": true, "madeBy": "agent" },
+                { "id": "fc", "kind": "image", "imageFile": "images/b.png", "madeBy": "agent", "parentId": "g" },
+                { "id": "g2", "kind": "image", "isGroup": true, "madeBy": "agent", "parentId": "g" },
+                { "id": "deep", "kind": "image", "imageFile": "images/c.png", "madeBy": "agent", "parentId": "g2" },
+                { "id": "plain", "kind": "image", "imageFile": "images/d.png", "madeBy": "agent" }
+            ]
+        });
+        let ids = |layers: &[serde_json::Value]| layers.iter().map(layer_id).collect::<Vec<_>>();
+        let of = |m: &serde_json::Value| removal_closure(m["layers"].as_array().unwrap(), &["g".to_string()]);
+        // the folder, then what is under it in stack order — an inner folder with its own
+        assert_eq!(of(&folder), vec!["g", "fc", "g2", "deep"]);
+        assert_eq!(removal_closure(folder["layers"].as_array().unwrap(), &["deep".to_string()]), vec!["deep"]);
+        // a ring follows once; a layer that is its own parent is left by another's removal
+        let ring = vec![json!({ "id": "a", "parentId": "b" }), json!({ "id": "b", "parentId": "a" }), json!({ "id": "s", "parentId": "s" })];
+        assert_eq!(removal_closure(&ring, &["a".to_string()]), vec!["a", "b"]);
+        assert_eq!(removal_closure(&ring, &["s".to_string()]), vec!["s"]);
+
+        // the op: four go, the two outside stay
+        let mut m = folder.clone();
+        apply_one(&mut m, Path::new("."), &json!({ "op": "removeLayer", "id": "g" }));
+        assert_eq!(ids(m["layers"].as_array().unwrap()), vec!["base", "plain"]);
+
+        // the guard reads every layer inside: one locked, or the owner's, refuses the folder; force takes all
+        let mut locked = folder.clone();
+        locked["layers"][4]["locked"] = json!(true);
+        let err = guard(&locked, &json!({ "op": "removeLayer", "id": "g" })).unwrap_err();
+        assert!(err.starts_with("removeLayer: layer \"deep\" is locked and refuses being removed"), "{err}");
+        let mut owner = folder.clone();
+        owner["layers"][2]["madeBy"] = json!("owner");
+        let err = guard(&owner, &json!({ "op": "removeLayer", "id": "g" })).unwrap_err();
+        assert!(err.starts_with("removeLayer: layer \"fc\" is made by the owner, and removeLayer would rewrite it whole"), "{err}");
+        assert!(guard(&owner, &json!({ "op": "removeLayer", "id": "g", "force": true })).is_ok());
+        // (an id that names no layer is not tried here: `fail` exits the process —
+        // the ops parity gate runs that case on both binaries)
     }
 }

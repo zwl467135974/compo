@@ -27,7 +27,7 @@ Whenever a batch touches a layer the owner may have made. The lock used to be ad
 - `layer.touchedBy` — who else has written the layer's pixels or mask; the editor adds `"owner"`, ops add `"agent"`
 - `by` on a stroke record — who added that stroke
 - A locked layer refuses everything that changes its pixels, mask, placement or existence; opacity, blend, visibility, order and rename stay free, and so does clearing the lock (`updateLayer { id, patch: { locked: null } }`)
-- Rewritten whole, so refused on the owner's and the possibly-owner's: `removeLayer`, `replaceImage`, `importImage` over its file, `setLayerAnimation`, `setMask`, `clearMask`, `setMaskSource`, `pathToMask`, `applyImage`, `calculations`, `refineMask`, `setStrokes`, `warp`, `contentAwareScale`, `contentAwareMove`, `frequencySeparate`, `cleanMatte`, `softenBoundary`, `applyLensProfile`. Brush strokes, fills, `heal`, `convStrokes`, `liquify`, `puppetWarp` and the face ops are not refused — they add to the layer
+- Rewritten whole, so refused on the owner's and the possibly-owner's: `removeLayer`, `replaceImage`, `importImage` over its file, `setLayerAnimation`, `setMask`, `clearMask`, `setMaskSource`, `pathToMask`, `applyImage`, `calculations`, `refineMask`, `setStrokes`, `warp`, `contentAwareScale`, `contentAwareMove`, `frequencySeparate`, `cleanMatte`, `softenBoundary`, `applyLensProfile`. Brush strokes, fills, `heal`, `convStrokes`, `liquify`, `puppetWarp` and the face ops are not refused — they add to the layer. `removeLayer` of a folder is judged on every layer inside it, under both rules
 - In the editor: the lock toggle stops painting, transform, move and delete; each row carries a mark — 👤 the owner's (made or painted on here), α the agent's, · no record
 
 ## Traps

@@ -903,7 +903,8 @@ try {
     // 3i. the clipping-stack rule (src/clip-stack.ts ↔ apply.rs): removeLayer releases
     //     what was clipped to the layer taken; reorderLayer gives a layer dropped inside
     //     a stack its base, and releases a clip the move cut off — and nothing else is
-    //     touched. One answer on both engines
+    //     touched. A removeLayer of a folder takes everything under it, and the guard
+    //     reads each of them (removalClosure ↔ removal_closure). One answer on both engines
     {
       let n = 0;
       const photo = makePhoto(64, 64);
@@ -954,6 +955,14 @@ try {
         ['base', 'c1>base', 'plain>base', 'c2>base', 'g', 'fb', 'fc>fb'], "a folder's own stack is read among its layers, and left alone");
       alike([base, group, { id: 'inner', parentId: 'g', clipTo: 'base' }], [{ op: 'removeLayer', id: 'base' }],
         ['g', 'inner'], "a clip out of its folder holds nothing; with its base gone it is released, and the batch lands");
+      // a folder goes with everything under it (removalClosure ↔ removal_closure), the guard included
+      const ownGroup = { ...group, madeBy: 'agent' };
+      alike([base, ownGroup, { id: 'fb', parentId: 'g' }, { id: 'fc', parentId: 'g', clipTo: 'fb' }, { ...group, id: 'g2', parentId: 'g', madeBy: 'agent' }, { id: 'deep', parentId: 'g2' }, plain],
+        [{ op: 'removeLayer', id: 'g' }], ['base', 'plain'], 'removeLayer of a folder takes everything under it, an inner folder with its own');
+      alike([base, ownGroup, { id: 'fb', parentId: 'g' }, { id: 'fc', parentId: 'g', clipTo: 'fb' }, plain],
+        [{ op: 'removeLayer', id: 'fb' }], ['base', 'g', 'fc', 'plain'], 'removeLayer of a layer inside a folder takes its own children and no further; the clip to it is released');
+      alike([base, ownGroup, { id: 'inner', parentId: 'g', locked: true }], [{ op: 'removeLayer', id: 'g', force: true }],
+        ['base'], 'removeLayer with force takes a folder that holds a locked layer, on both engines');
       // a change settles what it broke, and nothing else
       alike([base, plain, c1, { id: 'x' }], [{ op: 'reorderLayer', id: 'x', above: 'plain' }],
         ['base', 'plain', 'x', 'c1>base'], 'a clip already off its base before the move is left as written');
@@ -974,6 +983,10 @@ try {
         /must not reference the layer itself/, 'a batch that would leave a clip pointing at its own layer');
       refusedAlike([base, c1], [{ op: 'removeLayer', id: 'no-such-layer' }], /no layer/,
         'removeLayer of a layer that is not there fails the batch on both, and nothing is removed', 'refused alike');
+      refusedAlike([base, ownGroup, { id: 'inner', parentId: 'g', locked: true }], [{ op: 'removeLayer', id: 'g' }], /layer "inner" is locked and refuses being removed/,
+        'a locked layer anywhere inside the folder refuses its removal on both engines, and nothing is removed', 'guard alike');
+      refusedAlike([base, ownGroup, { id: 'inner', parentId: 'g', madeBy: 'owner' }], [{ op: 'removeLayer', id: 'g' }], /layer "inner" is made by the owner, and removeLayer would rewrite it whole/,
+        "the owner's layer inside a folder refuses its removal on both engines, and nothing is removed", 'guard alike');
     }
   }
 

@@ -7,7 +7,7 @@ ops: addLayer, removeLayer, reorderLayer
 ui: 图层 › 新建图层 / 复制图层 / 删除图层；图层面板（拖动放置、眼睛、右键菜单）
 verify: compo validate <dir>
 scenario: layer-ops
-ps: Same as Photoshop’s layer stack. A drag shows the line it lands on, Alt makes the drop a copy, an eye can be dragged, and selected rows drag and delete together; the difference: no layer search, no dropping a layer into a folder (Ctrl+G groups), and Shift+Delete deletes the layers — Photoshop gives Delete no such second meaning.
+ps: Same as Photoshop’s layer stack. A drag shows the line it lands on, Alt makes the drop a copy, an eye can be dragged, and selected rows drag and delete together; the difference: no layer search, no dropping a layer into a folder (Ctrl+G groups), and Shift+Delete deletes the layers, a folder with everything in it — Photoshop gives Delete no such second meaning.
 ---
 # Layer stack: add, duplicate, delete, reorder
 
@@ -44,7 +44,7 @@ No standalone parameters — use the tool options bar or the menu value.
 
 ## Difference from Photoshop
 
-Same as Photoshop’s layer stack. A drag shows the line it lands on, Alt makes the drop a copy, an eye can be dragged, and selected rows drag and delete together; the difference: no layer search, no dropping a layer into a folder (Ctrl+G groups), and Shift+Delete deletes the layers — Photoshop gives Delete no such second meaning.
+Same as Photoshop’s layer stack. A drag shows the line it lands on, Alt makes the drop a copy, an eye can be dragged, and selected rows drag and delete together; the difference: no layer search, no dropping a layer into a folder (Ctrl+G groups), and Shift+Delete deletes the layers, a folder with everything in it — Photoshop gives Delete no such second meaning.
 
 ## Verify
 

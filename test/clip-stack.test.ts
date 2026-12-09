@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCanvas } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
-import { adoptClipping, dropLayers, heldClips, relinkCopiedClipping, removeLayers, settleClipping, stackUnder, toggleClip } from '../src/clip-stack.js';
+import { adoptClipping, dropLayers, heldClips, relinkCopiedClipping, removalClosure, removeLayers, settleClipping, stackUnder, toggleClip } from '../src/clip-stack.js';
 import { loadProject } from '../src/loader.js';
 import type { Layer } from '../src/types.js';
 
@@ -318,6 +318,93 @@ await test('removeLayer: of a layer that is not there fails the batch loudly, an
     assert(message.includes('no layer with id "no-such-layer"'), `dryRun ${dryRun}: ${message}`);
     assert(read(dir).join(',') === 'base,c1>base', `dryRun ${dryRun}: the project is as it was`);
   }
+});
+
+await test('removalClosure: a folder is itself and everything under it, at any depth — a leaf is itself', () => {
+  const layers: Layer[] = [
+    stack([['base']])[0],
+    { id: 'g', kind: 'image', isGroup: true },
+    { id: 'in', kind: 'image', parentId: 'g' },
+    { id: 'g2', kind: 'image', isGroup: true, parentId: 'g' },
+    { id: 'deep', kind: 'image', parentId: 'g2' },
+    { id: 'deeper', kind: 'image', parentId: 'deep' },
+    // stranded before this change: a parent that names no layer is nobody's child
+    { id: 'out', kind: 'image', parentId: 'nowhere' },
+    stack([['plain']])[0],
+  ];
+  const of = (ids: string[]): string => removalClosure(layers, ids).join(',');
+  assert(of(['g']) === 'g,in,g2,deep,deeper', of(['g']));
+  assert(of(['g2']) === 'g2,deep,deeper', 'an inner folder');
+  assert(of(['deep']) === 'deep,deeper', 'a layer that is a parent itself');
+  assert(of(['in']) === 'in', 'a layer with nothing under it');
+  assert(of(['plain']) === 'plain' && of(['out']) === 'out', 'a leaf, stranded or not');
+  assert(of(['g', 'g2']) === 'g,g2,in,deep,deeper' && of(['g2', 'g']) === 'g2,g,in,deep,deeper', 'the ids given come first, in their order');
+  // a ring of parents never spins the walk
+  const ring: Layer[] = [{ id: 'a', kind: 'image', parentId: 'b' }, { id: 'b', kind: 'image', parentId: 'a' }];
+  assert(removalClosure(ring, ['a']).join(',') === 'a,b', 'one taken, its ring follows once');
+  assert(removalClosure(ring, ['zz']).join(',') === 'zz', 'a ring nobody names is left');
+  assert(removalClosure([{ id: 's', kind: 'image', parentId: 's' }], ['x']).join(',') === 'x', 'a layer its own parent');
+});
+
+await test('removeLayers: a folder takes everything under it — a child named directly goes with its own, and no further', () => {
+  const l: Layer[] = [
+    stack([['base']])[0],
+    { id: 'g', kind: 'image', isGroup: true },
+    { id: 'fb', kind: 'image', parentId: 'g' },
+    { id: 'fc', kind: 'image', parentId: 'g', clipTo: 'fb' },
+    ...stack([['c', 'base'], ['plain']]),
+  ];
+  removeLayers(l, ['g']);
+  assert(clips(l).join(',') === 'base,c>base,plain', clips(l).join(','));
+  const m: Layer[] = [
+    { id: 'g', kind: 'image', isGroup: true },
+    { id: 'fb', kind: 'image', parentId: 'g' },
+    { id: 'fc', kind: 'image', parentId: 'g', clipTo: 'fb' },
+    stack([['top']])[0],
+  ];
+  removeLayers(m, ['fb']);
+  assert(clips(m).join(',') === 'g,fc,top', clips(m).join(','));
+});
+
+await test('removeLayer: a folder goes with everything under it, and what is left validates', async () => {
+  const dir = join(TMP, 'folder-removal');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'a.png'), readFileSync(join(TMP, 'a.png')));
+  const layer = (id: string, more: Record<string, unknown> = {}): Record<string, unknown> =>
+    ({ id, kind: 'image', imageFile: 'images/a.png', madeBy: 'agent', ...more });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 28, canvas: { width: 16, height: 16 },
+    layers: [
+      layer('base'),
+      // a folder carries no raster
+      layer('g', { isGroup: true, imageFile: undefined }),
+      layer('in', { parentId: 'g' }),
+      layer('g2', { isGroup: true, parentId: 'g', imageFile: undefined }),
+      layer('deep', { parentId: 'g2', clipTo: 'base' }),
+      layer('plain'),
+    ],
+  }) + '\n');
+  const report = await applyOps(dir, [{ op: 'removeLayer', id: 'g' }]);
+  assert(read(dir).join(',') === 'base,plain', read(dir).join(','));
+  // the report names every layer that left, the folder with its contents
+  assert([...report.removed].sort().join() === 'deep,g,g2,in', `removed=[${report.removed}]`);
+  assert(report.layerIds.join() === 'base,plain', `layerIds=[${report.layerIds}]`);
+  loadProject(dir); // a valid project: no parentId is left naming a layer that is gone
+  // what the removal used to leave — the folder's children behind, on a parent
+  // that names no layer — is exactly what does not load
+  const stranded = join(TMP, 'folder-removal-stranded');
+  mkdirSync(join(stranded, 'images'), { recursive: true });
+  writeFileSync(join(stranded, 'images', 'a.png'), readFileSync(join(TMP, 'a.png')));
+  const old = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  old.layers.splice(1, 0, layer('in', { parentId: 'g' }));
+  writeFileSync(join(stranded, 'manifest.json'), JSON.stringify(old) + '\n');
+  let refused = '';
+  try {
+    loadProject(stranded);
+  } catch (e) {
+    refused = e instanceof Error ? e.message : String(e);
+  }
+  assert(/parentId|parent/.test(refused), `a stranded child refuses to load: ${refused}`);
 });
 
 await test('toggleClip: clips to the layer directly below, sharing its base when that one is clipped', () => {

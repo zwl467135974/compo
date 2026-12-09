@@ -3,7 +3,7 @@ id: groups
 kind: capability
 status: done
 family: layers-blend
-ops: addLayer
+ops: addLayer, removeLayer
 ui: 图层 › 成组 / 解组；面板底部同名按钮
 verify: compo validate <dir>
 ps: Same as Photoshop’s groups; the difference: pass-through is the default, as in PS, but no other group mode is exposed.
@@ -28,6 +28,7 @@ No standalone parameters — use the tool options bar or the menu value.
 
 - Groups are pass-through by default: inner blends still interact with what is below
 - Ungrouping drops the group’s opacity — check it first
+- Deleting a group deletes everything in it, nested groups included, as Photoshop’s "Delete Group and Contents" does — ungroup first to keep the layers; one locked layer anywhere inside, and the delete is refused
 
 ## Difference from Photoshop
 

@@ -3,7 +3,7 @@ id: groups
 kind: capability
 status: done
 family: layers-blend
-ops: addLayer
+ops: addLayer, removeLayer
 ui: 图层 › 成组 / 解组；面板底部同名按钮
 verify: compo validate <dir>
 ps: 同 PS 的组；差别：组的混合模式默认穿透，和 PS 一致，但没有「穿透」以外的组模式说明。
@@ -28,6 +28,7 @@ ps: 同 PS 的组；差别：组的混合模式默认穿透，和 PS 一致，�
 
 - 组默认是穿透模式，组内混合仍会和组外发生关系
 - 解组不会保留组的不透明度，先确认
+- 删除组会连里面的图层一起删掉，嵌套的组也算，同 PS 的「删除组和内容」——要留下图层先解组；里面任何一层是锁定的，这次删除就被拒绝
 
 ## 和 PS 的差别
 

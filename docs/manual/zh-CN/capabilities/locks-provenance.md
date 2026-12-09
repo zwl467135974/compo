@@ -27,7 +27,7 @@ ps: PS 的图层锁定；差别：这里的锁同样约束 agent 的批量 op，
 - `layer.touchedBy`——还有谁写过它的像素或蒙版；编辑器加 `"owner"`，ops 加 `"agent"`
 - 笔画记录上的 `by`——这一笔是谁加的
 - 锁定的图层拒绝一切改动它像素、蒙版、位置或存在与否的 op；不透明度、混合、可见性、顺序、重命名仍然自由，解锁也自由（`updateLayer { id, patch: { locked: null } }`）
-- 整层改写，所以在 owner 的、可能是 owner 的图层上被拒绝：`removeLayer`、`replaceImage`、`importImage` 覆盖它的文件、`setLayerAnimation`、`setMask`、`clearMask`、`setMaskSource`、`pathToMask`、`applyImage`、`calculations`、`refineMask`、`setStrokes`、`warp`、`contentAwareScale`、`contentAwareMove`、`frequencySeparate`、`cleanMatte`、`softenBoundary`、`applyLensProfile`。画笔、填充、`heal`、`convStrokes`、`liquify`、`puppetWarp` 和人脸类 op 不会被拒绝——它们是往图层里加东西
+- 整层改写，所以在 owner 的、可能是 owner 的图层上被拒绝：`removeLayer`、`replaceImage`、`importImage` 覆盖它的文件、`setLayerAnimation`、`setMask`、`clearMask`、`setMaskSource`、`pathToMask`、`applyImage`、`calculations`、`refineMask`、`setStrokes`、`warp`、`contentAwareScale`、`contentAwareMove`、`frequencySeparate`、`cleanMatte`、`softenBoundary`、`applyLensProfile`。画笔、填充、`heal`、`convStrokes`、`liquify`、`puppetWarp` 和人脸类 op 不会被拒绝——它们是往图层里加东西。文件夹的 `removeLayer` 对里面的每一个图层都按这两条规则判一遍
 - 编辑器里：「锁定图层」开关挡住绘制、变换、移动和删除；每一行有一个标记——👤 owner 的（在这里建的或画过的）、α agent 的、· 没有记录
 
 ## 常见坑

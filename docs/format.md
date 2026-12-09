@@ -345,7 +345,9 @@ carrying v2 fields are rejected).
   Children reference the group via `parentId`; they render in array order and
   **the group is pass-through** — its `opacity` multiplies into every
   descendant's own opacity, and children blend against the backdrop below the
-  group (no isolation scratch). Cycles and unknown parents are rejected.
+  group (no isolation scratch). Cycles and unknown parents are rejected, so
+  `removeLayer` of a group takes every descendant with it, at any depth (until
+  2026-12-09 it left them on a parent that was gone).
 - **Clipping masks.** `clipTo: "<layerId>"` multiplies the layer's alpha by the
   referenced non-group layer's coverage (its pixels, transform, raster mask and
   own clip chain — its opacity too — regardless of visibility). Self-links,
@@ -1113,7 +1115,7 @@ asks first.
 |----|--------------|
 | `addLayer { layer, imageSource? | imageFile?, above? }` | insert a layer; `imageSource` imports an external file as `images/<id>.<ext>`, `imageFile` references pixels already in the project. A `.gif` source decodes to frame PNGs + an `animation` block (v7). `layer.kind: "solid"` with `solid.color` inserts a flat-colour layer — no file; the document moves to v25 |
 | `updateLayer { id, patch }` | patch layer properties (never `imageFile` — pixels change through the import/replace ops; never `animation` — timelines change through setLayerAnimation). A value of `null` clears its optional field — `clipTo: null` releases a clip |
-| `removeLayer { id }` · `reorderLayer { id, above? }` | delete · move (`above: null` = bottom). Both settle clips over what they change: a layer reordered into a stack joins it, and a clip whose base was taken or that no longer holds after the op is released — a clip already off its base is left as written |
+| `removeLayer { id }` · `reorderLayer { id, above? }` | delete · move (`above: null` = bottom). `removeLayer` takes the layer — and a folder with everything under it, at any depth, each of them through the guard. Both settle clips over what they change: a layer reordered into a stack joins it, and a clip whose base was taken or that no longer holds after the op is released — a clip already off its base is left as written |
 | `setMask { id, file? | source? | fill? | region?, enabled? }` | attach a raster mask. `region: {x,y,w,h}` builds one from a doc-space rect — the bridge from a coarse semantic box (e.g. a vision model's "head is here") to an exact mask: `snap: true` keeps only pixels with layer alpha > 60 inside the rect, `invert: true` flips to erase-the-region, `contract: n` shrinks the rect n px first (halo tighten). `subject: { model?, threshold?, feather?, mode? }` — PS 选择主体 as a session: the u2net-family ML matte (onnxruntime-node, the same engine the editor's 选择主体 and `probe --subject` ride) becomes the layer's reveal mask (white reveals); `model` picks the model id; `threshold` 0..1 binarizes the edge; `feather` 0..60 px softens it; `mode` `add`/`subtract` folds the matte into the layer's EXISTING mask (union / carve — needs a mask, sizes must match); `invert` flips it like every source; deep layers refused |
 | `setMask { id, keyColor?, keyTolerance? / colorRange?, enabled? }` | two color-keyed mask builders over the layer's own pixels. `keyColor: [r,g,b]` + `keyTolerance` (Chebyshev, default 40) is the F4 magic wand — keyed pixels conceal, `invert: true` keys the subject instead (hard edges). `colorRange: { color?, sampleAt?, fuzziness? }` is PS Select > Color Range — normalized RGB distance to the sample (explicit `color` or sampled from the layer at layer-local `sampleAt {x,y}`; `fuzziness` 0..100, default 40) reveals within the band and falls off linearly to conceal at twice the band (the editor kernel's exact falloff, shared function); top-level `invert` flips the soft selection. Exactly one source per call |
 | `setMask { id, luminosity?, enabled? }` | the luminosity mask (the ⌘⌥2 semantic): the layer's own brightness is the reveal strength — `black` (0..250, default 0) and `white` (5..255, default 255) bound the revealed band, `feather` (luma units, default 0) softens both edges; top-level `invert` flips the soft mask. Exactly one source per call |
@@ -1300,7 +1302,7 @@ protected and the ways out. Two things are protected:
 2. **A layer that is the owner's, or may be** — `madeBy: "owner"`, an
    `"owner"` in `touchedBy`, a stroke record with `by: "owner"`, or no
    record at all — refuses to be **rewritten whole**:
-   - removed: `removeLayer`
+   - removed: `removeLayer` — of a folder, over every layer inside it too
    - its pixels replaced: `replaceImage`, `importImage` over the file it
      sits on, `setLayerAnimation`
    - its mask swapped out or refined by rule: `setMask`, `clearMask`,

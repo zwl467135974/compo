@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
-import { adoptClipping, heldClips, removeLayers, settleClipping } from './clip-stack.js';
+import { adoptClipping, heldClips, removalClosure, removeLayers, settleClipping } from './clip-stack.js';
 import { renderInputFiles } from './render.js';
 import { layerReceipts, stampTree, writtenBetween, type LayerReceipt } from './receipt.js';
 import { imageReply } from './image-reply.js';
@@ -1402,7 +1402,9 @@ function opTargets(op: Op, m: Manifest): Target[] {
   const sharing = (rel: string): string[] => m.layers.filter((l) => l.imageFile === rel).map((l) => l.id);
   switch (op.op) {
     case 'removeLayer':
-      return [{ id: op.id, what: 'existence' }];
+      // a folder goes with everything under it (removalClosure), and so does
+      // the guard: a locked layer anywhere inside refuses, and so does the owner's
+      return removalClosure(m.layers, [op.id]).map((id) => ({ id, what: 'existence' as const }));
     case 'updateLayer':
       // properties are free on a locked layer (opacity, blend, its own lock); a patch that
       // swaps the mask is a mask change, one that replaces the stroke records a whole rewrite
@@ -2337,8 +2339,9 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       break;
     }
     case 'removeLayer':
-      // what was clipped to the layer, or cut off by the gap it leaves, is released —
-      // and nothing else is touched; the editor's delete runs this same function
+      // the layer, and with a folder everything under it; what was clipped to
+      // a layer taken, or cut off by the gap it leaves, is released — and
+      // nothing else is touched; the editor's delete runs this same function
       removeLayers(m.layers, [op.id]);
       break;
     case 'reorderLayer': {

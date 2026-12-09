@@ -299,7 +299,8 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
 - **图层组。** `isGroup: true` 的图层不携带 `imageFile`/`adjustment`。子图层
   经 `parentId` 引用组，按数组顺序渲染，且**组是直通的**——组的 `opacity`
   乘进每个后代自身的 opacity，子图层直接与组下方的背景混合（不做隔离）。
-  环与未知父级会被拒绝。
+  环与未知父级会被拒绝——所以对组执行 `removeLayer` 会连同它任意深度的后代
+  一起删掉（2026-12-09 之前会把子图层留在一个已经不存在的父级上）。
 - **剪贴蒙版。** `clipTo: "<layerId>"` 将图层 alpha 乘以所引用非组图层的覆盖
   （其像素、变换、光栅蒙版与自身剪贴链——连同其 opacity——无论可见与否）。
   自引用、环与超过 256 跳的链会被拒绝。剪贴按 id 成立，与图层位置无关。
@@ -802,7 +803,7 @@ pressure 为 1。`timeMs` 是这个点在笔画上的时间，单位毫秒；没
 |----|------|
 | `addLayer { layer, imageSource? | imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素。`.gif` 源解码为帧 PNG + `animation` 块（v7）。`layer.kind: "solid"` 配 `solid.color` 插入一个纯色图层——没有文件；文档升到 v25 |
 | `updateLayer { id, patch }` | 修补图层属性（永不改 `imageFile`——像素经导入/替换类 op 变更；永不改 `animation`——时间轴经 setLayerAnimation 变更）。值为 `null` 表示清除该可选字段——`clipTo: null` 解除剪贴 |
-| `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底）。两者只整理自己改动到的剪贴：移进剪贴栈的图层并入它，基底被删、或操作后不再成立的剪贴被解除——操作前就已不在基底之上的剪贴保持原样 |
+| `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底）。`removeLayer` 删的是这个图层——是文件夹时连同它下面任意深度的所有图层，逐个过守卫。两者只整理自己改动到的剪贴：移进剪贴栈的图层并入它，基底被删、或操作后不再成立的剪贴被解除——操作前就已不在基底之上的剪贴保持原样 |
 | `setMask { id, file? | source? | fill? | region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边）。`subject: { model?, threshold?, feather?, mode? }`——PS 选择主体（会话式）：u2net 族 ML 抠图（onnxruntime-node，与编辑器的 选择主体、`probe --subject` 同一引擎）成为图层的显示蒙版（白 = 显示）；`model` 选模型 id；`threshold` 0..1 二值化边缘；`feather` 0..60 px 软化；`mode` `add`/`subtract` 把抠图折进图层现有蒙版（并集 / 挖除——需已有蒙版且尺寸一致）；`invert` 与其余源一样翻转；深色图层拒绝 |
 | `setMask { id, keyColor?, keyTolerance? / colorRange?, enabled? }` | 两个基于图层自身像素的色彩键控蒙版构建器。`keyColor: [r,g,b]` + `keyTolerance`（切比雪夫，默认 40）即 F4 魔棒——被键出的像素隐藏，`invert: true` 反转为抠出主体（硬边）。`colorRange: { color?, sampleAt?, fuzziness? }` 即 PS 选择 > 色彩范围——到采样色（显式 `color`，或从图层 `sampleAt {x,y}` 图层局部坐标取样）的归一化 RGB 距离，带内完全显现、线性衰减到两倍带处隐藏（编辑器内核的精确衰减，共享同一函数）；顶层 `invert` 反转软选区。每次调用恰好一种来源 |
 | `setMask { id, luminosity?, enabled? }` | 亮度蒙版（⌘⌥2 语义）：图层自身亮度即显现强度——`black`（0..250，默认 0）与 `white`（5..255，默认 255）界定显现带，`feather`（亮度单位，默认 0）软化两边；顶层 `invert` 反转软蒙版。每次调用恰好一种来源 |
@@ -966,7 +967,7 @@ fish/rise/fisheye/inflate/squeeze/twist）加 `bend`/`hDistort`/
 2. **是 owner 的、或可能是 owner 的图层**——`madeBy: "owner"`、
    `touchedBy` 里有 `"owner"`、有 `by: "owner"` 的笔画记录，或者干脆没有
    记录——拒绝被**整层改写**：
-   - 删除：`removeLayer`
+   - 删除：`removeLayer`（是文件夹时，里面的每一个图层一起）
    - 像素被替换：`replaceImage`、`importImage` 覆盖它所在的文件、
      `setLayerAnimation`
    - 蒙版被换掉或按规则精修：`setMask`、`clearMask`、`setMaskSource`、

@@ -138,17 +138,42 @@ export function dropLayers(layers: Layer[], ids: string[], above: string | null,
 }
 
 /**
- * Takes layers out of the list as `removeLayer` does: what was clipped to a
- * layer taken, or cut off by its going, is released. An id that names no
- * layer throws, in the op channel's own words — a batch is never quietly
- * shortened — so the editor passes only what it shows.
+ * The layers a removal of `ids` takes off the document: themselves, and
+ * through `parentId` everything under them at any depth — a folder goes with
+ * its contents, as Photoshop's "group and contents" does. In stack order
+ * among each other, the ids given first. Until 2026-12-09 a folder left its
+ * children behind on a `parentId` that named no layer: they rendered nowhere
+ * (the compositor walks each parent's subtree), and validation refused the
+ * file.
+ */
+export function removalClosure(layers: Layer[], ids: string[]): string[] {
+  const gone = new Set(ids);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const layer of layers) {
+      if (layer.parentId !== undefined && gone.has(layer.parentId) && !gone.has(layer.id)) {
+        gone.add(layer.id);
+        grew = true;
+      }
+    }
+  }
+  return [...gone];
+}
+
+/**
+ * Takes layers out of the list as `removeLayer` does — a folder with
+ * everything under it (`removalClosure`): what was clipped to a layer taken,
+ * or cut off by their going, is released. An id that names no layer throws,
+ * in the op channel's own words — a batch is never quietly shortened — so
+ * the editor passes only what it shows.
  */
 export function removeLayers(layers: Layer[], ids: string[]): void {
   for (const id of ids) {
     if (!layers.some((l) => l.id === id)) throw new Error(`op failed: no layer with id "${id}"`);
   }
+  const gone = new Set(removalClosure(layers, ids));
   const was = heldClips(layers);
-  for (let i = layers.length - 1; i >= 0; i--) if (ids.includes(layers[i].id)) layers.splice(i, 1);
+  for (let i = layers.length - 1; i >= 0; i--) if (gone.has(layers[i].id)) layers.splice(i, 1);
   settleClipping(layers, was);
 }
 

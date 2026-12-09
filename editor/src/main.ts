@@ -7,7 +7,7 @@ import './style.css';
 import { detectBackend, withOverwriteGuard, type ImportedFile, type McpClientId, type McpHostInfo } from './backend.js';
 import { buildMcpSnippets, DEFAULT_BRUSH_PREFS, loadBrushPrefs, loadNewDocPrefs, resetEditorPrefs, saveBrushPrefs, saveNewDocPrefs } from './prefs.js';
 import { DocumentModel } from './document.js';
-import { removeLayers, toggleClip } from '../../src/clip-stack.js';
+import { removalClosure, removeLayers, toggleClip } from '../../src/clip-stack.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
@@ -2144,12 +2144,14 @@ function canDuplicate(): boolean {
   });
 }
 
-/** Delete, one undo step. What was clipped to a layer taken, or cut off by its going, is released — the same
- *  function the op channel's `removeLayer` runs (src/clip-stack.ts). An id of a layer that is already gone —
- *  the active layer after an earlier delete — is not a deletion. */
+/** Delete, one undo step. A folder goes with everything under it. What was clipped to a layer taken, or cut
+ *  off by its going, is released — the same function the op channel's `removeLayer` runs (src/clip-stack.ts).
+ *  An id of a layer that is already gone — the active layer after an earlier delete — is not a deletion. */
 function deleteLayers(ids: string[]): void {
-  const gone = ids.filter((id) => doc.layers.some((l) => l.id === id));
-  if (!gone.length) return;
+  const here = ids.filter((id) => doc.layers.some((l) => l.id === id));
+  if (!here.length) return;
+  // a locked layer anywhere inside a folder being deleted refuses the whole delete
+  const gone = removalClosure(doc.layers, here);
   if (doc.layers.some((l) => gone.includes(l.id) && l.locked)) {
     showToast('图层已锁定——点击图层面板的锁图标解锁');
     return;
