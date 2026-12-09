@@ -13,7 +13,7 @@
  * Mask placement: image-layer masks are linked (they follow the layer
  * transform); adjustment-layer masks stretch to the full canvas.
  */
-import { applyAdjustment } from './adjustments.js';
+import { applyAdjustment, grainCellPlane, type PlanePlace } from './adjustments.js';
 import { applyEffectsSplit } from './effects.js';
 import { throwIfCancelled } from './cancel.js';
 import type { Adjustment, BlendMode, Layer, Manifest } from './types.js';
@@ -560,6 +560,10 @@ interface FlattenCtx {
   /** adjustment-mask luma planes, keyed by mask file. The image identity
    *  catches a swapped asset; a painted mask invalidates through invalidate(). */
   maskLuma?: Map<string, { img: DrawableImage; luma: Uint8ClampedArray }>;
+  /** grain layers' cell planes for the region path, keyed by layer id with the
+   *  adjustment and the plane they were built for. A changed layer, or
+   *  invalidate(), drops them; a whole-plane render builds its own. */
+  grainCells?: Map<string, { sig: string; cells: Float32Array }>;
   /** transient full-canvas scratch surfaces (masked-group isolation, mask
    *  luma reads), pooled by size: acquire clears, callers release right
    *  after their last read — memoized units NEVER ride this pool */
@@ -985,6 +989,20 @@ function renderSubtree(
   }
 }
 
+/** grain's cell plane for the whole canvas, kept per layer for the region path
+ *  and rebuilt when the adjustment or the plane changes (src/adjustments.ts,
+ *  `grainCellPlane` — the same sequence a whole-plane render runs). */
+function grainPlaneFor(fx: FlattenCtx, layer: Layer, W: number, H: number): Float32Array {
+  const adj = layer.adjustment as Extract<Adjustment, { type: 'grain' }>;
+  const sig = `${adj.seed ?? 1}|${adj.size}|${adj.amount}|${W}x${H}`;
+  const kept = fx.grainCells?.get(layer.id);
+  if (kept && kept.sig === sig) return kept.cells;
+  const cells = grainCellPlane(adj, W, H);
+  if (!fx.grainCells) fx.grainCells = new Map();
+  fx.grainCells.set(layer.id, { sig, cells });
+  return cells;
+}
+
 /** Applies an adjustment layer to the accumulator in place (strength =
  *  layer opacity × mask luma, alpha untouched). Shared by both targets. */
 export function applyAdjustmentLayer(
@@ -1010,7 +1028,15 @@ export function applyAdjustmentLayer(
   const rh = rect?.h ?? H;
   const snapshot = actx.getImageData(rx, ry, rw, rh);
   const orig = new Uint8ClampedArray(snapshot.data);
-  applyAdjustment(snapshot.data, layer.adjustment, 1, rw, rh, linear, gray);
+  // a rect tells the kernel where it sits in the plane (PlanePlace); grain
+  // reads a cell plane built once per layer instead of running its seeded
+  // sequence out on every repaint
+  let place: PlanePlace | null = null;
+  if (rect) {
+    place = { x: rx, y: ry, W, H };
+    if (layer.adjustment.type === 'grain') place.grainCells = grainPlaneFor(fx, layer, W, H);
+  }
+  applyAdjustment(snapshot.data, layer.adjustment, 1, rw, rh, linear, gray, place);
 
   // Strength per pixel = layer opacity × mask luma. The mix happens in
   // ImageData and is put back directly: routing it through canvas
@@ -1062,20 +1088,25 @@ export function applyAdjustmentLayer(
  *  adjustments) over a persistent flatten cache. compose() uses a fresh
  *  instance; the editor's live compositor reuses one and invalidates
  *  targeted layers. */
-/** The adjustments a rect can be evaluated on alone: each pixel from its own
- *  value, whatever the plane's size or the pixel's place in it. Every other
- *  type reads its neighbours (the blurs, bloom, sharpen, the denoisers,
+/** The adjustments a rect can be evaluated on alone. Most are pure per-pixel:
+ *  each pixel from its own value, whatever the plane's size or the pixel's
+ *  place in it. Five count from the plane's origin and size — the vignettes,
+ *  dither, scanlines, grain — and take a rect because applyAdjustmentLayer
+ *  hands the kernel the rect's place in the plane (PlanePlace): they answer
+ *  for the pixel's true place, as a full render would. What is left out
+ *  reads its neighbours (the blurs, bloom, sharpen, the denoisers,
  *  camera-raw's shadows), is built from the whole plane's statistics
- *  (camera-raw), or counts from the plane's origin and size (the vignettes,
- *  scanlines, halftone, dither, grain, add-noise) — on a rect alone it
- *  answers for a picture the size of the rect, and a stroke under it showed
- *  those bytes until the next full recompose. A type not named here keeps
- *  the full canvas: a new one is slow before it is wrong.
+ *  (camera-raw), takes a whole cell's mean (halftone), or is one seeded
+ *  sequence over the pixels with no way to resume it at a corner (add-noise)
+ *  — on a rect alone it answers for a picture the size of the rect, and a
+ *  stroke under it showed those bytes until the next full recompose. A type
+ *  not named here keeps the full canvas: a new one is slow before it is wrong.
  *  test/compose-region.test.ts holds this list against every type there is. */
 const RECT_ADJUSTMENT_TYPES: ReadonlySet<Adjustment['type']> = new Set<Adjustment['type']>([
   'black-white', 'brightness-contrast', 'calibration', 'channel-mixer', 'color-balance', 'curves',
   'defringe', 'exposure', 'gradient-map', 'hue-saturation', 'invert', 'levels', 'photo-filter',
   'posterize', 'selective-color', 'threshold', 'tonal-contrast', 'vibrance',
+  'dither', 'grain', 'lens-vignette', 'scanlines', 'vignette',
 ]);
 /** The region path is only correct for an adjustment a rect can be evaluated
  *  on alone, with no clip and normal blending; everything else keeps the full
@@ -1196,6 +1227,7 @@ export class TreeRenderer {
       this.fx.memo.clear();
       this.fx.sigs.clear();
       this.fx.maskLuma?.clear();
+      this.fx.grainCells?.clear();
       return;
     }
     const visited = new Set<string>();
@@ -1206,6 +1238,7 @@ export class TreeRenderer {
       this.fx.sigs.delete(id);
       const layer = this.fx.byId.get(id);
       if (layer?.mask) this.fx.maskLuma?.delete(layer.mask.file);
+      this.fx.grainCells?.delete(id);
       if (layer?.parentId) kill(layer.parentId, depth + 1);
       if (layer?.clipTo) kill(layer.clipTo, depth + 1);
       const deps = this.clipDependents.get(id);

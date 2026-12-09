@@ -12,7 +12,7 @@ import { heldClips, relinkCopiedClipping, settleClipping, stackUnder } from '../
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { STAMP_WHY, type HandPoint, type HandStroke } from '../../src/paint/hand-strokes.js';
-import { localMappingOf, mapPoint, type LocalMapping } from '../../src/paint/selection-map.js';
+import { localMappingOf, mapPoint, mapRectLocal, type LocalMapping } from '../../src/paint/selection-map.js';
 import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
 import type { Backend, ProjectData, FileStat, ProjectStat } from './backend.js';
 import { keepForSnapshots, loadSnapshots, type Snapshot } from './snapshots.js';
@@ -173,6 +173,17 @@ function tileBounds(keys: string[], W: number, H: number): RenderRect {
   const x = Math.max(0, x0);
   const y = Math.max(0, y0);
   return { x, y, w: Math.max(0, Math.min(W, x1) - x), h: Math.max(0, Math.min(H, y1) - y) };
+}
+
+/** An effect whose mark reaches past the layer's own box — a drop shadow, an
+ *  outer glow, a stroke not on the inside: a change inside the box moves the
+ *  composite outside it, and no rect around the change holds it. */
+function effectSpills(layer: Layer): boolean {
+  const fx = layer.effects;
+  if (!fx) return false;
+  if (fx.shadow && fx.shadow.enabled !== false) return true;
+  if (fx.outerGlow && fx.outerGlow.enabled !== false) return true;
+  return !!(fx.stroke && fx.stroke.enabled !== false && !fx.stroke.inside && fx.stroke.position !== 'inside');
 }
 
 /** V5b crisp-pass qualification, walked TOP-DOWN so each layer sees what
@@ -1867,6 +1878,28 @@ export class DocumentModel {
     return this.painted.get(layerId);
   }
 
+  /** The document rect a stroke's tiles cover — what the region repaint is
+   *  given. The tiles are the layer's own, in its raster's frame. A mask's
+   *  raster is the canvas, tile for tile; a pixel layer's raster is its
+   *  natural box, and a placed one (an imported layer at its own offset,
+   *  scaled, flipped) is not the canvas: the bounds are mapped through the
+   *  placing, a pixel out for the rounding (mapRectLocal). Undefined — the
+   *  whole canvas recomposed — where no rect can hold the change: a rotated
+   *  layer, or a layer whose effect (a drop shadow, an outside stroke) puts
+   *  its mark past its own box. Until 2026-12-09 the raster's bounds went as
+   *  they were: on a placed layer, at a zoom of 100 % or less (the only
+   *  zooms that take the rect), a stroke repainted the wrong block and did
+   *  not show until the next full recompose. */
+  strokeRect(layerId: string, target: 'pixels' | 'mask', keys: string[]): RenderRect | undefined {
+    const W = this.manifest?.canvas.width ?? 0;
+    const H = this.manifest?.canvas.height ?? 0;
+    if (target === 'mask') return tileBounds(keys, W, H);
+    const m = this.localMapping(layerId);
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!m || !layer || (layer.transform?.rotation ?? 0) !== 0 || effectSpills(layer)) return undefined;
+    return mapRectLocal(m, tileBounds(keys, m.nw, m.nh), W, H);
+  }
+
   /** Marks tiles changed by a live stroke and refreshes the composite. */
   strokeTilesUpdated(layerId: string, keys: string[], display: Map<string, Uint8ClampedArray>, target: 'pixels' | 'mask' = 'pixels'): void {
     const p = target === 'mask' ? this.paintedMaskLayers.get(layerId) : this.painted.get(layerId);
@@ -1874,7 +1907,7 @@ export class DocumentModel {
     p.strokeDisplay = display;
     for (const key of keys) p.dirtyTiles.add(key);
     this.live.invalidateLayer(layerId);
-    this.recompose(keys.length ? tileBounds(keys, this.manifest?.canvas.width ?? 0, this.manifest?.canvas.height ?? 0) : undefined);
+    this.recompose(keys.length ? this.strokeRect(layerId, target, keys) : undefined);
   }
 
   /** Ends the visual stroke phase (display tiles merge at commit). `keys`
@@ -1886,7 +1919,7 @@ export class DocumentModel {
     // re-sync dirty tiles from the merged base
     this.live.invalidateLayer(layerId);
     if (keys && keys.length === 0) return; // display already equals the committed store
-    this.recompose(keys?.length ? tileBounds(keys, this.manifest?.canvas.width ?? 0, this.manifest?.canvas.height ?? 0) : undefined);
+    this.recompose(keys?.length ? this.strokeRect(layerId, target, keys) : undefined);
   }
 
   /** True when the layer has paint pixels that differ from its on-disk PNG. */

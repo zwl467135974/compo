@@ -974,6 +974,34 @@ export const SPATIAL_ADJUSTMENT_TYPES = new Set<Adjustment['type']>([
 export const isSpatialAdjustment = (adj: Adjustment): adj is SpatialAdjustment =>
   SPATIAL_ADJUSTMENT_TYPES.has(adj.type);
 
+/** Where a buffer sits in the plane an adjustment is defined over: the buffer's
+ *  top-left corner in the plane, and the plane's size. The kernels that count
+ *  from the plane's origin and size — the vignettes, dither, scanlines, grain —
+ *  read absolute coordinates through it, so a rect of the plane answers as the
+ *  same pixels do inside a full render. Absent: the buffer is the whole plane. */
+export interface PlanePlace {
+  x: number;
+  y: number;
+  W: number;
+  H: number;
+  /** grain's cell plane for the whole plane (grainCellPlane): the kernel reads
+   *  it instead of running the seeded sequence out again */
+  grainCells?: Float32Array | null;
+}
+
+/** grain's cell plane: one value per `size`×`size` cell of a W×H plane, in the
+ *  order the kernel takes them — the seeded sequence in raster order. The
+ *  sequence has no way to resume at a corner, so a rect reads a plane built
+ *  once (the compositor keeps one per grain layer). */
+export function grainCellPlane(adj: Extract<Adjustment, { type: 'grain' }>, W: number, H: number): Float32Array {
+  const rand = prng(adj.seed ?? 1);
+  const size = Math.max(1, Math.round(adj.size));
+  const amt = (adj.amount / 100) * 128;
+  const cells = new Float32Array(Math.ceil(W / size) * Math.ceil(H / size));
+  for (let c = 0; c < cells.length; c++) cells[c] = (rand() * 2 - 1) * amt;
+  return cells;
+}
+
 /**
  * Applies `adj` to an RGBA8 buffer in place. Alpha is always preserved —
  * adjustments only remap color, never coverage — except the blur family,
@@ -993,6 +1021,9 @@ export function applyAdjustment(
   /** a GRAYSCALE document: its samples live in the gray working space
    *  (Dot Gain 20%), whose tone curve is a ~1.73 power, not 2.2 */
   gray = false,
+  /** the buffer's place in the plane (PlanePlace): a rect of a larger plane
+   *  gives the kernels that count from the origin and size their true place */
+  place: PlanePlace | null = null,
 ): void {
   if (strength <= 0) return;
   if (linear) {
@@ -1003,19 +1034,19 @@ export function applyAdjustment(
       || adj.type === 'brightness-contrast' || (adj.type === 'curves' && !adj.channels)
       || adj.type === 'hue-saturation' || adj.type === 'photo-filter' || adj.type === 'black-white';
     if (encodedLut) {
-      applyKernel(data, adj, strength, W, H, true, gray);
+      applyKernel(data, adj, strength, W, H, true, gray, place);
       return;
     }
     for (let i = 0; i < data.length; i += 4) {
       for (let c = 0; c < 3; c++) data[i + c] = Math.round(viewToLin(data[i + c] / 255) * 255);
     }
-    applyKernel(data, adj, strength, W, H, true, gray);
+    applyKernel(data, adj, strength, W, H, true, gray, place);
     for (let i = 0; i < data.length; i += 4) {
       for (let c = 0; c < 3; c++) data[i + c] = Math.round(linToView(data[i + c] / 255) * 255);
     }
     return;
   }
-  applyKernel(data, adj, strength, W, H, false, gray);
+  applyKernel(data, adj, strength, W, H, false, gray, place);
 }
 
 /** 32-bit documents: ag-psd turns the linear float channels into our 8-bit
@@ -1036,7 +1067,12 @@ function applyKernel(
   H: number,
   linear: boolean,
   gray: boolean,
+  place: PlanePlace | null = null,
 ): void {
+  // the buffer's place in the plane: absolute coordinates for the kernels
+  // that count from the plane's origin and size (PlanePlace)
+  const px = place ? place.x : 0, py = place ? place.y : 0;
+  const PW = place ? place.W : W, PH = place ? place.H : H;
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
   if (isSpatialAdjustment(adj)) {
@@ -1707,16 +1743,16 @@ function applyKernel(
     // engine's own curve (the reference looks up PS-measured tables): stops
     // grow with distance⁴·³ — ±1.98 stops at the corners at ±100, and the
     // falloff reaches further in as midpoint drops below 50
-    if (adj.amount === 0 || W < 1 || H < 1) return;
-    const hw = W / 2, hh = H / 2;
+    if (adj.amount === 0 || PW < 1 || PH < 1) return;
+    const hw = PW / 2, hh = PH / 2;
     const halfDiag = Math.hypot(hw, hh);
     const reach = 1 + (50 - adj.midpoint) / 100;
     const mag = Math.pow(Math.abs(adj.amount) / 100, 1.15) * 1.98;
     const sign = adj.amount > 0 ? 1 : -1;
     for (let y = 0; y < H; y++) {
-      const dy = y + 0.5 - hh;
+      const dy = py + y + 0.5 - hh;
       for (let x = 0; x < W; x++) {
-        const dx = x + 0.5 - hw;
+        const dx = px + x + 0.5 - hw;
         const distance = Math.hypot(dx, dy) / halfDiag * reach;
         const stops = sign * mag * Math.pow(distance, 4.3);
         const k = Math.pow(2, stops);
@@ -1757,14 +1793,14 @@ function applyKernel(
   }
   if (adj.type === 'vignette') {
     // radial falloff darkening toward the corners, alpha untouched
-    const cx = W / 2;
-    const cy = H / 2;
+    const cx = PW / 2;
+    const cy = PH / 2;
     const maxR = Math.sqrt(cx * cx + cy * cy);
     const inner = (1 - adj.feather) * maxR;
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4;
-        const r = Math.sqrt((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2);
+        const r = Math.sqrt((px + x + 0.5 - cx) ** 2 + (py + y + 0.5 - cy) ** 2);
         const t = r <= inner ? 0 : Math.min(1, (r - inner) / Math.max(1, maxR - inner));
         const k = 1 - t * t * adj.amount * strength;
         for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] * k, 0, 255);
@@ -1820,9 +1856,10 @@ function applyKernel(
     };
     const mat = bayer(n);
     for (let y = 0; y < H; y++) {
+      const my = ((py + y) % n) * n;
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4;
-        const t = (mat[(y % n) * n + (x % n)] + 0.5) / (n * n) - 0.5;
+        const t = (mat[my + ((px + x) % n)] + 0.5) / (n * n) - 0.5;
         for (let ch = 0; ch < 3; ch++) {
           data[i + ch] = clamp(data[i + ch] + t * 255 * adj.strength * strength, 0, 255);
         }
@@ -1832,7 +1869,7 @@ function applyKernel(
   }
   if (adj.type === 'scanlines') {
     for (let y = 0; y < H; y++) {
-      const inBand = (y % adj.spacing) < adj.thickness;
+      const inBand = ((py + y) % adj.spacing) < adj.thickness;
       if (!inBand) continue;
       const k = 1 - adj.opacity * strength;
       for (let x = 0; x < W; x++) {
@@ -1988,16 +2025,18 @@ function applyKernel(
     return;
   }
   if (adj.type === 'grain') {
-    const rand = prng(adj.seed ?? 1);
     const size = Math.max(1, Math.round(adj.size));
-    const amt = (adj.amount / 100) * 128;
-    const cells = new Float32Array(Math.ceil(W / size) * Math.ceil(H / size));
-    for (let c = 0; c < cells.length; c++) cells[c] = (rand() * 2 - 1) * amt;
+    const cols = Math.ceil(PW / size);
+    // a rect reads the plane's cells, built once by the caller; the whole
+    // plane builds them here, as it always did
+    const cells = place?.grainCells?.length === Math.ceil(PW / size) * Math.ceil(PH / size)
+      ? place.grainCells
+      : grainCellPlane(adj, PW, PH);
     for (let y = 0; y < H; y++) {
-      const cy = Math.floor(y / size);
+      const cy = Math.floor((py + y) / size) * cols;
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4;
-        const n = cells[cy * Math.ceil(W / size) + Math.floor(x / size)] * strength;
+        const n = cells[cy + Math.floor((px + x) / size)] * strength;
         for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] + n, 0, 255);
       }
     }

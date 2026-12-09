@@ -41,6 +41,28 @@ export function mapPoint(m: LocalMapping, lx: number, ly: number): { x: number; 
   };
 }
 
+/** A rect of the layer's raster → the document rect that holds it: both
+ *  corners mapped, a pixel out on every side for the rounding and the
+ *  resampling at a fractional scale, and what falls outside the canvas cut
+ *  off. The rect the editor repaints after a stroke's tiles change. */
+export function mapRectLocal(
+  m: LocalMapping,
+  rect: { x: number; y: number; w: number; h: number },
+  docW: number,
+  docH: number,
+): { x: number; y: number; w: number; h: number } {
+  const a = mapPoint(m, rect.x, rect.y);
+  const b = mapPoint(m, rect.x + rect.w, rect.y + rect.h);
+  const x = Math.max(0, Math.floor(Math.min(a.x, b.x)) - 1);
+  const y = Math.max(0, Math.floor(Math.min(a.y, b.y)) - 1);
+  return {
+    x,
+    y,
+    w: Math.max(0, Math.min(docW, Math.ceil(Math.max(a.x, b.x)) + 1) - x),
+    h: Math.max(0, Math.min(docH, Math.ceil(Math.max(a.y, b.y)) + 1) - y),
+  };
+}
+
 /** A document-space selection sampled into a layer's local frame — the mask
  *  a local stroke clips against: each local pixel's centre is mapped and reads
  *  the selection there; a centre that lands outside the selection's plane
