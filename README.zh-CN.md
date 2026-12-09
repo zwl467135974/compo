@@ -50,10 +50,10 @@ compo 是一个功能完整、轻量、快速的图像编辑器，操作习惯�
 **Windows 10+ x64，无任何前置依赖**（无需 GPU、无运行时下载，ML 模型
 内置在安装包里）：
 
-- `compo_0.7.0_x64-setup.exe` —— NSIS 安装器，推荐
-- `compo_0.7.0_x64_en-US.msi` —— MSI 格式，适合统一部署
+- `compo_0.8.0_x64-setup.exe` —— NSIS 安装器，推荐
+- `compo_0.8.0_x64_en-US.msi` —— MSI 格式，适合统一部署
 
-从仓库的 **Releases** 页面获取（`v0.1.0` → `v0.7.0`）。当前版本说明：
+从仓库的 **Releases** 页面获取（`v0.1.0` → `v0.8.0`）。当前版本说明：
 [docs/release-notes.zh-CN.md](docs/release-notes.zh-CN.md)。
 
 ## 快速上手（给美术同学）

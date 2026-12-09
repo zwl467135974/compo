@@ -1,5 +1,85 @@
 # Release notes
 
+## v0.8.0 (2026-12-09) — Settings hub & one-click MCP, pen pressure & posture, streaming PSD export, PSD precision parity
+
+28 commits since v0.7.0. Highlights:
+
+**Desktop settings hub, one-click MCP and the review loop**
+- **Settings hub** (Settings › Preferences / Settings…): the General page
+  remembers the last new-document size and the brush settings; the `AI / MCP`
+  page connects compo to Codex, Claude Desktop or Cursor in one click
+  (connect / disconnect — disconnecting no longer leaves an empty config file
+  behind), and the shared agent folder can be changed.
+- **`replayRevision` op (both engines)**: replays the strokes the owner painted
+  in a revision onto the layer in one call; the "Submit correction…" dialog
+  refreshes live while undo / redo runs in the background, and notifications
+  carry a structured hand-stroke summary.
+
+**Brush: pen pressure, pen posture, a smoother feel (format v29–v30)**
+- **Pressure follows only the pen**: pressure opacity, per-channel controls and
+  brush posture reach the engine and the stroke record; tilt, angle and
+  roundness reach the engine (a tilted pen stamps a flattened tip), and
+  replaying the record reproduces the painted pixels byte for byte.
+- **Pressure size is one setting**; **the pen's eraser end** switches to the
+  eraser and back; **fade for opacity and flow**; a press without a drag still
+  leaves a dot.
+- **Canvas grain (format v30)**: a seamless procedural pattern modulates each
+  stroke's ink — unlike the per-dab brush texture; on masks it shows as
+  luminance.
+- **Soft selections travel in stroke records as zlib (format v29)**: large,
+  soft selections that used to exceed the 256 KB record budget and fall back
+  to the old density brush now go through the paint engine, and replaying the
+  record reproduces the painted pixels.
+- Stroke commit and stroke end recompute only the dirty rectangle; the Gaussian
+  shoulder of large soft tips uses SIMD; the first pen-down after the pen is
+  seen no longer shifts the canvas; an unlinked mask can be free-transformed
+  on its own (Ctrl+T).
+
+**Editor interaction**
+- Clip-stack rules in the op channel and the Layers panel: deleting a base,
+  dropping a layer and choosing the clip target all keep the clipping
+  relations under one set of rules.
+- Rotate outside the box with an angle readout; Alt+Arrow nudges a copy; digit
+  keys set opacity; Curves per channel.
+- Anti-aliased shapes; inside strokes for the rectangle family; align to edges.
+
+**Two engines**
+- Rust mirror closed: solid layers (`kind: "solid"`) and `toneBands`, the
+  validator's fine-grained fields, and the full painted-portrait op set
+  (`faceParse` / `portraitTone` / `portraitGlaze` / `portraitDetail`) — a
+  13-step painted portrait matches TS pixel for pixel on 53/53 images, in
+  38.9 s against 70.9 s.
+- **Streaming low-memory PSD export (TS + Rust)**: a 2000×1500, 8-layer
+  document exporting a 64.77 MB PSD — the TS ArrayBuffer growth drops from
+  +230.2 MB to 0 and peak RSS from 1028.9 to 632.1 MB; Rust peak memory drops
+  3.0× and takes 12% less time.
+- **PSD import and render precision** (258-file Photoshop oracle): relative
+  Selective Color, Hue / Saturation (with Colorize) in 32-bit documents, and
+  gamma-1.45 text blending under non-normal blend modes and partial opacity;
+  PSD Blend If (blending ranges) is now imported. TS engine 221 → 228
+  passing, Rust native 209 → 214, with no regressions.
+- Gates at release: 849 tests (0 failed), Rust 5 parity gates all green
+  (`ops`, `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0,
+  `validate` 112/0), `cargo test` 130 + 189 passing.
+
+**Format**: v29 (soft selections in stroke records encoded with zlib,
+`enc: "zlib"`) and v30 (canvas grain `grain` on stroke records). Documents
+carrying either record need 0.8.0 to open; older versions reject them.
+
+**Packaging**: rebuilt `gui/` bundle (with the new paint wasm) and updated
+`compo-rs` sidecar. The installer carries u2netp, face-parse-r18 and
+onnxruntime; u2net and birefnet_lite remain separate release assets (unchanged
+since v0.5.0). Binaries are unsigned.
+
+**Known gaps**: tablet pressure, tilt and the eraser end (Wacom / XP-Pen),
+high-DPI screens and touch are covered only by synthetic events, never
+verified on real hardware; the MSI silent install is untested; mixer-brush
+strokes carry no smoothing or symmetry; in documents with vignette, blur and
+10 other adjustment types each stroke tile still recomposites the whole image;
+the PSD oracle still misses the chisel bevel family and some CMYK, Lab and
+32-bit adjustments; a few known small issues (layer deletion, moving solid
+layers, pen-path stroke padding) are recorded in ROADMAP.
+
 ## v0.7.0 (2026-12-02) — unified paint engine, 8–40× wasm speedup, painted-portrait glaze & eye detail
 
 35 commits since v0.6.0. Highlights:
