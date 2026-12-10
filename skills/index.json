@@ -126,8 +126,8 @@
       "family": "tone-color",
       "op": [],
       "tool": null,
-      "ui": "滤镜 › Camera Raw 调整…（对活动图层）",
-      "when": "When you want a camera-like grade in one pass: exposure, contrast, highlights/shadows, clarity, dehaze.",
+      "ui": "滤镜 › Camera Raw 调整…（在图层栈顶加一组调整层）；或双击 Camera Raw 调整层的缩略图",
+      "when": "A camera-like grade in one panel: exposure, contrast, highlights/shadows/whites/blacks, temperature and tint, the HSL mixer (eight bands of hue, saturation and luminance), the parametric curve, the three primaries, colour grading — and, from the Filter menu, clarity, sharpening, denoising and the optics rows (distortion, chromatic aberration, purple and green fringing, vignetting).",
       "verify": "compo probe <dir> --at 320,240",
       "file": "camera-raw.md"
     },

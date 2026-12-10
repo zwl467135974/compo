@@ -64,7 +64,14 @@ const DEFAULTS: PanelSpec = {
 
 const MIXER_BANDS = ['红', '橙', '黄', '绿', '浅绿', '蓝', '紫', '洋红'];
 
-export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
+/** `target`: a camera-raw adjustment layer the user opened — double-clicked in
+ *  the Layers panel, or just made. The panel then edits THAT layer and shows
+ *  only what the kind itself carries (light, colour, the mixer, the parametric
+ *  curve, the primaries, the grading): the detail and optics layers belong to
+ *  the panel's own stack, which 滤镜 › Camera Raw 调整… opens. */
+export function openCameraRaw(doc: DocumentModel, onClosed: () => void, target?: Layer): void {
+  const layer = target?.adjustment?.type === 'camera-raw' ? target : undefined;
+  const own = !layer;
   const before = doc.snapshot();
   const idCr = 'camraw-cr';
   const idCurves = 'camraw-curves';
@@ -75,40 +82,44 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
   const idDefringe = 'camraw-defringe';
   const idVig = 'camraw-vig';
   const idCal = 'camraw-cal';
-  // upgrade path: pre-tables sessions stacked tonal layers — fold their
-  // values in, then drop them (the camera-raw kind takes over)
-  const oldExp = doc.layers.find((l) => l.id === 'camraw-exp');
-  const oldHs = doc.layers.find((l) => l.id === 'camraw-hs');
   let legacyExposure = 0;
   let legacySaturation = 0;
-  if (oldExp?.adjustment?.type === 'exposure') legacyExposure = oldExp.adjustment.exposure;
-  if (oldHs?.adjustment?.type === 'hue-saturation') legacySaturation = oldHs.adjustment.saturation;
-  doc.manifest!.layers = doc.manifest!.layers.filter((l) => l.id !== 'camraw-exp' && l.id !== 'camraw-hs');
+  // the panel's own stack: made at defaults when missing, the pre-tables
+  // tonal layers folded into it. A layer the user opened is left alone.
+  if (own) {
+    // upgrade path: pre-tables sessions stacked tonal layers — fold their
+    // values in, then drop them (the camera-raw kind takes over)
+    const oldExp = doc.layers.find((l) => l.id === 'camraw-exp');
+    const oldHs = doc.layers.find((l) => l.id === 'camraw-hs');
+    if (oldExp?.adjustment?.type === 'exposure') legacyExposure = oldExp.adjustment.exposure;
+    if (oldHs?.adjustment?.type === 'hue-saturation') legacySaturation = oldHs.adjustment.saturation;
+    doc.manifest!.layers = doc.manifest!.layers.filter((l) => l.id !== 'camraw-exp' && l.id !== 'camraw-hs');
 
-  if (!doc.layers.some((l) => l.id === idCr)) {
-    doc.manifest!.layers.push({ id: idCr, name: 'Camera Raw', kind: 'adjustment', adjustment: { type: 'camera-raw' } });
-    doc.manifest!.layers.push({ id: idCurves, name: 'Camera Raw · 清晰度', kind: 'adjustment', adjustment: { type: 'curves', points: [{ x: 0, y: 0 }, { x: 255, y: 255 }] } });
-    doc.manifest!.layers.push({ id: idNoise, name: 'Camera Raw · 降噪', kind: 'adjustment', adjustment: { type: 'denoise', strength: 0 } });
-    doc.manifest!.layers.push({ id: idSharp, name: 'Camera Raw · 锐化', kind: 'adjustment', adjustment: { type: 'sharpen', amount: 0, radius: 2 } });
-  }
-  // optics stack below the tonal stack (optics before detail and tone)
-  const ensureBelow = (id: string, name: string, adjustment: Layer['adjustment']): void => {
-    if (doc.layers.some((l) => l.id === id)) return;
-    const at = doc.manifest!.layers.findIndex((l) => l.id === idCr);
-    doc.manifest!.layers.splice(at < 0 ? doc.manifest!.layers.length : at, 0, { id, name, kind: 'adjustment', adjustment });
-  };
-  ensureBelow(idLens, 'Camera Raw · 镜头校正', { type: 'lens-correction', distortion: 0 });
-  ensureBelow(idCA, 'Camera Raw · 去色差', { type: 'chromatic-aberration', amount: 0 });
-  ensureBelow(idDefringe, 'Camera Raw · 去紫边', { type: 'defringe', purpleAmount: 0, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 });
-  ensureBelow(idVig, 'Camera Raw · 暗角校正', { type: 'lens-vignette', amount: 0, midpoint: 50 });
-  if (!doc.layers.some((l) => l.id === idCal)) {
-    const at = doc.manifest!.layers.findIndex((l) => l.id === idNoise);
-    doc.manifest!.layers.splice(at < 0 ? doc.manifest!.layers.length : at, 0,
-      { id: idCal, name: 'Camera Raw · 阴影色调', kind: 'adjustment', adjustment: { type: 'calibration', shadowTint: 0, redHue: 0, redSaturation: 0, greenHue: 0, greenSaturation: 0, blueHue: 0, blueSaturation: 0 } });
+    if (!doc.layers.some((l) => l.id === idCr)) {
+      doc.manifest!.layers.push({ id: idCr, name: 'Camera Raw', kind: 'adjustment', adjustment: { type: 'camera-raw' } });
+      doc.manifest!.layers.push({ id: idCurves, name: 'Camera Raw · 清晰度', kind: 'adjustment', adjustment: { type: 'curves', points: [{ x: 0, y: 0 }, { x: 255, y: 255 }] } });
+      doc.manifest!.layers.push({ id: idNoise, name: 'Camera Raw · 降噪', kind: 'adjustment', adjustment: { type: 'denoise', strength: 0 } });
+      doc.manifest!.layers.push({ id: idSharp, name: 'Camera Raw · 锐化', kind: 'adjustment', adjustment: { type: 'sharpen', amount: 0, radius: 2 } });
+    }
+    // optics stack below the tonal stack (optics before detail and tone)
+    const ensureBelow = (id: string, name: string, adjustment: Layer['adjustment']): void => {
+      if (doc.layers.some((l) => l.id === id)) return;
+      const at = doc.manifest!.layers.findIndex((l) => l.id === idCr);
+      doc.manifest!.layers.splice(at < 0 ? doc.manifest!.layers.length : at, 0, { id, name, kind: 'adjustment', adjustment });
+    };
+    ensureBelow(idLens, 'Camera Raw · 镜头校正', { type: 'lens-correction', distortion: 0 });
+    ensureBelow(idCA, 'Camera Raw · 去色差', { type: 'chromatic-aberration', amount: 0 });
+    ensureBelow(idDefringe, 'Camera Raw · 去紫边', { type: 'defringe', purpleAmount: 0, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 });
+    ensureBelow(idVig, 'Camera Raw · 暗角校正', { type: 'lens-vignette', amount: 0, midpoint: 50 });
+    if (!doc.layers.some((l) => l.id === idCal)) {
+      const at = doc.manifest!.layers.findIndex((l) => l.id === idNoise);
+      doc.manifest!.layers.splice(at < 0 ? doc.manifest!.layers.length : at, 0,
+        { id: idCal, name: 'Camera Raw · 阴影色调', kind: 'adjustment', adjustment: { type: 'calibration', shadowTint: 0, redHue: 0, redSaturation: 0, greenHue: 0, greenSaturation: 0, blueHue: 0, blueSaturation: 0 } });
+    }
   }
 
   const spec: PanelSpec = { ...DEFAULTS };
-  const crLayer = doc.layers.find((l) => l.id === idCr)!;
+  const crLayer = own ? doc.layers.find((l) => l.id === idCr)! : layer;
   // read back the 1:1-mappable rows from the panel's own layers
   {
     const cr = crLayer.adjustment as Record<string, unknown> | undefined;
@@ -163,6 +174,7 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
   const box = document.createElement('div');
   box.className = 'dialog';
   box.innerHTML = `<div class="dialog-head"><span>调整（Camera Raw）</span><span class="dialog-actions"><button data-act="reset">全部重置</button><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div><div class="dialog-body"></div>`;
+  if (layer) box.querySelector('.dialog-head > span')!.textContent = layer.name || '调整（Camera Raw）';
   wrap.append(box);
   document.body.append(wrap);
   const body = box.querySelector('.dialog-body')!;
@@ -176,9 +188,14 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
   }
 
   const apply = (): void => {
-    const cr: Record<string, unknown> = { type: 'camera-raw' };
+    // a layer the user opened keeps every field it came with: the panel
+    // writes over a copy of it, and 0 removes a key; its own layer is rebuilt
+    const cr: Record<string, unknown> = layer ? { ...(layer.adjustment as Record<string, unknown>) } : { type: 'camera-raw' };
+    // the four tables below are the panel's whole — a stale one goes first
+    delete cr.calibration; delete cr.mixer; delete cr.parametric; delete cr.grading;
     const put = (key: string, v: number): void => {
       if (v !== 0) cr[key] = v;
+      else delete cr[key];
     };
     put('exposure', spec.exposure); put('contrast', spec.contrast);
     put('highlights', spec.highlights); put('shadows', spec.shadows);
@@ -217,6 +234,12 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     if (spec.gradeBalance) g.balance = spec.gradeBalance;
     if (Object.keys(g).length) cr.grading = g;
     crLayer.adjustment = cr as Layer['adjustment'];
+    // a layer the user opened carries the camera-raw kind and nothing else:
+    // the detail and optics layers below belong to the panel's own stack
+    if (layer) {
+      doc.recompose();
+      return;
+    }
     // clarity S-curve on the panel's own curves layer
     const curves = doc.layers.find((l) => l.id === idCurves);
     if (curves) {
@@ -433,14 +456,15 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
   slider('paramLights', '亮调', -100, 100, 1);
   slider('paramHighlights', '高光', -100, 100, 1);
 
-  section('校准', ['calRedHue', 'calRedSat', 'calGreenHue', 'calGreenSat', 'calBlueHue', 'calBlueSat', 'shadowTint']);
+  // the shadow tint lives on the panel's own calibration layer
+  section('校准', own ? ['calRedHue', 'calRedSat', 'calGreenHue', 'calGreenSat', 'calBlueHue', 'calBlueSat', 'shadowTint'] : ['calRedHue', 'calRedSat', 'calGreenHue', 'calGreenSat', 'calBlueHue', 'calBlueSat']);
   slider('calRedHue', '红原色 色相', -100, 100, 1);
   slider('calRedSat', '红原色 饱和度', -100, 100, 1);
   slider('calGreenHue', '绿原色 色相', -100, 100, 1);
   slider('calGreenSat', '绿原色 饱和度', -100, 100, 1);
   slider('calBlueHue', '蓝原色 色相', -100, 100, 1);
   slider('calBlueSat', '蓝原色 饱和度', -100, 100, 1);
-  slider('shadowTint', '阴影色调', -100, 100, 1);
+  if (own) slider('shadowTint', '阴影色调', -100, 100, 1);
 
   // ---- color grading: wheel selector + hue/sat/lum + blending/balance ----
   {
@@ -525,21 +549,27 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     slider('gradeBalance', '平衡', -100, 100, 1);
   }
 
-  section('效果', ['clarity']);
-  slider('clarity', '清晰度', -100, 100, 1);
-  section('细节', ['sharpen', 'denoise']);
-  slider('sharpen', '锐化', 0, 100, 1);
-  slider('denoise', '降噪', 0, 100, 1);
-  section('光学', ['distortion', 'ca', 'purple', 'green', 'vignette', 'vignetteMid']);
-  slider('distortion', '移去扭曲', -100, 100, 1);
-  slider('ca', '去色差', 0, 100, 1);
-  slider('purple', '去紫边', 0, 100, 1);
-  slider('green', '去绿边', 0, 100, 1);
-  slider('vignette', '暗角校正', -100, 100, 1);
-  slider('vignetteMid', '暗角中点', 0, 100, 1);
+  // clarity, detail and optics live on the panel's own layers — a layer the
+  // user opened does not offer them
+  if (own) {
+    section('效果', ['clarity']);
+    slider('clarity', '清晰度', -100, 100, 1);
+    section('细节', ['sharpen', 'denoise']);
+    slider('sharpen', '锐化', 0, 100, 1);
+    slider('denoise', '降噪', 0, 100, 1);
+    section('光学', ['distortion', 'ca', 'purple', 'green', 'vignette', 'vignetteMid']);
+    slider('distortion', '移去扭曲', -100, 100, 1);
+    slider('ca', '去色差', 0, 100, 1);
+    slider('purple', '去紫边', 0, 100, 1);
+    slider('green', '去绿边', 0, 100, 1);
+    slider('vignette', '暗角校正', -100, 100, 1);
+    slider('vignetteMid', '暗角中点', 0, 100, 1);
+  }
 
   refreshResetButtons();
-  apply(); // ensure the layers exist with defaults
+  // the panel's layers must exist with their defaults; a layer the user
+  // opened is written only when a slider moves
+  if (own) apply();
 
   box.querySelector('[data-act="reset"]')!.addEventListener('click', () => {
     for (const key of Object.keys(DEFAULTS) as Array<keyof PanelSpec>) setSlider(key, DEFAULTS[key]);

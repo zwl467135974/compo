@@ -6422,9 +6422,12 @@ async function boot(): Promise<void> {
         doc.activeLayerId = id;
         doc.recompose();
         // PS opens the new adjustment's panel immediately; the double-click
-        // convention alone hides the editor from first-time users
+        // convention alone hides the editor from first-time users. The
+        // Camera Raw kind has no rows in the generic dialog: its panel opens
+        // on the new layer
         const layer = doc.layers.find((l) => l.id === id);
-        if (layer) openAdjustmentDialog(doc, layer, () => renderChrome());
+        if (layer?.adjustment?.type === 'camera-raw') openCameraRaw(doc, () => renderChrome(), layer);
+        else if (layer) openAdjustmentDialog(doc, layer, () => renderChrome());
       },
       groupLayers: () => groupSelectedLayers(),
       ungroupLayer: () => ungroupSelectedLayer(),
@@ -6485,9 +6488,10 @@ async function boot(): Promise<void> {
       openAdjustment: (layerId) => {
         const layer = doc.layers.find((l) => l.id === layerId);
         if (!layer?.adjustment) return;
-        // the Camera Raw kind opens its full panel (tables + sections)
+        // the Camera Raw kind opens its full panel (tables + sections), on
+        // this layer — its values in, its values out, no other layer touched
         if (layer.adjustment.type === 'camera-raw') {
-          openCameraRaw(doc, () => renderChrome());
+          openCameraRaw(doc, () => renderChrome(), layer);
           return;
         }
         openAdjustmentDialog(doc, layer, () => renderChrome());
