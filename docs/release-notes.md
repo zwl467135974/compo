@@ -1,5 +1,77 @@
 # Release notes
 
+## v0.8.1 (2026-12-10) — Editor fixes: Camera Raw adjustment layers editable, deleting a group takes its layers, strokes recompute only where they land
+
+9 commits since v0.8.0, all fixes: no new format fields — documents are still v30.
+
+**Camera Raw**
+- **Camera Raw adjustment layers can be edited.** Double-click a Camera Raw
+  adjustment layer's thumbnail, or make one with the add-adjustment menu, and
+  the panel that opens reads and writes that layer: its title is the layer's
+  name, the sliders carry the layer's own values, and the mixer, parametric
+  curve, calibration and grading tables are written back as they were. It
+  used to open the Camera Raw filter's own stack of layers (all at zero), and
+  the layer that was opened did not change by one field. Filter › Camera Raw
+  调整… is unchanged.
+- The manual's Camera Raw page is rewritten. It said the values "bake into
+  pixels" and that the panel "is destructive", which is not what the code
+  does: the Filter menu's panel is a live stack of adjustment layers.
+
+**Layers and the editor**
+- **Delete and Shift+Delete are separate.** Delete alone clears the pixels
+  inside the selection (and says why when there is none); Shift+Delete deletes
+  the layer; the active layer is then the row below the deleted one.
+- **Deleting a non-empty group takes its layers too** (like Photoshop's Delete
+  Group and Contents). It used to remove only the folder's row and leave the
+  layers inside as orphans — still listed in the panel, rendered nowhere, and
+  the saved file failed validation. Ungroup first to keep them.
+- **Solid layers move**: drag, arrow keys, Alt-drag a copy.
+- **Duplicating a layer carries its unsaved strokes**; a mask made in this
+  session gets a file of its own.
+- **The transform options bar** (X / Y / W / H / angle, ✓ / ✗) appears: shown
+  during Ctrl+T, digit keys no longer change opacity while it is open, and a
+  value typed into the bar is one undo step.
+- **A shape's stroke no longer grows the layer by a stroke width every time it
+  is committed.**
+- **The built-in brush presets reach the dialog** (5 groups, 39 presets): tip
+  angle and roundness, blend mode, smoothing, scatter and dual brush follow
+  the preset.
+- **The layer list scrolls while you drag**: about 960 px/s at the edge, faster
+  the closer you get.
+- The Liquify and Select and Mask dialogs are no longer squeezed by the
+  generic 480 px cap (900 px wide). Two notices lose their "v2".
+
+**Performance**
+- **The selection mapping is built once**: on a 2000×1500 document with 30
+  layers each stroke goes from 169.5 ms to 4.1 ms (about 41×); a blur / smudge
+  drag recomposites once per pointer event.
+- **With vignette, grain and the like in the stack, a stroke recomputes only
+  the rectangle it touched**: the compositor's rectangle repaint goes from
+  497.1 ms to 9.9 ms; in a document with per-pixel adjustments, a stroke on a
+  layer placed at an offset or scaled shows as it is drawn (it used not to at
+  zooms of 100% and below). Halftone, add noise, Camera Raw and the other
+  neighbourhood-reading adjustments still recompute the whole image.
+
+**Gates at release**: 879 tests (0 failed); Rust 5 parity gates all green
+(`ops`, `refine-mask` 22/0, `hygiene` 20/0, `field-strokes` 121/0, `validate`
+112/0); `cargo test` 130 + 190 passing.
+
+**Packaging**: refreshed `gui/` bundle and `compo-rs` sidecar — the fixes above
+are in the installer. The installer carries u2netp, face-parse-r18 and
+onnxruntime; u2net and birefnet_lite remain separate release assets (unchanged
+since v0.5.0). Binaries are unsigned.
+
+**Known gaps**: tablet pressure, tilt and the eraser end, high-DPI screens and
+touch are covered only by synthetic events, never verified on real hardware;
+the MSI silent install is untested; mixer-brush strokes carry no smoothing or
+symmetry; under halftone, add noise, Camera Raw and the other
+neighbourhood-reading adjustments a stroke still recomposites the whole image;
+the PSD oracle still misses the chisel bevel family and some CMYK, Lab and
+32-bit adjustments; deleting a layer that is another layer's live mask source
+leaves a reference the validator refuses; Ctrl+G groups the active layer only;
+in the painted portrait the hair and the cloth show stair-stepped glaze bands
+at native size. The small items are recorded in ROADMAP.
+
 ## v0.8.0 (2026-12-09) — Settings hub & one-click MCP, pen pressure & posture, streaming PSD export, PSD precision parity
 
 28 commits since v0.7.0. Highlights:

@@ -5970,3 +5970,28 @@ owner 2026-12-10 对上一单元报告里两个问题的答复：“1. 能展示
   - 手册的 blend-modes 页写 24 种、源码里 27 种；主图状态栏里的文档路径是 `scratch\showcase\summer-light.compo`；`gui/` 没有刷新，打包后的外壳没看——上一单元留下的三条还在。
   - 线稿层是一张黑底浅线的图，直接放进 README 不好看，所以配图只有原片与成片，线稿只在题注里提了一句。
   - 不动滑杆直接确定也会压一步撤销；通用的调整层对话框本来就这样，没有改。
+
+## 2026-12-10——v0.8.1 发布：编辑器修复合集（不改格式；自 v0.8.0 以来的 9 个提交）
+
+自 v0.8.0（`a09f392`）以来的 9 个提交（8 个加本提交），都是修复。owner 2026-12-10：“那就打包 发布”。版本号在 `package.json`、`package-lock.json`（两处）与 `src-tauri/tauri.conf.json` 升到 0.8.1；双语发行说明加 v0.8.1 一节；双语 README 下载段同步。
+
+- **为什么发。** v0.8.0 的安装包是 12-09 在发版那个提交上打的；之后落的单元 A、B、C、液化 / 选择并遮住的对话框宽度、Camera Raw 面板都不在里面——其中「删除非空组留下孤儿图层，存出来的文件校验不过」和「Camera Raw 调整层在界面里编辑不了」是用户会碰到的。
+- **分工之下。** GLM-5.4 在一次性工作树 `scratch/dryrun-rel81` 里出补丁 `scratch/rel-0.8.1/release.patch`（7 个文件，+136/−10；在主树干净的 HEAD 上 `git apply --check --index` 过）；`executor` 子代理落地：8 次工具调用、42 秒零偏离，主树暂存哈希 `8ecef2cd…`。
+- **全量闸门一次跑绿**（`scratch/rel-0.8.1/gate.mjs`，八步各跑不停）：类型检查过（两个目标），测试链 102 条命令 879 过 / 0 败（100 份汇总），Rust 五项对拍全绿（ops PASS、refine-mask 22/0、hygiene 20/0、field-strokes 121/0、validate 112/0），cargo test 130 + 190 + 0，rust-psd-parity / rust-export-parity 通过（6/6），语料 TS 228/258、Rust 原生 214/258，17 分钟；manual:check 绿（111 / 111 / 113）。与同一天上午那一遍（单元 V 的验收）逐项相同——发版补丁只动了版本号与文档。
+- **构建。** `npm run engine:build` 与 `engine:wasm` 都是空跑：sidecar（9,134,080 字节，sha256 `c4ae4b33…`，12-09 单元 B 落地时重建的，比 v0.8.0 的多一条删除闭包的镜像）与 `gui/assets/compo-paint.wasm`（832,534 字节，`34d3db6c…`，同 v0.8.0）。`npm run gui:build`（它先跑 `stage-sidecar` 与 `editor:build`）：`gui/` 快照刷新——十个带内容哈希的 chunk 换了名字，`index.html` 跟着改，随本提交入库（单元 A 记过的「这些修复随下一次快照进打包版」到这里兑现）；产出 `compo_0.8.1_x64-setup.exe`（NSIS，78,010,097 字节，74.40 MiB，sha256 `f2c6ccb2…`）与 `compo_0.8.1_x64_en-US.msi`（83,091,456 字节，79.24 MiB，sha256 `a99974b8…`）；`compo-gui.exe` 的 ProductVersion 与 FileVersion 都是 0.8.1。
+- **打包态冒烟**（`scratch/rel-0.8.1/smoke.mjs`，WebView2 调试口；配置目录单独给一个——`WEBVIEW2_USER_DATA_FOLDER` 生效，落在 `scratch/rel-0.8.1/udf-*`，owner 的 `%LOCALAPPDATA%\app.compo.gui` 不被读写）。编出来的与装出来的各跑一遍，结果相同。
+  - **A、B 两段同 v0.8.0**：零控制台错误、Tauri IPC 通、绘画 wasm 832,534 字节（ABI 2、17 个导出）、原生 MCP 宿主（codex / claudeDesktop / cursor 三张卡）、设置中心、画笔对话框、流式 PSD 写出 `8BPS`；从最近文件打开、真实鼠标画一笔（新图层的 PNG 里 14,601 个有墨的像素）、Ctrl+S、从磁盘读回笔画。PSD 写入那个 chunk 的名字带内容哈希，这次由脚本从 `gui/assets/` 里找。
+  - **新加的 C 段**，用真实的鼠标与键盘事件走这一版的修复（工程是一份 14 层的精修文档，底下另加一个带两层的组和一层 Camera Raw 调整层：曝光 0.5、对比度 7）。
+    - **选择并遮住**：Ctrl+A 全选后从菜单打开，对话框 900×573——上限 `min(80vw, 900px)` 的 900。
+    - **Camera Raw 调整层**：双击那一层的缩略图，面板标题是这一层的名字，六段（光、颜色、混色器、参数曲线、校准、颜色分级），曝光 0.5、对比度 7，没有清晰度与阴影色调两行；曝光拖到 1.5，确定，图层面板的行数不变（19）。
+    - **滤镜菜单那条路没变**：「调整（Camera Raw）」九段，自己的九层加进来（19 → 28 行），取消回到 19。
+    - **Shift+Delete 删掉选中的非空组**：19 → 16 行，没有弹窗；Ctrl+S 之后读回 `manifest.json`——16 层，组和里面两层都不在了，Camera Raw 那一层是 `{"type":"camera-raw","exposure":1.5,"contrast":7}`，没有 `camraw-*`，没有 `parentId` 指向不存在图层的孤儿。
+- **安装往返，这次是升级**（`scratch/rel-0.8.1/roundtrip.mjs`，147.2 秒；同 v0.8.0 那次的隔离办法：owner 的卸载项导出、快捷方式复制、应用数据整份复制到一边，装进临时目录，卸掉，再逐项核对放回去）。先装 v0.8.0（`scratch/rel-0.8.0/dist/` 里那个安装器，静默，退出码 0，6 个文件，DisplayVersion 0.8.0），再用 v0.8.1 的安装器装上去：退出码 0，5.9 秒，`compo-gui.exe` 换成了新的——用户从 0.8.0 升级走的就是这条路，以前没有演练过。
+  - **装下来的东西与构建逐字节相同**：sidecar、onnxruntime、u2netp、face-parse-r18；`compo-gui.exe` 只差 3 个字节（打包器写的 `TAURI_BUNDLE_TYPE` 标记 UNK → NSS，同 v0.8.0 那次），ProductVersion 0.8.1。
+  - **登记**：InstallLocation、DisplayVersion 0.8.1、UninstallString 都指着临时目录，开始菜单快捷方式指着临时目录里的 `compo-gui.exe`。
+  - **装出来的副本冒烟全过**（A、B、C 三段的数字与编出来的那份相同）。
+  - **卸载**：退出码 0，0.8 秒，临时目录里没有留下东西；卸载项、快捷方式都没了，没有残留的 `compo-gui.exe`。
+  - **owner 的原样**：卸载项与挪开之前逐字相同（`D:\compo`，v0.5.0），快捷方式相同，安装目录 41 个文件没有增删改，应用数据 738 个文件没有增删改，没有动用备份。
+- **MSI。** 没有安装（同前）。管理安装摊开核对（`msi-extract.mjs`）：6 个文件，sidecar、onnxruntime、两个模型与构建逐字节相同，`compo-gui.exe` 只差那 3 个字节的标记（UNK → MSI）。
+- **发布附件**（`scratch/rel-0.8.1/dist/`，附 `SHA256SUMS.txt`，合计 310.22 MiB）：两个安装包，加 `compo-0.8.1-u2net.zip`（78.12 MiB，sha256 `e9bcd38c…`）与 `compo-0.8.1-birefnet_lite.zip`（78.46 MiB，sha256 `93371531…`）——两个 zip 与挂在 v0.8.0 页面上的那两个逐字节相同（模型文件自 2026-11-01 没进过提交；zip 里的 `.onnx` 与仓库里的逐字节相同）。
+- **没有演练到的。** MSI 的真实安装（要管理员权限）；交互式（非静默）的覆盖安装；MSI 的升级路径；安装包二进制无签名（同前）；真实数位板与高 DPI。

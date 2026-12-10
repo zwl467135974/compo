@@ -230,10 +230,10 @@ npx tsx src/cli.ts watch demo/sunset.compo  # live view; `apply` from another te
 **Windows 10+ x64 — no prerequisites** (no GPU, no runtime downloads, the
 ML model ships inside the installer):
 
-- `compo_0.8.0_x64-setup.exe` — NSIS installer, recommended
-- `compo_0.8.0_x64_en-US.msi` — MSI for managed deployments
+- `compo_0.8.1_x64-setup.exe` — NSIS installer, recommended
+- `compo_0.8.1_x64_en-US.msi` — MSI for managed deployments
 
-Grab them from the repository's **Releases** page (v0.1.0 → v0.8.0).
+Grab them from the repository's **Releases** page (v0.1.0 → v0.8.1).
 Current release notes: [docs/release-notes.md](docs/release-notes.md).
 
 ## Quick start (for artists)
