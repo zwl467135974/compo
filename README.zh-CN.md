@@ -208,6 +208,9 @@ npx tsx src/cli.ts watch demo/sunset.compo  # 实时视图；另一个终端 app
 
 从仓库的 **Releases** 页面获取（`v0.1.0` → `v0.8.1`）。当前版本说明：
 [docs/release-notes.zh-CN.md](docs/release-notes.zh-CN.md)。
+可选的两个重档抠图模型（`u2net`、`birefnet_lite`，自 v0.5.0 未变）只挂在**最新一版**
+的发布页上——旧版页面上的那两份为了不超出托管配额已经删掉。把解出来的 `.onnx`
+放到安装目录的 `models\` 目录下。
 
 ## 快速上手（给美术同学）
 

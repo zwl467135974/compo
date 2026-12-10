@@ -234,6 +234,10 @@ ML model ships inside the installer):
 - `compo_0.8.1_x64_en-US.msi` — MSI for managed deployments
 
 Grab them from the repository's **Releases** page (v0.1.0 → v0.8.1).
+The two optional heavy matting models, `u2net` and `birefnet_lite` (unchanged
+since v0.5.0), are attached to the **latest** release page only — older pages'
+copies are removed to stay inside the hosting quota. Unpack the `.onnx` into
+the install folder's `models\` directory.
 Current release notes: [docs/release-notes.md](docs/release-notes.md).
 
 ## Quick start (for artists)

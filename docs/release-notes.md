@@ -59,7 +59,7 @@
 **Packaging**: refreshed `gui/` bundle and `compo-rs` sidecar — the fixes above
 are in the installer. The installer carries u2netp, face-parse-r18 and
 onnxruntime; u2net and birefnet_lite remain separate release assets (unchanged
-since v0.5.0). Binaries are unsigned.
+since v0.5.0), on the latest release page only. Binaries are unsigned.
 
 **Known gaps**: tablet pressure, tilt and the eraser end, high-DPI screens and
 touch are covered only by synthetic events, never verified on real hardware;
