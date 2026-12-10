@@ -8,6 +8,11 @@
  *     an even-out that reaches the low layer only, dodge & burn, a grade), and
  *     its render for the before/after pair;
  *   - the before/after sheets (retouch, cut-outs, ID photo);
+ *   - the painted portrait: the recorded batch (a task card's) run on the
+ *     current engine from the card's clean project — the photo and the
+ *     painting side by side, then one square of document pixels from each.
+ *     Its photo is the one input no corpus materials list registers; it is
+ *     shown with the owner's leave (2026-12-10);
  *   - the wall of campaign work (covers, key visuals, listing images, an
  *     app-store shot, an album spread — each a corpus deliverable);
  *   - the agent-loop GIFs: a real photo turned into a key visual step by step
@@ -19,7 +24,7 @@
  *
  * Run from the repo root:
  *   npx tsx scripts/make-readme-gallery.ts                    (everything)
- *   npx tsx scripts/make-readme-gallery.ts gif | sheets | wall
+ *   npx tsx scripts/make-readme-gallery.ts gif | sheets | portrait | wall
  *   npx tsx scripts/make-readme-gallery.ts showcase <dir>     (the document, to open it)
  * DEMO_FRAMES=<dir> also dumps the GIF frames as PNGs.
  */
@@ -32,6 +37,7 @@ import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
 import { probeProject } from '../src/probe.js';
 import { encodeGif } from '../src/gif.js';
+import { paintedPortraitOps, type PaintedPortraitParams } from '../src/painted-portrait.js';
 
 const OUT = 'docs/assets/readme';
 const [what = 'all', ...rest] = process.argv.slice(2);
@@ -40,6 +46,11 @@ mkdirSync(OUT, { recursive: true });
 
 const PORTRAIT = 'corpus/portrait-highend/materials/raw/portrait-freckles.jpg';
 const COFFEE = 'corpus/ops-visual/materials/raw/raw-kv-coffee.jpg';
+/** the task card of the painted portrait: its photo, its line art and the batch's recorded params */
+const PAINTED = 'cases/task-corpus/portrait-painted-001';
+const PAINTED_PHOTO = `${PAINTED}/materials/portrait-base.png`;
+/** the detail pair's square, in document pixels: the brows, the eyes, the lips */
+const PAINTED_DETAIL = { x: 520, y: 390, size: 430 };
 /** a deliverable a corpus task recorded */
 const run = (dir: string, date: string, file = 'deliverable.jpg'): string => join(dir, 'runs', date, file);
 
@@ -113,6 +124,31 @@ async function buildRetouch(dir: string): Promise<{ png: Buffer; W: number; H: n
   return { png: await renderProjectPng(loadProject(dir)), W, H, layers };
 }
 
+/** The recorded batch run on the current engine, from the card's clean project
+ *  — paper, the photo and the line drawing, the two hidden — as
+ *  scripts/painted-portrait-clean.ts writes it (that one rebuilds in place and
+ *  deletes under the card, so it is not called from here). */
+async function buildPainted(dir: string): Promise<{ png: Buffer; ops: number; layers: number }> {
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  copyFileSync(`${PAINTED}/proj/images/photo.png`, join(dir, 'images', 'photo.png'));
+  copyFileSync(`${PAINTED}/proj/images/ink.png`, join(dir, 'images', 'ink.png'));
+  const { canvas } = JSON.parse(readFileSync(`${PAINTED}/proj/manifest.json`, 'utf8')) as { canvas: { width: number; height: number } };
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 30, canvas,
+    layers: [
+      { id: 'paper', kind: 'solid', name: '画布底色', solid: { color: [244, 241, 236] } },
+      { id: 'photo', kind: 'image', name: '照片', imageFile: 'images/photo.png', visible: false },
+      { id: 'ink', kind: 'image', name: '线稿原稿', imageFile: 'images/ink.png', visible: false },
+    ],
+  }) + '\n');
+  const params = JSON.parse(readFileSync(`${PAINTED}/portrait.json`, 'utf8')) as PaintedPortraitParams;
+  const ops = paintedPortraitOps(params, loadProject(dir).manifest.layers);
+  const report = await applyOps(dir, ops);
+  if (report.applied !== ops.length) throw new Error(`painted portrait applied ${report.applied} of ${ops.length} ops`);
+  const project = loadProject(dir);
+  return { png: await renderProjectPng(project), ops: ops.length, layers: project.manifest.layers.length };
+}
+
 // ---- stills: the sheets and the wall ------------------------------------------
 const BG = '#101216';
 const saveJpeg = (cv: Canvas, name: string, quality = 88): void => {
@@ -179,6 +215,21 @@ async function wall(name: string, files: string[], cols: number, cellW: number, 
     g.drawImage(img, Math.round(x + (cellW - img.width * f2) / 2), Math.round(y + (cellH - img.height * f2) / 2), Math.round(img.width * f2), Math.round(img.height * f2));
   }
   saveJpeg(cv, name, 86);
+}
+
+/** One square of document pixels from each picture, side by side at 1:1 —
+ *  sheet() scales its rows, and scaling is what hides the strokes. */
+async function detailPair(name: string, pics: Array<string | Buffer>, at: { x: number; y: number; size: number }, gap = 12): Promise<void> {
+  const imgs = await Promise.all(pics.map(load));
+  const cv = createCanvas(imgs.length * at.size + (imgs.length - 1) * gap, at.size);
+  const g = cv.getContext('2d');
+  g.fillStyle = BG;
+  g.fillRect(0, 0, cv.width, cv.height);
+  for (const [i, img] of imgs.entries()) {
+    if (img.width < at.x + at.size || img.height < at.y + at.size) throw new Error(`${name}: the square leaves a ${img.width}×${img.height} picture`);
+    g.drawImage(img, at.x, at.y, at.size, at.size, i * (at.size + gap), 0, at.size, at.size);
+  }
+  saveJpeg(cv, name, 92);
 }
 
 // ---- the agent-loop GIFs -----------------------------------------------------
@@ -413,6 +464,17 @@ if (want('sheets')) {
     run('corpus/id-photo/T01-three-bg', '2026-11-15', 'blue/deliverable.jpg'),
     run('corpus/id-photo/T01-three-bg', '2026-11-15', 'red/deliverable.jpg'),
   ]], 1920, 620);
+}
+if (want('portrait')) {
+  const work = mkdtempSync(join(tmpdir(), 'compo-readme-painted-'));
+  try {
+    const { png, ops, layers } = await buildPainted(join(work, 'portrait.compo'));
+    console.log(`painted portrait: ${ops} ops, ${layers} layers`);
+    await sheet('sheet-portrait.jpg', [[PAINTED_PHOTO, png]], 1014, 632);
+    await detailPair('detail-portrait.jpg', [PAINTED_PHOTO, png], PAINTED_DETAIL);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 if (want('wall')) {
   await wall('wall-campaign.jpg', [

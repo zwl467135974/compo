@@ -51,6 +51,23 @@ applied back to the selection or baked as a layer mask.*
 *Curves with the histogram and a curve per channel, next to the layer stack
 it edits.*
 
+### A painted portrait
+
+![left: the photo; right: the same face as a painting — strokes in the hair, flat tones in the skin, on warm paper](docs/assets/readme/sheet-portrait.jpg)
+
+*A photo in — this one with a line drawing — a painted portrait out.
+`compo painted-portrait` runs it as one batch of 13 ops that leaves 54 layers:
+each region's tone as flat layer colours under masks, strokes that follow the
+hair's flow and the form of the skin, a designed detail over the eyes. No
+photo pixel is copied — and the eyes, the hair and the collar stay separate
+layers to repaint.*
+
+![the same square of the photo and of the painting, at native size](docs/assets/readme/detail-portrait.jpg)
+
+*Left the photo, right the painting — the same 430 px square of each at
+native size: the lid's line and its lashes, the brows and the lips are
+strokes and flat tones.*
+
 ### Cut-outs and product shots
 
 ![before and after — studio sneakers on pure white; a watch lifted off its table onto a gradient field](docs/assets/readme/sheet-cutout.jpg)
@@ -149,6 +166,11 @@ npx tsx src/cli.ts watch demo/sunset.compo  # live view; `apply` from another te
 - **Retouch and repair** — spot healing (three modes), healing brush, clone
   stamp, content-aware fill / scale / move, remove subject, Liquify, Puppet
   Warp, frequency separation, clean matte (defringe).
+- **A painted portrait from a photo** — `compo painted-portrait`, one command:
+  the face is parsed, each region's tone becomes flat layer colours under
+  masks, strokes follow the hair's flow and the form of the skin, a designed
+  detail goes over the eyes. 13 ops, 54 layers, about 45 seconds on
+  1424×1796 — every layer editable, no photo pixel copied.
 - **Selections and masks** — marquee, lasso, wand, colour range, Select
   Subject (bundled u2net, offline), Select and Mask, feather and edge-aware
   feather, paths to and from selections, mask painting, unlinked masks.
@@ -246,7 +268,10 @@ from deliverables the corpus tasks recorded — each of those deliverables was
 accepted by a verdict of measurements, not by an opinion. The retouch
 document itself is one ops batch in that script:
 `npx tsx scripts/make-readme-gallery.ts showcase <dir>` builds it to open it
-in the editor.
+in the editor. The painted portrait is the batch the task card
+`cases/task-corpus/portrait-painted-001` recorded, run by the same script on
+the current engine; its photo is that card's own material and is shown with
+the project owner's permission.
 
 ## Development
 
