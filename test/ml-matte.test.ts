@@ -41,9 +41,14 @@ await test('ml: model table resolution prefers u2net, explicit ids win, unknown 
   if (def !== 'u2net' && def !== 'u2netp') throw new Error(`default resolution got ${def}`);
   if (mlResolveModel(MODELS, 'u2netp') !== 'u2netp') throw new Error('explicit u2netp must win');
   if (mlResolveModel(MODELS, 'bogus') !== null) throw new Error('unknown id must fail');
-  // v0.4.0: the fp16 birefnet_lite is bundled — an explicit id with the file
-  // on disk resolves; the GPU-class tier still never auto-picks
-  if (mlResolveModel(MODELS, 'birefnet_lite') !== 'birefnet_lite') throw new Error('bundled explicit id must resolve');
+  // v0.4.0: the fp16 birefnet_lite is an explicit tier — with the file on
+  // disk an explicit id resolves. Since 2026-12-11 it is not in git (109 MB
+  // is over GitHub's file limit; the release pack unpacks into models/), so
+  // a checkout without it must answer null, never another tier. The
+  // GPU-class tier still never auto-picks.
+  if (mlResolveModel(join(MODELS, 'no-such-dir'), 'birefnet_lite') !== null) throw new Error('an explicit id whose file is absent must resolve to null');
+  const birefnetOnDisk = existsSync(join(MODELS, 'birefnet_lite.onnx'));
+  if (mlResolveModel(MODELS, 'birefnet_lite') !== (birefnetOnDisk ? 'birefnet_lite' : null)) throw new Error(`explicit birefnet_lite resolved to ${mlResolveModel(MODELS, 'birefnet_lite')} with the file ${birefnetOnDisk ? 'present' : 'absent'}`);
   if ((ML_MODEL_ORDER as readonly string[]).includes('birefnet_lite')) throw new Error('GPU-class tier must not be in the auto order');
 });
 

@@ -45,3 +45,8 @@ tmp-pen-analysis/
 demo/genesis-face/*-[0-9]*.png
 demo/genesis-face/paint-[cegh]-full.png
 demo/genesis-face/_r*
+
+# birefnet_lite (109 MB) is over GitHub's 100 MB file limit, so it is not in
+# git (the history was rewritten on 2026-12-11 to take it out): unpack the
+# release page's compo-<v>-birefnet_lite.zip into models/ to use the tier
+models/birefnet_lite.onnx

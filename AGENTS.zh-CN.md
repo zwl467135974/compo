@@ -191,6 +191,12 @@ GLM-5.3-Flash 执行。凡是会改动仓库的工作，动手前先看当前是
   一项工作验证通过（typecheck 与测试全绿）后，当次就落到 `main` 并推送到 `origin`：
   不要停下来问，也不要留在侧分支上等回话。提交和推送是验收那一轮的事——GLM-5.4，见
   「哪个模型干什么」——从来不是执行那一轮的事。
+- **100 MB 及以上的文件不进 git。** GitHub 拒收任何带着这种文件的整段历史，而
+  `github.com/zwl467135974/compo` 是 Gitee 自己推过去的镜像（仓库镜像）——所以这么大的
+  文件只做发布附件。`models/birefnet_lite.onnx`（109 MB）为此在 2026-12-11 离开了历史：
+  620 个提交与 v0.4.0 起的每个标签都换了编号，旧编号在 owner 的机器上挂在
+  `refs/backup/pre-rewrite-2026-12-11/` 下仍能查到。要用这一档，把发布页上的
+  `compo-<v>-birefnet_lite.zip` 解到 `models/` 下。这里没有任何东西往 GitHub 推送。
 - 编辑器：`npm run editor:dev` 在浏览器起编辑器，带仅开发期的文件 API
   （监狱限定仓库根，见 `editor/vite.config.ts`）；`npm run editor:build` 产出到
   `gui/`；`npm run gui` 跑 Tauri 壳（IPC 文件 IO 在 `src-tauri/src/main.rs`）。
@@ -209,7 +215,8 @@ GLM-5.3-Flash 执行。凡是会改动仓库的工作，动手前先看当前是
   引擎现状：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK，ML 主体
   抠图经 `onnxruntime-node`（CLI/MCP）与 `onnxruntime-web` 的 /wasm 入口
   （编辑器）跑内置模型（`models/u2net.onnx` fp16 88 MB 是 CLI/MCP 默认，
-  `u2netp` 4.6 MB 是兜底与编辑器 wasm 档；birefnet_lite 需显式 id 可选），深色深（16-bit PNG /
+  `u2netp` 4.6 MB 是兜底与编辑器 wasm 档；birefnet_lite 需显式 id 可选，且不在 git 里——
+  它超过 GitHub 的单文件上限，见下面「100 MB 及以上的文件不进 git」），深色深（16-bit PNG /
   EXR 编解码、半浮点数学、float 合成器）为手写双目标、零图像库依赖——
   能买到真能力的新依赖欢迎加入。
 - **当前阶段（2026-10-26 拍板，2026-10-29 收官——详见

@@ -263,6 +263,15 @@ the current model, do it that way and say so.
   in the same sitting: do not stop to ask, and do not leave it on a side
   branch. The commit and the push are the accepting turn's — GLM-5.4, under
   "Which model does what" — never the executing turn's.
+- **No file of 100 MB or more goes into git.** GitHub refuses a whole
+  history that holds one, and `github.com/zwl467135974/compo` is a mirror
+  Gitee pushes itself (仓库镜像) — so a file that size is a release
+  attachment. `models/birefnet_lite.onnx` (109 MB) left the history for
+  that on 2026-12-11 — 620 commits and every tag since v0.4.0 got new
+  ids; the old ones resolve on the owner's machine under
+  `refs/backup/pre-rewrite-2026-12-11/`. To use the tier, unpack the
+  release page's `compo-<v>-birefnet_lite.zip` into `models/`. Nothing
+  here pushes to GitHub.
 - Editor: `npm run editor:dev` serves the editor in a browser with a dev-only
   fs API jailed to the repo root (`editor/vite.config.ts`); `npm run
   editor:build` emits to `gui/`; `npm run gui` runs the Tauri shell (IPC file
@@ -290,7 +299,9 @@ the current model, do it that way and say so.
   `onnxruntime-node` (CLI/MCP) and `onnxruntime-web`'s /wasm entry (editor)
   over the bundled models (`models/u2net.onnx` fp16 88 MB is the CLI/MCP
   default, `u2netp` 4.6 MB the fallback and the editor's wasm tier;
-  birefnet_lite is opt-in by explicit id); and deep color (16-bit
+  birefnet_lite is opt-in by explicit id, and is not in git — it is over
+  GitHub's file limit; see "No file of 100 MB or more" below); and deep
+  color (16-bit
   PNG / EXR codecs, half-float math, the float compositor) hand-rolled
   dual-target with zero image-library deps — new deps
   are welcome when they buy real capability.
